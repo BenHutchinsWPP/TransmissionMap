@@ -1,0 +1,394 @@
+# Weekly refresh 2026-12-02
+
+Mode: research. Rows are AI-extracted, each checked against a quote on its page; every new row is unconfirmed until reviewed.
+
+Rows: 7 moratoriums, 0 bans, 0 utilities, 11 updates. Leads: 258. Confirmed unchanged: 39.
+Search requests: 59. Pages fetched: 300 (rate 0.667). Model calls: 266, refusals 0.
+Known pages skipped (refresh_ledger.json): 0 not fetched (no claim in 2 runs), 4 fetched but unchanged, not read.
+
+## Caps hit
+
+- max_pages
+
+## Search errors
+
+- none
+
+## Seed pages
+
+- https://www.savrn.com/data-center-moratorium-tracker: paused (no cited URL in 3 runs running)
+- https://datacenterbans.com/: paused (no cited URL in 3 runs running)
+- https://dcmap.us/: paused (no cited URL in 3 runs running)
+- https://servercountry.org/: paused (no cited URL in 3 runs running)
+- https://writing.strisker.com/: paused (no cited URL in 3 runs running)
+- https://www.nj.gov/pinelands/landuse/amend/ords.shtml: paused (no cited URL in 3 runs running)
+- https://efts.sec.gov/LATEST/search-index?q=%22data%20center%22%20moratorium&dateRange=custom&startdt=2026-11-13&enddt=2026-12-02: paused (no cited URL in 3 runs running)
+- https://efts.sec.gov/LATEST/search-index?q=%22data%20center%22%20%22pause%22%20%22new%20load%22&dateRange=custom&startdt=2026-11-13&enddt=2026-12-02: paused (no cited URL in 3 runs running)
+- https://efts.sec.gov/LATEST/search-index?q=%22large%20load%22%20moratorium%20%22data%20center%22&dateRange=custom&startdt=2026-11-13&enddt=2026-12-02: paused (no cited URL in 3 runs running)
+
+## Leads
+
+- not fetched (max_pages): https://actionnews5.com/2026/10/13/first-city-now-county-debates-data-center-temporary-moratorium
+- not fetched (max_pages): https://www.actionnews5.com/2026/10/22/shelby-co-commission-debates-data-center-rules-day-after-memphis-city-council-passes-moratorium/
+- not fetched (max_pages): https://wreg.com/news/commissioners-vote-to-regulate-data-center-energy-water-use/
+- not fetched (max_pages): https://actionnews5.com/2026/10/15/millington-approves-data-center-moratorium-county-memphis-weigh-their-own
+- not fetched (max_pages): https://www.fox13memphis.com/news/shelby-county-commission-passes-data-center-moratorium-on-first-reading/article_271392a8-ac0f-4897-92bb-b62621576dbe.html
+- not fetched (max_pages): https://280living.com/api/amp/people/year-in-review-120126
+- not fetched (max_pages): https://commercialappeal.com/story/news/politics/elections/2026/11/03/jerri-green-wins-shelby-county-elections-loses-tennessee-blackburn/92480035007
+- not fetched (max_pages): https://yahoo.com/news/politics/articles/county-commission-consider-two-data-195050583.html
+- not fetched (max_pages): https://memphisflyer.com/shelby-county-data-center-ordinance-faces-calls-for-stronger-protections
+- not fetched (max_pages): https://wreg.com/news/local/data-center-debate-expands-as-county-weighs-moratorium-town-hall-scheduled-tonight
+- not fetched (max_pages): https://actionnews5.com/2026/10/16/shelby-co-commissioner-holds-data-center-moratorium-meeting
+- not fetched (max_pages): https://yahoo.com/news/politics/articles/shelby-county-commission-weighs-future-205327275.html
+- not fetched (max_pages): https://dailymemphian.com/section/metroshelby-county/article/67587/shelby-county-commission-data-center-moratorium-memphis
+- not fetched (max_pages): https://fox13memphis.com/news/shelby-county-commissioner-hosts-data-center-meeting-in-an-effort-to-provide-residents-with-answers/article_be953964-bb52-4f7b-ae87-5b6e7d0717c5.html
+- not fetched (max_pages): https://yahoo.com/news/articles/potsdam-town-board-passes-data-045900233.html
+- fetch failed: https://newsminer.com/opinion/letters_to_editor/alaska-should-jump-on-the-ai-bandwagon/article_50d1e4d6-9d7c-4a4a-adde-be2631ccd4e2.html | http_429
+- fetch failed: https://newsminer.com/news/local_news/borough-planning-commission-weighs-in-on-data-center-moratorium/article_13c587a1-d510-49fa-a9f5-8d8c10838d1e.html | http_429
+- fetch failed: https://newsminer.com/opinion/editorials/a-prudent-pause-on-large-scale-data-centers/article_52fe4502-7853-4525-a5b5-e6ce8bce4676.html | http_429
+- fetch failed: https://abc7chicago.com/post/chicago-bears-stadium-news-today-illinois-lawmakers-weigh-data-center-regulation-deal-during-veto-session/20104180/ | http_403
+- fetch failed: https://www.bizjournals.com/chicago/news/2026/09/23/chicago-mayor-introduces-data-center.html | http_403
+- fetch failed: https://therealdeal.com/chicago/2026/10/06/chicagolands-mchenry-county-weighs-data-center-moratorium | http_403
+- fetch failed: https://www.yahoo.com/news/politics/articles/chicago-mayor-johnson-proposes-12-183629887.html | http_403
+- fetch failed: https://crescent-news.com/news/local_news/defiance-library-levy-proposal-defeated-data-center-prohibition-approved/article_5968ece1-d570-48f8-8137-2bbeef078889.html | http_429
+- fetch failed: https://wfmj.com/news/local-news/hubbard/decision-2026-data-center-ban-passes-in-hubbard/article_8cccc076-a29e-45dc-8baa-a4bf9f9ac7fe.html | http_429
+- fetch failed: https://wfmj.com/news/local-news/hubbard/hearing-tonight-on-hubbard-township-data-center-zoning/article_b353dd4f-6c95-4754-a70b-19267bc048bd.html | http_429
+- fetch failed: https://yahoo.com/news/politics/articles/hubbard-city-voters-decide-data-152324938.html | http_403
+- fetch failed: https://wfmj.com/news/local-news/hubbard-township-trustees-vote-down-proposed-data-center-regulations/article_1e0dd4f9-66f6-481c-b235-5c66f3edb08c.html | http_429
+- fetch failed: https://wfmj.com/news/local-news/hubbard/decision-2026-hubbard-city-voters-can-approve-or-reject-data-center-ban/article_fe70643c-a1e8-44cc-8ccb-56a5a52854d6.html | http_429
+- fetch failed: https://hoodline.com/2026/11/hubbard-township-trustee-moves-to-ban-secret-data-center-deals-after-nda-uproar | timeout
+- fetch failed: https://wfmj.com/news/local-news/hubbard/data-center-opponents-to-petition-hubbard-township-trustees-tonight/article_b0fa8481-4bcb-454e-8ee5-c42dbe7f1f96.html | http_429
+- fetch failed: https://wytv.com/news/local-news/hubbard-city-voters-to-decide-on-data-center-ban | http_403
+- fetch failed: https://wkbn.com/news/elections/hubbard-city-voters-to-decide-on-data-center-ban | http_403
+- fetch failed: https://journal-news.com/local/elections/trenton-data-center-ban-passes-with-nearly-80-of-the-vote/article_63a9951a-54e1-5dcc-86b3-e70ed7887ce2.html | http_429
+- fetch failed: https://daytondailynews.com/local/piqua-and-trenton-voters-approved-bans-on-large-data-centers/article_31fd66e3-370d-5190-9115-413295a5e5da.html | http_429
+- fetch failed: https://yahoo.com/news/politics/articles/ohioans-overwhelmingly-pass-data-center-051528805.html | http_403
+- fetch failed: https://journal-news.com/local/proposed-amazon-data-center-could-face-another-hurdle-as-township-moves-to-ban-the-developments/article_bb83bba2-9a91-563b-bb44-220dc9de2ad3.html | http_429
+- fetch failed: https://journal-news.com/local/proposed-amazon-data-center-could-face-another-hurdle-as-st-clair-twp-moves-to-ban/article_bb83bba2-9a91-563b-bb44-220dc9de2ad3.html | http_429
+- fetch failed: https://wvxu.org/environment/2026-11-03/trenton-votes-to-ban-data-centers | url_error
+- fetch failed: https://wvxu.org/local-news/2026-11-19/trenton-residents-intervene-to-protect-voter-approved-data-center-ban-after-developers-challenge | url_error
+- fetch failed: https://journal-news.com/local/data-center-developer-files-federal-lawsuit-challenging-ban-in-trenton/article_0a089bbd-98f7-5ff8-a45f-bd3ae6b5f6d1.html | http_429
+- fetch failed: https://yahoo.com/news/politics/articles/data-centers-0-21-ballot-220902943.html | http_403
+- fetch failed: https://wvxu.org/politics/2026-11-13/developer-sues-trenton-over-voter-approved-data-center-ban | url_error
+- fetch failed: https://wuky.org/wuky-news/2026-10-27/another-kentucky-city-puts-pin-in-data-centers | url_error
+- fetch failed: https://www.kxan.com/news/local/georgetown/georgetown-neighbors-raise-concerns-over-proposed-data-center/ | http_403
+- fetch failed: https://hoodline.com/2026/10/somerset-county-passes-strict-new-rules-on-data-centers-before-any-project-is-even-filed | timeout
+- fetch failed: https://yahoo.com/news/us/articles/why-somerset-county-commissioners-adopted-191808759.html | http_403
+- fetch failed: https://yahoo.com/news/us/articles/group-planning-rally-against-data-114800716.html | http_403
+- fetch failed: https://kvrr.com/news/local/complaint-filed-with-attorney-general-against-harmony-township-over-data-center/article_a55e8b27-d495-418e-831b-2799f7ce3eea.html | http_429
+- fetch failed: https://kvrr.com/news/local/harmony-township-cancels-energy-moratorium-vote-following-legal-challenges/article_181bd7c5-f476-4a32-bf66-dca3f975fcf6.html | http_429
+- fetch failed: https://kvrr.com/homepage/harmony-township-was-supposed-to-meet-to-vote-on-whether-to-impose-a-two-year/article_ee8178d8-1b22-4dc9-b3d6-f6c1d34efd6e.html | http_429
+- fetch failed: https://www.star-telegram.com/news/local/fort-worth/article318024974.html | timeout
+- fetch failed: https://yahoo.com/news/articles/data-center-concerns-grow-despite-233041844.html | http_403
+- fetch failed: https://hoodline.com/2026/11/fort-worth-lands-600m-carrier-plant-as-texas-grid-strains-under-data-center-boom | timeout
+- fetch failed: https://yahoo.com/news/articles/fort-worth-data-center-regulations-184135668.html | http_403
+- fetch failed: https://hoodline.com/2026/11/fort-worth-weighs-90-day-data-center-pause-as-public-hearing-looms | timeout
+- fetch failed: https://wxpr.org/community/2026-10-21/wisconsin-rapids-rejects-permit-for-data-center | url_error
+- fetch failed: https://timeswv.com/news/business/how-one-developer-plans-to-build-a-big-data-center-in-los-angeles-county-where/article_ad11442d-b0e5-45b1-8348-57da7b205857.html | http_429
+- fetch failed: https://hoodline.com/2026/10/richmond-has-zero-data-centers-but-just-banned-them-for-two-years-anyway | timeout
+- fetch failed: https://hoodline.com/2026/11/moreno-valley-bans-data-centers-for-45-days-eyes-permanent-ban-next | timeout
+- fetch failed: https://riversiderecord.org/perris-citywide-data-center-ban/ | http_403
+- fetch failed: https://www.raincrossgazette.com/disagreeing-better-should-riverside-pause-data-center-development/ | http_403
+- fetch failed: https://riversiderecord.org/riverside-city-code-temporary-data-center-ban | http_403
+- fetch failed: https://riversiderecord.org/moreno-valley-data-center-moratorium | http_403
+- fetch failed: https://raincrossgazette.com/riverside-keeps-data-centers-off-limits-while-studying-future-rules | http_403
+- fetch failed: https://riversiderecord.org/jurupa-valley-data-center-discussion | http_403
+- fetch failed: https://yahoo.com/news/politics/articles/volusia-county-council-takes-final-151148056.html | http_403
+- fetch failed: https://einnews.com/pr_news/951243247/volusia-county-council-takes-final-step-to-prohibit-large-scale-data-centers-in-unincorporated-areas | http_403
+- fetch failed: https://beacononlinenews.com/articles/news/county-moves-to-ban-huge-ai-complexes-in-its-domain | timeout
+- fetch failed: https://wftv.com/news/local/volusia-county-council-decide-ban-large-scale-ai-data-centers/SHVSEKGZ2ZBDBP6BVFOZY4WAQM | http_403
+- fetch failed: https://www.nj.com/business/2026/10/more-than-100-nj-towns-have-banned-data-centers-see-where-the-fight-is-spreading.html | http_403
+- fetch failed: https://hoodline.com/2026/11/data-centers-in-parsippany-troy-hills | timeout
+- fetch failed: https://hoodline.com/2026/11/bridgewater-bans-data-centers-at-route-22-site-joins-100-plus-nj-towns-saying-no | timeout
+- fetch failed: https://hoodline.com/2026/10/hackettstown-council-bans-data-centers-townwide-in-4-0-vote | timeout
+- fetch failed: https://communitynews.org/towns/lawrence-gazette/lawrence-planning-board-delays-vote-on-data-center-ban | http_404
+- fetch failed: https://hoodline.com/2026/11/south-orange-moves-to-ban-ai-data-centers-joining-100-plus-nj-towns | timeout
+- fetch failed: https://nj.com/business/2026/10/this-industrial-nj-city-has-refineries-and-warehouses-but-it-wont-take-an-ai-data-center.html | http_403
+- fetch failed: https://yahoo.com/news/articles/industrial-n-j-city-refineries-120159888.html | http_403
+- fetch failed: https://yahoo.com/news/us/articles/jersey-residents-raise-alarms-over-112845906.html | http_403
+- fetch failed: https://www.nj.com/business/2026/10/this-huge-nj-data-center-wants-to-run-12-diesel-generators-and-residents-are-pushing-back.html | http_403
+- fetch failed: https://nj.com/business/2026/10/whos-behind-controversial-nj-data-center-state-records-hint-its-this-global-media-giant.html | http_403
+- fetch failed: https://www.tapinto.net/towns/south-brunswick/sections/government/articles/congresswoman-bonnie-watson-coleman-and-state-senator-andrew-zwicker-ask-nj-department-of-environmental-protection-to-put-the-brakes-on-south-brunswick-s-sentinel-data-center | http_403
+- fetch failed: https://www.mycentraljersey.com/story/opinion/2026/10/29/south-brunswick-data-center-diesel-generators-opinion/92457993007/ | http_403
+- fetch failed: https://www.tapinto.net/towns/princeton/sections/around-new-jersey/articles/at-a-packed-princeton-church-opponents-of-south-brunswick-data-center-sound-the-alarm | http_403
+- fetch failed: https://www.tapinto.net/towns/franklin-township-and-somerset/sections/health-and-wellness/articles/could-a-south-brunswick-data-center-impact-franklin-s-air-quality-town-hall-set-for-friday | http_403
+- fetch failed: https://tapinto.net/towns/princeton/sections/government/articles/princeton-high-student-to-nj-governor-who-will-protect-us-from-south-brunswick-data-center | http_403
+- fetch failed: https://hoodline.com/2026/10/south-brunswick-data-center-s-12-diesel-generators-spark-princeton-pushback/ | timeout
+- fetch failed: https://www.localsyr.com/news/local-news/lansing-residents-data-center/ | http_403
+- fetch failed: https://yahoo.com/news/articles/lansing-town-board-vote-favor-075645875.html | http_403
+- fetch failed: https://fltimes.com/news/lansing-town-board-approves-data-center-ban/article_e289d1f7-b147-4706-87c1-3815115b0e51.html | http_429
+- fetch failed: https://oregonlive.com/politics/2026/11/oregons-data-center-debate-is-heating-up-heres-where-things-stand.html | http_403
+- fetch failed: https://www.oregonlive.com/silicon-forest/2026/10/oregon-gov-kotek-orders-halt-to-data-center-air-water-permitting-it-is-effectively-a-temporary-moratorium.html | http_403
+- fetch failed: https://hoodline.com/2026/11/oregon-city-freezes-data-center-projects-for-120-days-even-with-none-on-the-books | timeout
+- fetch failed: https://oregonlive.com/washingtoncounty/2026/11/hillsboro-data-center-moratorium-could-be-extended-up-to-6-months-as-city-drafts-new-rules.html | http_403
+- fetch failed: https://www.koin.com/news/politics/treasured-lands-oregon-congresswoman-introduces-bill-banning-data-centers-on-public-land/ | http_403
+- fetch failed: https://www.yahoo.com/news/politics/articles/treasured-lands-oregon-congresswoman-introduces-225218397.html | http_403
+- fetch failed: https://wyso.org/government-politics-news/2026-11-04/across-southwest-ohio-voters-pushed-back-against-data-centers-and-politicians-who-support-them | url_error
+- fetch failed: https://shiftdelete.net/en/ohio-data-center-ban | http_403
+- fetch failed: https://journal-news.com/local/opinion/opinion-do-we-understand-what-were-saying-no-to-with-data-centers/article_9aa6b7d3-b25f-51a4-8138-6ddc917b256e.html | http_429
+- fetch failed: https://miamivalleytoday.com/piqua-commissioners-ousted-in-recall-effort-data-center-ban-approved | http_403
+- fetch failed: https://delgazette.com/2026/11/10/sunbury-voters-approve-data-center-measure | http_403
+- fetch failed: https://fourweekmba.com/ai-sunbury-data-center-ban-passes-78-64-amazon-proposed-2b | http_403
+- fetch failed: https://delgazette.com/2026/11/03/data-centers-dominate-meetings | http_403
+- fetch failed: https://votes.decisiondeskhq.com/races/2026-11-03/ohio-sunbury-prohibit-data-centers-nonpartisan-ballot-question | http_429
+- fetch failed: https://www.delgazette.com/2026/10/24/closer-look-at-amazons-plans-in-sunbury/ | http_403
+- fetch failed: https://www.commercialappeal.com/story/news/politics/2026/10/13/shelby-county-commission-tennessee-data-center-moratorium/92216318007/ | http_403
+- fetch failed: https://yahoo.com/news/us/articles/pause-data-center-applications-ends-002346862.html | http_403
+- fetch failed: https://utilitydive.com/news/data-center-slowdown-raises-risks-for-utility-investments/874924 | http_403
+- fetch failed: https://www.utilitydive.com/news/pjm-rto-large-load-interconnection-ferc-show-cause/874872/ | http_403
+- fetch failed: https://www.wsav.com/news/datacenters/bulloch-county-extends-data-center-moratorium/ | http_403
+- fetch failed: https://seattletimes.com/seattle-news/climate-lab/wa-lawmakers-seek-to-rein-in-data-centers-as-public-sentiment-sours | http_403
+- fetch failed: https://www.dailytargum.com/article/cocowvkvnxux-20261202 | http_403
+- fetch failed: https://wreg.com/news/local/horn-lake-to-sound-off-on-proposed-data-center-moratorium/ | http_403
+- fetch failed: https://yahoo.com/news/us/articles/chatham-county-weigh-rules-massive-102500321.html | http_403
+- fetch failed: https://amp.newsobserver.com/news/local/counties/chatham-county/article318102470.html | timeout
+- fetch failed: https://www.localsyr.com/news/local-news/town-of-cicero-leaders-vote-down-a-data-center-moratorium-councilors-say-the-law-is-too-vague/ | http_403
+- nothing usable (kind none): AK Fairbanks North Star Borough | https://www.alaskasnewssource.com:443/2026/11/17/fnsb-planning-commission-recommends-data-center-moratorium/ | Planning Commission recommended an 18-month permit moratorium on large-scale data centers; the assembly must still give final approval.
+- nothing usable (kind none): AK Fairbanks North Star Borough | https://gathergov.com/articles/data-center-moratorium-2026-tracker | Page mentions testimony supporting a moratorium in the borough but gives no adoption, vote date or status.
+- no county: CA Monterey Park | https://gathergov.com/articles/data-center-moratorium-2026-tracker | Monterey Park voters approved Measure NDC in June 2026, permanently prohibiting data centers citywide.
+- no county: TX San Marcos | https://gathergov.com/articles/data-center-moratorium-2026-tracker | San Marcos city council voted 4-3 in June 2026 to make data centers ineligible in every zoning district.
+- no county: MS Olive Branch | https://gathergov.com/articles/data-center-moratorium-2026-tracker | Olive Branch, Mississippi overturned its data center moratorium after a developer sued.
+- no county: CA Commerce | https://gathergov.com/articles/data-center-moratorium-2026-tracker | Commerce, California adopted a 45-day urgency moratorium on data centers.
+- no county: IL Elgin | https://www.chicagotribune.com/2026/09/15/elgin-council-moratorium-data-centers/ | Elgin city council gave unanimous preliminary approval to a one-year data center development moratorium; a final vote is to occur at a future council meeting.
+- jurisdiction not named on page: NY New York State | https://www.techtimes.com/articles/327991/20260924/chicago-introduces-moratorium-halt-data-centers-ai-grid-costs-hit-residential-bills.htm | Governor Kathy Hochul imposed a one-year moratorium on new data centers using 50 megawatts or more of power.
+- jurisdiction not named on page: TX Texas State | https://www.techtimes.com/articles/327991/20260924/chicago-introduces-moratorium-halt-data-centers-ai-grid-costs-hit-residential-bills.htm | Governor Greg Abbott announced a pause on all new Texas data center project approvals pending Public Utility Commission audits.
+- nothing usable (kind none): MA Methuen | https://www.eagletribune.com/news/merrimack_valley/proposal-would-pause-data-center-projects/article_132b1128-0e5b-4d11-b256-8e6ee33159e7.html | Mayor D.J. Beauregard drafted an ordinance proposing a one-year moratorium on data center development in Methuen; the City Council was to discuss it. No adoption is reported.
+- no county: MA Methuen | https://shrewsburypost.com/2026/09/08/data-center-development-faces-proposed-one-year-moratorium-in-methuen/ | Mayor D.J. Beauregard proposed a one-year zoning moratorium on new large-scale data centers in Methuen, with a City Council vote scheduled for September 8, 2026.
+- no county: OH Oregon | https://www.13abc.com:443/2026/11/04/oregon-approves-data-center-restriction-charter-amendment/ | Voters approved a charter amendment capping data centers at 25 megawatts in Oregon, Ohio; it passed with 60% of the vote.
+- no county: OH Defiance | https://www.13abc.com:443/2026/11/04/oregon-approves-data-center-restriction-charter-amendment/ | Voters approved a charter amendment in Defiance, Ohio prohibiting data centers over 25 megawatts within city limits.
+- no county: OH Defiance | https://www.13abc.com:443/2026/11/04/oregon-approves-data-center-restriction-charter-amendment/ | Defiance, Ohio has a data center moratorium that went into effect in September 2026 and is reported to last six months.
+- no county: OH Defiance | https://www.13abc.com:443/2026/10/28/defiance-voters-decide-charter-amendment-limiting-data-center-size/ | Defiance City Council passed a temporary moratorium on data centers, reported as in effect from September for six months.
+- nothing usable (kind none): OH Defiance | https://www.ohio.news/stories/ohio-voters-across-18-municipalities-will-decide-21-separate-data-center-questions-this-election/ | Page says Defiance is considering an outright ban on data center construction; no adoption date, vote outcome, or scope is reported.
+- dropped on escalation re-read: IN Indianapolis | https://suedatacenters.org/guides/data-center-moratoriums-tracker | City council adopted a moratorium through December 31, 2027, with three previously approved projects exempt; Metropolitan Development Commission voted 6 to 0.
+- dropped on escalation re-read: OR Hillsboro | https://suedatacenters.org/guides/data-center-moratoriums-tracker | City adopted a 120-day land use pause on data centers, the first in Oregon at the local level as stated on page.
+- dropped on escalation re-read: NM Santa Fe County | https://suedatacenters.org/guides/data-center-moratoriums-tracker | County adopted an 18-month pause on data centers with a 1 megawatt threshold, per the tracker.
+- dropped on escalation re-read: LA New Orleans | https://suedatacenters.org/guides/data-center-moratoriums-tracker | City adopted a citywide one-year pause on data centers, extendable to two years, per the tracker.
+- no county: MS Jackson | https://suedatacenters.org/guides/data-center-moratoriums-tracker | Jackson adopted a 183 day citywide pause on data centers by a 5 to 2 vote.
+- nothing usable (kind none): OH Defiance | https://archive.ph/SdOji | The page is a CAPTCHA security check with no content about data center measures.
+- no county: OH Defiance | https://www.start-midwest.com/news/ohio-voters-back-data-center-limits-as-developers-turn-to-jet-engines-for-power | Defiance, Ohio is listed among communities where voters passed outright data center bans in the November 2026 election.
+- no county: OH Piqua | https://ohiocapitaljournal.com/2026/11/09/data-centers-go-0-for-21-in-ballot-initiatives-around-ohio/ | Piqua voters approved a ballot measure prohibiting data centers within city limits.
+- further change from a second source: OH Trenton | https://local12.com/news/local/trenton-voters-overwhelmingly-approve-ban-large-data-centers-cincinnati-ohio-butler-county-voting-election-day-ballot-measure-megawatts-city-charter | add-oh-trenton-2026: date_adopted 2026-11-03
+- no county: OH Trenton | https://spectrumnews1.com/oh/columbus/news/2026/11/17/trenton-data-center-fight-heads-back-to-court-after-voter-ban | Trenton voters approved a ban on data centers over 25 megawatts; developer Prologis is suing the city in federal court to continue a project.
+- no county: OH Piqua | https://www.ovabc.org/ohio-data-center-legislation-what-contractors-should-watch-during-lame-duck/ | Piqua voters approved a ban on data centers within city limits in the November 2026 election, by a two-to-one margin.
+- no county: OH Trenton | https://explainx.ai/blog/amazon-17-billion-ohio-aws-data-centers-voter-bans-2026 | Trenton voters approved Issue 17, blocking data center facilities above 25 MW inside city limits, as reported by WVXU and the Cincinnati Enquirer.
+- no county: OH Sunbury | https://explainx.ai/blog/amazon-17-billion-ohio-aws-data-centers-voter-bans-2026 | Sunbury voters approved a charter ban on data centers over 25 megawatts, per a Start Midwest report published November 16, 2026.
+- no county: OH Sunbury | https://explainx.ai/blog/amazon-17-billion-ohio-aws-data-centers-voter-bans-2026 | Sunbury enacted a moratorium running through January 31, 2027, per a Start Midwest report; the adoption date is not stated.
+- no county: KY Georgetown | https://www.wkyt.com:443/2026/10/27/georgetown-extends-data-center-moratorium-june-2027/ | Georgetown City Council unanimously voted to extend the city's data center moratorium, with the expiration date moved to June 30, 2027.
+- no county: KY Georgetown | https://www.lex18.com/news/covering-kentucky/georgetown-extends-data-center-moratorium-to-june-2027-begins-drafting-citywide-hyperscale-ban | Georgetown city council extended its data center moratorium through June 30, 2027. The city has also begun drafting a citywide hyperscale data center ban, which has not been voted on.
+- nothing usable (kind none): ND Harmony Township | https://www.valleynewslive.com:443/2026/10/22/harmony-township-meeting-development-moratorium-canceled/ | Harmony Township officials canceled a Thursday meeting that was to vote on a proposed two-year development moratorium; no moratorium was adopted.
+- no county: ND Harmony Township | https://kfgo.com/2026/10/22/geronimo-power-ceo-offers-six-month-data-center-pause-ahead-of-disputed-harmony-township-moratorium-vote/ | Harmony Township canceled scheduled hearings and votes on six proposed energy moratoria over public notice challenges; no new vote date set.
+- no county: ND Harmony Township | https://www.wdayradionow.com/news/local-news/first-on-flag-family-billions-at-stake-as-harmony-township-weighs-data-center-pause/ | Harmony Township supervisors are set to consider a two-year moratorium on development, which the proposal would extend beyond data centers to other energy infrastructure.
+- no county: ND Harmony Township | https://kfgo.com/2026/10/19/former-harmony-township-leader-disputes-conflict-claims-challenges-automated-energy-bans/ | Harmony Township board has six proposed 24-month moratoria halting new approvals and construction for data centers and other energy projects, with a public hearing scheduled Thursday.
+- no county: TX Fort Worth | https://hyperlocalloop.com/fort-worth-council-to-review-data-center-regulation-recommendations-in-january/ | Fort Worth is pursuing a 90-day moratorium on new data center development, with a second public hearing scheduled and an expected effective date of Feb. 23; not yet adopted.
+- nothing usable (kind none): TX Fort Worth | https://fortworthreport.org/2026/11/10/fort-worth-takes-next-step-toward-data-center-moratorium-as-lawmakers-prep-legislation/ | Fort Worth City Council held the first of two required public hearings on a proposed 90-day data center moratorium on Nov. 10, 2026; second hearing and vote not yet held.
+- nothing usable (kind none): TX Fort Worth | https://www.cbsnews.com/texas/news/fort-worth-data-centers-90-day-moratorium-residents-concerns-november-2026/ | Fort Worth is considering a proposed 90-day temporary moratorium on new data center development; the vote is not yet scheduled and the proposal has not been adopted.
+- no county: TX Fort Worth | https://www.nbcdfw.com/news/local/fort-worth-data-center-special-commission-recommendations/4104274/ | Fort Worth City Council approved a 90-day moratorium on new data center rezoning and permit applications while the city considers future regulations.
+- jurisdiction not named on page: TX Texas Governor's Office | https://www.fox4news.com/news/texas-data-center-permits-moving-forward-again-after-abbott-pause | Gov. Greg Abbott ordered a pause on TCEQ approval of data center permits pending an ERCOT audit; TCEQ has since resumed permit reviews.
+- nothing usable (kind none): TX Fort Worth | https://www.fox4news.com/news/fort-worth-leaders-receive-data-center-recommendations-could-lead-moratorium-development | Fort Worth council received 19 data center recommendations from a city commission without acting; a 90-day temporary moratorium is under consideration, with a hearing planned for January 12, 2027.
+- nothing usable (kind none): TX Fort Worth | https://communityimpact.com/keller-roanoke-northeast-fort-worth/government/fort-worth-holds-1st-public-hearing-on-data-center-moratorium/ | Fort Worth council initiated a moratorium process Aug. 11; first public hearing held Nov. 10; second hearing set Jan. 12 and second reading Feb. 23, 2027. Not yet adopted.
+- no county: TX Fort Worth | https://www.fwweekly.com/2026/11/11/data-center-moratorium/ | Fort Worth City Council voted unanimously on Aug 11 to initiate a process toward a temporary data center moratorium, with further hearings and a February supermajority vote required.
+- jurisdiction not named on page: TX Texas Governor Greg Abbott | https://www.nbcdfw.com/investigations/what-a-new-texas-governor-could-mean-for-data-centers/4101794/ | Governor Greg Abbott paused state permits for new data centers so state agencies can audit projects in the pipeline and analyze grid impacts.
+- jurisdiction not named on page: TX Texas Governor Greg Abbott | https://fortworthreport.org/2026/10/22/what-data-center-laws-do-tarrant-officials-residents-want-to-see-from-texas-legislature/ | Page references Gov. Greg Abbott halting environmental permitting for data center hubs; the page gives no order date, scope or term.
+- no county: CA Monterey Park | https://www.pacificresearch.org/california-already-won-the-data-center-fight-now-dont-blow-it/ | Opinion blog states Monterey Park banned data centers outright; no adoption date or scope details given.
+- no county: CA Whittier | https://www.foxla.com/news/whittier-ban-data-centers-car-washes | Whittier City Council approved a 45-day moratorium on permits for data centers, car washes, massage parlors and detention centers while it drafts permanent regulations.
+- nothing usable (kind none): CA Los Angeles County | https://api.finexus.net/api/news/events/e2a3b159-1be4-47e3-b294-e87a5296f8db/html | Page mentions Los Angeles County moratoriums on large-scale data centers in unincorporated areas, with no adoption date, expiry or vote given.
+- no county: CA Moreno Valley | https://www.pressenterprise.com/2026/11/19/moreno-valley-adopts-temporary-ban-on-data-centers-plans-study-for-further-ban/ | Moreno Valley adopted a temporary ban on data centers and plans a study for a further permanent ban; the page gives no ban length or size limits.
+- no county: CA Riverside | https://lcsilenceiscomplicity1.substack.com/p/southern-california-still-has-not | Riverside city council voted 5 to 2 to stop accepting data center proposals for now, per a page citing the November vote.
+- no county: CA Riverside | https://www.remio.ai/post/riverside-data-center-ban-affirms-zoning-limits-while-ai-rules-take-shape | Riverside City Council did not adopt the proposed 45-day data center moratorium; it passed a resolution affirming that existing zoning prohibits data centers.
+- no county: NJ Cranbury Township | https://newjersey.news12.com/2026/10/14/data-centers-banned-in-cranbury-as-advocates-push-for-statewide-moratorium/1Rho6KZjvpztxmVCoMmO0p | Cranbury Township Committee voted to prohibit data centers within town limits. The page gives no size or district limit.
+- no county: NJ Cranbury Township | https://www.insidernj.com/press-release/cranbury-bans-data-centers-and-immigrant-detention-centers/ | Cranbury Township Committee voted to ban data centers within the township; the page gives no size or district limit.
+- no county: NJ Cranbury Township | https://www.thecooldown.com/green-tech/cranbury-new-jersey-data-center-ban-statewide-moratorium/ | Cranbury Township Committee voted to prohibit data centers. The page gives no vote date, size limit or district limit.
+- no county: NJ East Brunswick | https://patch.com/new-jersey/southbrunswick/global-media-giant-confirms-it-s-behind-south-brunswick-data-center | Page reports East Brunswick passed a local ban on data center construction; no adoption date, scope or size limit is given.
+- no county: NJ North Brunswick | https://patch.com/new-jersey/southbrunswick/global-media-giant-confirms-it-s-behind-south-brunswick-data-center | Page reports North Brunswick passed a local ban on data center construction; no adoption date, scope or size limit is given.
+- no county: NJ East Brunswick | https://patch.com/new-jersey/southbrunswick/amp/35095474/global-media-giant-confirms-it-s-behind-south-brunswick-data-center | East Brunswick has passed a local ban on data center construction, as reported by Patch. Adoption date and size or district limits are not stated.
+- no county: NJ North Brunswick | https://patch.com/new-jersey/southbrunswick/amp/35095474/global-media-giant-confirms-it-s-behind-south-brunswick-data-center | North Brunswick has passed a local ban on data center construction, as reported by Patch. Adoption date and size or district limits are not stated.
+- nothing usable (kind none): NJ South Brunswick | https://patch.com/new-jersey/southbrunswick/amp/35095474/global-media-giant-confirms-it-s-behind-south-brunswick-data-center | Page says the township is drafting a conditional-use ordinance for future data centers. No ban adoption or scheduled vote is reported.
+- no county: NJ Hopewell Township | https://princetoninfo.com/business/south-brunswick-data-center-fuels-growing-regional-backlash/ | Township Committee voted Nov 9, 2026 to introduce an ordinance prohibiting data centers in all commercial, business and industrial zoning districts; final adoption pending.
+- no county: NJ East Brunswick | https://princetoninfo.com/business/south-brunswick-data-center-fuels-growing-regional-backlash/ | East Brunswick reportedly adopted a local ban on data center construction, according to media reports; date and ordinance details not given.
+- no county: NJ North Brunswick | https://princetoninfo.com/business/south-brunswick-data-center-fuels-growing-regional-backlash/ | North Brunswick reportedly adopted a local ban on data center construction, according to media reports; date and ordinance details not given.
+- jurisdiction not named on page: NY New York State | https://www.fingerlakes1.com/2026/12/01/new-york-reviews-ai-data-centers-as-report-warns-of-a-rush-to-gas/ | Gov. Hochul's July executive order has the Department of Environmental Conservation hold discretionary permit applications for new or expanded data centers not yet deemed complete.
+- dropped on escalation re-read: NY Gov. Kathy Hochul | https://www.cornellsun.com/article/2026/11/lansing-residents-confront-proposed-data-center-ban-at-town-hall | Governor Hochul announced a one-year statewide moratorium on hyperscale data centers above 50 megawatts.
+- no county: NY Lansing | https://www.cornellsun.com/article/2026/11/lansing-residents-confront-proposed-data-center-ban-at-town-hall | Lansing Town Board held a public hearing on a proposed ban on data center development and cryptocurrency mining, with a vote scheduled for the following night.
+- no county: NY Lansing | https://www.cornellsun.com/article/2026/11/lansing-town-board-votes-to-ban-data-centers-but-last-minute-petition-may-change-the-rules-of-the-game | Lansing Town Board voted 3-2 to approve a zoning law banning data center development and cryptocurrency data mining; a protest petition signed by 67 landowners could nullify it.
+- no county: NY Lansing | https://cnycentral.com/news/local/lansing-weighs-data-center-ban-as-debate-spreads-across-central-new-york | Lansing Town Board is considering a zoning change that would effectively prohibit data centers and cryptocurrency mining facilities, with a public hearing and vote scheduled.
+- nothing usable (kind none): NY Lansing | https://ithacavoice.org/2026/11/terawulf-takes-legal-action-against-town-of-lansing/ | Town of Lansing Board is reported to be weeks away from a vote on whether to ban data centers; the page gives no vote date or ban details.
+- nothing usable (kind none): NY Lansing | https://cnycentral.com/news/local/proposed-lansing-data-center-ban-draws-packed-hearing-boos-and-debate | Proposed townwide zoning amendment would define data centers and cryptocurrency mining facilities and prohibit them under the zoning code; no vote outcome reported.
+- no county: NY Lansing | https://www.wbng.com/2026/11/18/lansing-residents-push-town-board-ban-data-centers-crypto-mining/ | Town Board is considering a zoning change that would make data centers and cryptocurrency mining facilities disallowed uses in Lansing; a vote is scheduled.
+- conflicting sources: OR Oregon | https://www.opb.org/article/2026/10/22/oregon-counties-cities-data-centers-could-cost-millions/ | date_adopted differ from https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- no county: OR Hillsboro | https://www.opb.org/article/2026/10/22/oregon-counties-cities-data-centers-could-cost-millions/ | Hillsboro adopted a 120-day moratorium on data centers and battery storage in July; the council then approved permanent rules capping data center land at just over 600 acres citywide.
+- dropped on escalation re-read: TX Texas Commission on Environmental Quality | https://ijr.com/journals/dcnf/here-are-the-governors-who-want-to-put-the-freeze-on-new-data-centers-4842ef32 | Governor Abbott directed TCEQ to stop issuing data center permits until a grid and water audit was done; the office said permits could resume on Nov 13.
+- jurisdiction not named on page: OR Oregon Department of Environmental Quality | https://ijr.com/journals/dcnf/here-are-the-governors-who-want-to-put-the-freeze-on-new-data-centers-4842ef32 | Gov. Kotek asked Oregon DEQ to use its administrative authority to pause air and water permits for new or expanded data centers until July 1, 2027.
+- no county: OR Oregon City | https://katu.com/news/local/oregon-city-adopts-120-day-data-center-moratorium | Oregon City commissioners adopted a 120-day moratorium blocking applications for data center and battery energy storage development in five industrial and mixed-use zones.
+- jurisdiction not named on page: OR Oregon Governor Tina Kotek | https://oregoncapitalchronicle.com/2026/11/18/oregon-has-more-hyperscale-data-centers-than-all-but-one-u-s-state-study-finds/ | Governor Tina Kotek ordered state agencies to stop issuing environmental permits for new and expanded data center construction, per a November 2026 news report.
+- jurisdiction not named on page: OR Office of Governor Tina Kotek (Oregon Department of Environmental Quality) | https://www.opb.org:443/article/2026/11/18/eastern-oregon-data-centers-technology-environment-business/ | Gov. Tina Kotek ordered the Oregon DEQ to pause all air and water pollution permits for new or expanding data centers statewide until July.
+- dropped on escalation re-read: OR Oregon Department of Environmental Quality | https://www.opb.org/article/2026/10/13/oregon-data-centers-technology-amazon-tina-kotek/ | Gov. Tina Kotek directed Oregon DEQ, by letter, to pause air and water pollution permits for new or expanding data centers until July 2027, and to stop processing related city and county wastewater…
+- conflicting sources: OR Oregon | https://www.opb.org/article/2026/10/13/oregon-data-centers-technology-amazon-tina-kotek/ | date_adopted differ from https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- jurisdiction not named on page: OR Oregon (Governor Tina Kotek) via Department of Environmental Quality | https://oregoncapitalchronicle.com/2026/10/13/oregon-governor-orders-pause-on-environmental-permits-to-build-or-expand-data-centers/ | Governor Kotek ordered the Oregon Department of Environmental Quality to pause approval of new state and federal air and water pollution permits for data center projects until July 1, 2027.
+- no county: OR Hillsboro | https://youroregonnews.com/2026/11/18/hillsboro-extends-data-center-moratorium-for-6-more-months/ | Hillsboro City Council unanimously extended its temporary moratorium on new data center development and battery energy storage facilities for six months.
+- jurisdiction not named on page: OR Oregon Department of Environmental Quality | https://sentisense.ai/blog/us-data-center-moratoriums-by-state/ | Governor directive pauses DEQ processing and issuance of air and water discharge permits for new or expanded data centers, with no size threshold named, until July 1, 2027.
+- jurisdiction not named on page: NY New York State Department of Environmental Conservation | https://sentisense.ai/blog/us-data-center-moratoriums-by-state/ | Executive Order 62 pauses DEC discretionary environmental permit applications for data centers of at least 50 MW that are pending or later filed and not complete before July 14.
+- no county: AL Harpersville | https://sentisense.ai/blog/us-data-center-moratoriums-by-state/ | Harpersville adopted a town pause on data centers on August 3; the page gives no scope or end date.
+- conflicting sources: OR Oregon (Governor Tina Kotek) | https://www.opb.org/article/2026/11/19/oregon-hyperscale-data-centers/ | date_adopted differ from https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- no county: OH Piqua | https://dayton247now.com/news/local/voters-in-urbana-and-piqua-reject-data-center-projects-leaving-next-steps-unclear | Piqua voters approved a charter amendment adding Section 138 to the city charter, prohibiting construction of data center facilities that meet specific criteria.
+- no county: OH Urbana | https://dayton247now.com/news/local/voters-in-urbana-and-piqua-reject-data-center-projects-leaving-next-steps-unclear | Urbana voters approved a ban on data center construction at the Nov. 3, 2026 election, with 77 percent voting yes.
+- conflicting sources: TX Texas | https://newmarketpitch.com/blogs/news/ai-data-center-democrats-block | date_adopted differ from https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- no county: OH Piqua | https://x.com/jdcapelouto/status/2117821128991494330 | Voters approved a ban on data centers over 25 MW in Piqua, Ohio, according to a social media post about the November 2026 ballot results.
+- no county: OH Pataskala | https://voltgridnews.com/story/sunbury-ohio-bans-25-mw-data-centers-2-809-763-as-14-towns-pass-limits | Pataskala voters approved a charter ban on large data centers in the Nov. 3 election, per Fortune as reported by the page.
+- no county: OH Trenton | https://voltgridnews.com/story/sunbury-ohio-bans-25-mw-data-centers-2-809-763-as-14-towns-pass-limits | Trenton voters approved a data center ban about 80% to 20% in the Nov. 3 election; it likely will not affect an AWS campus already under construction.
+- no county: OH Sunbury | https://finance.biggo.com/news/23194639-2498-497d-945d-68fbb79441f3 | Sunbury, Ohio has imposed a data-center moratorium running through January 2027, per the page. Adoption date and scope are not stated.
+- no county: OH Sunbury | https://finance.yahoo.com/technology/ai/articles/amazons-2-billion-data-center-182436976.html | Sunbury, Ohio has imposed a data-center moratorium running through January 2027, per the article. Adoption date not given.
+- no county: OH Sunbury | https://finance.yahoo.com/technology/ai/articles/amazons-2-billion-data-center-182436976.html | Citizen ballot measure in Sunbury, Ohio to prohibit facilities requiring more than 25 MW of electricity; vote scheduled on Election Day, outcome not reported.
+- no county: OH Sunbury | https://www.tokenpost.com/news/regulation/48849 | Sunbury voters approved a charter amendment banning data centers using at least 25 megawatts of electricity; facilities below that threshold are outside the ban.
+- no county: OH Sunbury | https://www.unite.ai/ohio-voters-back-local-data-center-limits-in-unofficial-results/ | Sunbury charter amendment passed by voters on November 3, 2026, prohibiting covered data center construction over 25 MW per the page; results unofficial.
+- jurisdiction not named on page: TX Texas Governor's Office | https://dailycaller.com/2026/11/29/governors-data-center-pause-moratorium-hinojosa-bottoms-haaland-abbott/ | Gov. Abbott directed the Texas Commission on Environmental Quality to stop issuing data center permits until state grid and water audits were complete.
+- jurisdiction not named on page: NY New York Governor's Office | https://dailycaller.com/2026/11/29/governors-data-center-pause-moratorium-hinojosa-bottoms-haaland-abbott/ | Gov. Hochul's executive order directs DEC to hold data center permit applications in abeyance for facilities using 50 MW or more until environmental review is complete.
+- jurisdiction not named on page: OR Oregon Governor's Office | https://dailycaller.com/2026/11/29/governors-data-center-pause-moratorium-hinojosa-bottoms-haaland-abbott/ | Gov. Kotek's office paused state agency work on requests to use state-owned land for data centers through July 1, 2027.
+- jurisdiction not named on page: OR Oregon Department of Environmental Quality | https://dailycaller.com/2026/11/29/governors-data-center-pause-moratorium-hinojosa-bottoms-haaland-abbott/ | Gov. Kotek asked DEQ to pause air and water permits for new or expanded data centers until July 1, 2027.
+- no county: TX Denton | https://wisevoter.com/world/us/tx/denton/2026/12/02/denton-council-pauses-data-center-development | Denton City Council voted 6-0 to pause new data center development for 90 days within city limits, city water and wastewater CCN areas, and Denton Municipal Electric service area.
+- jurisdiction not named on page: NY New York State | https://wisevoter.com/world/us/ny/2026/12/01/new-york-pauses-data-center-permits-review | Governor Kathy Hochul's July 2026 executive order directs DEC to hold discretionary permit applications for new or expanded data centers pending the state's final environmental review.
+- no county: NY Lansing | https://wisevoter.com/world/us/ny/2026/12/01/new-york-pauses-data-center-permits-review | Lansing Town Board voted 3-2 on November 18, 2026 for a zoning change that would bar data centers; the page gives no size or district limits.
+- no county: FL Jacksonville | https://wisevoter.com/world/us/fl/jacksonville/2026/12/01/jacksonville-council-proposes-data-center-pause | Two Jacksonville City Council members proposed a one-year pause on new data center approvals while a task force studies effects; not yet adopted.
+- no county: OK Cherokee Nation | https://fractracker.org/2026/12/data-center-moratoriums-bans-ordinances/ | Cherokee Nation banned data centers on Nation land across 14 Oklahoma counties; privately zoned land within reservation boundaries is not covered.
+- jurisdiction not named on page: TN Metropolitan Government of Nashville and Davidson County | https://fractracker.org/2026/12/data-center-moratoriums-bans-ordinances/ | Nashville and Davidson County adopted a data center moratorium covering property throughout the whole county area; adoption date and length not given on page.
+- jurisdiction not named on page: TX Texas Commission on Environmental Quality (TCEQ) | https://news.graystak.com/p/texas-data-center-power-forward-calls | TCEQ suspended at least 17 stormwater construction permits for data center sites in October 2026 and resumed permitting about four weeks later, per the page.
+- nothing usable (kind none): AL | https://shattered.io/7-technologies-keep-data-centers-on-without-grid-overloads/
+- nothing usable (kind none): PA | https://casrai.org/news/nature-energy-data-centres-energy-burdens-wholesale-price-regressive-grid-cost-2026
+- no county: WA Seattle | https://lynnwoodtimes.com/2026/11/30/data-centers/ | Seattle imposed a one-year moratorium on large new data center projects in June 2026.
+- no county: MS Horn Lake | https://www.actionnews5.com/2026/12/01/horn-lake-considers-data-center-moratorium/ | Horn Lake Board of Mayor and Alderman is set to vote on a proposed year-long moratorium on future data center projects.
+- status regression active→pending: OH Sprigg Township | https://www.wlwt.com/article/sprigg-township-ohio-data-center-moratorium-proposal-amazon/74562630 | nm-oh-sprigg-township-2026: Sprigg Township's zoning commission urged trustees to approve a one-year data center moratorium and stop-work order on a planned Amazon project; trustees were set to…
+- jurisdiction not named on page: TN Metro Nashville | https://www.newschannel5.com/news/nashville-data-center-moratorium-ends-as-metro-council-advances-new-regulation | Nashville's six-month temporary moratorium on new data center applications, set by Metro, is reported as ending; the page gives no adoption or expiry date.
+- no county: TX Denton | https://communityimpact.com/denton/government/denton-city-council-approves-90-day-moratorium-on-data-centers/ | Denton City Council voted 6-0 to adopt an ordinance enacting a 90-day moratorium on new commercial data center developments, halting applications, permits and utility service agreements.
+- no county: TN Metro Nashville | https://fox17.com/news/local/nashville-data-center-moratorium-ends-today-what-happened-during-the-pause | Metro Nashville's temporary data center moratorium, which paused data center actions, expired on 2026-12-01; the page reports no plans to extend it.
+- no county: CO Aurora | https://sentinelcolorado.com/metro/microsoft-moves-forward-with-data-center-amid-new-aurora-moratorium-and-regulations/ | Aurora City Council unanimously adopted a partial moratorium barring data centers west and south of Powhaton Road and I-70 until after Sept. 30, 2027, or until land use rules are in place.
+- jurisdiction not named on page: TX Governor Greg Abbott (directive to TCEQ) | https://www.newsweek.com/greg-abbott-lifts-texas-data-center-pause-after-gina-hinojosa-win-12775037 | Governor Abbott directed the TCEQ on September 21, 2026 to issue no environmental permits sought by data center projects; TCEQ resumed permit issuing by November 16, 2026.
+- no county: MI Kalamazoo | https://milwoodkzoo.substack.com/p/have-your-say-city-of-kalamazoo-hosting | City of Kalamazoo passed a temporary moratorium earlier in 2026 while it drafts zoning rules for data centers and related facilities. Page gives no adoption date, scope or end date.
+- no county: MI Kalamazoo | https://wwmt.com/news/local/kalamazoo-data-center-battery-energy-storage-system-regulation-public-input-community-workshop-open-house-study-feedback-west-michigan | Kalamazoo City Commission adopted a temporary moratorium pausing acceptance and applications for data centers, battery energy storage, crypto mining and AI data centers while zoning rules are…
+- rejected in review (duplicate): TX Texas | https://ijr.com/journals/dcnf/here-are-the-governors-who-want-to-put-the-freeze-on-new-data-centers-4842ef32 | duplicate: add-state-tx-abbott-tceq-order-2026-09-21 (Governor Abbott order to TCEQ (2026-09-21), adopted 2026-09-21)
+- rejected in review (weak_source, duplicate): NY New York | https://naturalnews.com/2026-11-15-data-center-restrictions-benefit-miners-ai-ambitions.html | weak_source: the reading model's confidence is 0.45, below 0.6; duplicate: nm-state-ny-executive-order-no-62-2026 (Executive Order No. 62 (2026), adopted 2026-07-14)
+- rejected in review (duplicate): AK Fairbanks North Star Borough | https://www.alaskasnewssource.com:443/2026/10/24/fairbanks-borough-mayor-proposes-temporary-data-center-moratorium/ | Fairbanks North Star Borough's pending moratorium is already tracked, so adding it as a new measure would duplicate the existing row.
+- rejected in review (duplicate, date_less_precise, weak_source): NY New York | https://gathergov.com/articles/data-center-moratorium-2026-tracker | Executive Order 62 is already tracked with adoption date 2026-07-14; this aggregator page only restates it with a vaguer July 2026 date.
+- rejected in review (weak_source): CO Rio Grande County | https://gathergov.com/articles/data-center-moratorium-2026-tracker | This tracker article mentions Rio Grande County's one-year moratorium in passing, with no adoption date, so it cannot confirm the measure or that it is active now.
+- rejected in review (weak_source): CO Rio Grande County | https://gathergov.com/articles/data-center-moratorium-2026-tracker | The page is an aggregator tracker with only a one-sentence passing mention of Rio Grande County's ban, giving no date or terms, so it cannot support a new measure.
+- rejected in review (weak_source, date_unsupported): GA Morgan County | https://gathergov.com/articles/data-center-moratorium-2026-tracker | An aggregator tracker mentions Morgan County's 120-day moratorium only in passing, giving no adoption date or current status, so it cannot support a new active measure.
+- rejected in review (duplicate, date_unsupported, weak_source): OR Oregon | https://suedatacenters.org/guides/data-center-moratoriums-tracker | Kotek's statewide permit pause is already tracked; this aggregator page gives no Sept 8 adoption date or July 1 end date.
+- rejected in review (date_unsupported, duplicate): TX Texas | https://suedatacenters.org/guides/data-center-moratoriums-tracker | The page says only August 2026, not August 3, and the summary folds in the September TCEQ permit pause, which is already tracked.
+- rejected in review (duplicate, date_less_precise, weak_source): IN Indianapolis / Marion County | https://suedatacenters.org/guides/data-center-moratoriums-tracker | Indianapolis (Marion County) is already tracked: adopted 2026-08-19, expires 2027-12-31; this aggregator row duplicates it with a vaguer date.
+- rejected in review (other): MD Harford County | https://suedatacenters.org/guides/data-center-moratoriums-tracker | The page confirms a June 9 vote and June 10 signing, so the tracked signing date is not shown to be wrong and the correction adds nothing.
+- rejected in review (date_unsupported, weak_source): OH Freedom Township | https://suedatacenters.org/guides/data-center-moratoriums-tracker | The page only says Freedom Township had a moratorium by March 2026, which is not an adoption date, and this aggregator should not override the tracked 2026-01.
+- rejected in review (date_unsupported, weak_source): OH Henry Township | https://suedatacenters.org/guides/data-center-moratoriums-tracker | The aggregator page only says Henry adopted a pause by March 2026, so it may have been earlier; that does not support a March 2026 adoption date.
+- rejected in review (date_unsupported, weak_source): OH Liberty Township | https://suedatacenters.org/guides/data-center-moratoriums-tracker | The aggregator says only that Liberty adopted a pause by March 2026, so a March adoption month is not supported; it could have been earlier.
+- rejected in review (date_unsupported, weak_source): OH Weston Township | https://suedatacenters.org/guides/data-center-moratoriums-tracker | The aggregator page only says Weston adopted a moratorium by March 2026, an upper bound rather than a March 2026 adoption date.
+- rejected in review (wrong_status): OH Sunbury | https://www.start-midwest.com/news/ohio-voters-back-data-center-limits-as-developers-turn-to-jet-engines-for-power | The page reports voters approved the Sunbury ban on Nov 3 per an unofficial canvass, but certification was still pending, so active status is not yet confirmed.
+- rejected in review (duplicate, date_unsupported): TN Metropolitan Government of Nashville and Davidson County | https://www.law.georgetown.edu/environmental-law-review/blog/a-data-center-next-to-the-zoo-nashvilles-legal-fight/ | The Metro Nashville moratorium is already tracked as Nashville-Davidson County; the excerpt also never states the July 21, 2026 adoption date or ordinance number.
+- rejected in review (other): CA Riverside | https://heysocal.com/2026/11/13/riverside-council-temporarily-prohibits-data-centers | The page says the council adopted a zoning resolution instead of the 45-day moratorium, so the proposed 45-day duration and summary misread it.
+- rejected in review (date_unsupported): FL Volusia County | https://mynews13.com/fl/orlando/news/2026/10/21/volusia-county-bans-large-scale-data-centers-in-unincorporated-areas | The page supports a final 6-0 ban vote on a Tuesday around Oct 20, but the kept adoption date of 2026-08-25 appears nowhere on the page, and the exact vote date is uncertain.
+- rejected in review (duplicate, date_unsupported, date_less_precise, weak_source): NY New York State | https://www.cornellsun.com/article/2026/11/lansing-residents-confront-proposed-data-center-ban-at-town-hall | The Hochul statewide moratorium is already tracked as Executive Order No. 62 (2026-07-14); this page mentions it only in passing, with no exact date or expiry.
+- rejected in review (other): OR Oregon | https://ijr.com/journals/dcnf/here-are-the-governors-who-want-to-put-the-freeze-on-new-data-centers-4842ef32 | The page describes the Sept. 8 state-land pause as separate from the Oct. 9 DEQ permit pause, so this change would overwrite a correct tracked row with a different measure.
+- rejected in review (duplicate): OR Oregon Governor Tina Kotek | https://www.datacenterdynamics.com/en/news/oregon-govenor-tina-kotek-asks-state-environmental-regulator-to-pause-permits-introducing-de-facto-data-center-moratorium/ | The DEQ permit pause until July 2027 is already tracked as the Oregon (state) permit pause adopted 2026-10-09, so this is the same measure described differently.
+- rejected in review (date_unsupported): VA Loudoun County | https://virginiamercury.com/2026/11/20/loudoun-county-pauses-new-data-center-applications-for-a-year/ | The page never states the vote date; 2026-11-17 is inferred from a weekday, and it is unclear whether this vote should replace the tracked September 15 date.
+
+## Rejected in review
+
+35 changes reviewed, 12 accepted. A rejected change is not written; publish it by adding its row to this folder's CSVs, citing a page.
+
+- TX Texas, new: duplicate. duplicate: add-state-tx-abbott-tceq-order-2026-09-21 (Governor Abbott order to TCEQ (2026-09-21), adopted 2026-09-21) | https://ijr.com/journals/dcnf/here-are-the-governors-who-want-to-put-the-freeze-on-new-data-centers-4842ef32
+- NY New York, new: weak_source, duplicate. weak_source: the reading model's confidence is 0.45, below 0.6; duplicate: nm-state-ny-executive-order-no-62-2026 (Executive Order No. 62 (2026), adopted 2026-07-14) | https://naturalnews.com/2026-11-15-data-center-restrictions-benefit-miners-ai-ambitions.html
+- AK Fairbanks North Star Borough, new: duplicate. Fairbanks North Star Borough's pending moratorium is already tracked, so adding it as a new measure would duplicate the existing row. | https://www.alaskasnewssource.com:443/2026/10/24/fairbanks-borough-mayor-proposes-temporary-data-center-moratorium/
+- NY New York, new: duplicate, date_less_precise, weak_source. Executive Order 62 is already tracked with adoption date 2026-07-14; this aggregator page only restates it with a vaguer July 2026 date. | https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- CO Rio Grande County, new: weak_source. This tracker article mentions Rio Grande County's one-year moratorium in passing, with no adoption date, so it cannot confirm the measure or that it is active now. | https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- CO Rio Grande County, new: weak_source. The page is an aggregator tracker with only a one-sentence passing mention of Rio Grande County's ban, giving no date or terms, so it cannot support a new measure. | https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- GA Morgan County, new: weak_source, date_unsupported. An aggregator tracker mentions Morgan County's 120-day moratorium only in passing, giving no adoption date or current status, so it cannot support a new active measure. | https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- OR Oregon, new: duplicate, date_unsupported, weak_source. Kotek's statewide permit pause is already tracked; this aggregator page gives no Sept 8 adoption date or July 1 end date. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- TX Texas, new: date_unsupported, duplicate. The page says only August 2026, not August 3, and the summary folds in the September TCEQ permit pause, which is already tracked. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- IN Indianapolis / Marion County, new: duplicate, date_less_precise, weak_source. Indianapolis (Marion County) is already tracked: adopted 2026-08-19, expires 2027-12-31; this aggregator row duplicates it with a vaguer date. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- MD Harford County (row add-md-harford-2026), correction: other. The page confirms a June 9 vote and June 10 signing, so the tracked signing date is not shown to be wrong and the correction adds nothing. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- OH Freedom Township (row nm-oh-freedom-township-wood-county-2026), correction: date_unsupported, weak_source. The page only says Freedom Township had a moratorium by March 2026, which is not an adoption date, and this aggregator should not override the tracked 2026-01. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- OH Henry Township (row nm-oh-henry-township-wood-county-2026), correction: date_unsupported, weak_source. The aggregator page only says Henry adopted a pause by March 2026, so it may have been earlier; that does not support a March 2026 adoption date. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- OH Liberty Township (row nm-oh-liberty-township-wood-county-2026), correction: date_unsupported, weak_source. The aggregator says only that Liberty adopted a pause by March 2026, so a March adoption month is not supported; it could have been earlier. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- OH Weston Township (row nm-oh-weston-township-wood-county-2026), correction: date_unsupported, weak_source. The aggregator page only says Weston adopted a moratorium by March 2026, an upper bound rather than a March 2026 adoption date. | https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- OH Sunbury (row add-oh-sunbury-2026), correction: wrong_status. The page reports voters approved the Sunbury ban on Nov 3 per an unofficial canvass, but certification was still pending, so active status is not yet confirmed. | https://www.start-midwest.com/news/ohio-voters-back-data-center-limits-as-developers-turn-to-jet-engines-for-power
+- TN Metropolitan Government of Nashville and Davidson County, new: duplicate, date_unsupported. The Metro Nashville moratorium is already tracked as Nashville-Davidson County; the excerpt also never states the July 21, 2026 adoption date or ordinance number. | https://www.law.georgetown.edu/environmental-law-review/blog/a-data-center-next-to-the-zoo-nashvilles-legal-fight/
+- CA Riverside (row add-ca-riverside-2026), correction: other. The page says the council adopted a zoning resolution instead of the 45-day moratorium, so the proposed 45-day duration and summary misread it. | https://heysocal.com/2026/11/13/riverside-council-temporarily-prohibits-data-centers
+- FL Volusia County (row add-fl-volusia-county-2026), correction: date_unsupported. The page supports a final 6-0 ban vote on a Tuesday around Oct 20, but the kept adoption date of 2026-08-25 appears nowhere on the page, and the exact vote date is uncertain. | https://mynews13.com/fl/orlando/news/2026/10/21/volusia-county-bans-large-scale-data-centers-in-unincorporated-areas
+- NY New York State, new: duplicate, date_unsupported, date_less_precise, weak_source. The Hochul statewide moratorium is already tracked as Executive Order No. 62 (2026-07-14); this page mentions it only in passing, with no exact date or expiry. | https://www.cornellsun.com/article/2026/11/lansing-residents-confront-proposed-data-center-ban-at-town-hall
+- OR Oregon (row add-or-oregon-2026), correction: other. The page describes the Sept. 8 state-land pause as separate from the Oct. 9 DEQ permit pause, so this change would overwrite a correct tracked row with a different measure. | https://ijr.com/journals/dcnf/here-are-the-governors-who-want-to-put-the-freeze-on-new-data-centers-4842ef32
+- OR Oregon Governor Tina Kotek, new: duplicate. The DEQ permit pause until July 2027 is already tracked as the Oregon (state) permit pause adopted 2026-10-09, so this is the same measure described differently. | https://www.datacenterdynamics.com/en/news/oregon-govenor-tina-kotek-asks-state-environmental-regulator-to-pause-permits-introducing-de-facto-data-center-moratorium/
+- VA Loudoun County (row nm-va-loudoun-county-2026), correction: date_unsupported. The page never states the vote date; 2026-11-17 is inferred from a weekday, and it is unclear whether this vote should replace the tracked September 15 date. | https://virginiamercury.com/2026/11/20/loudoun-county-pauses-new-data-center-applications-for-a-year/
+
+## By state
+
+Leads (rejected changes included), new measures written, changes rejected in review.
+
+- AK: 3 leads, 0 new, 1 rejected
+- AL: 2 leads, 0 new, 0 rejected
+- CA: 9 leads, 1 new, 1 rejected
+- CO: 3 leads, 0 new, 2 rejected
+- FL: 2 leads, 0 new, 1 rejected
+- GA: 1 leads, 0 new, 1 rejected
+- IL: 1 leads, 1 new, 0 rejected
+- IN: 2 leads, 0 new, 1 rejected
+- KY: 2 leads, 0 new, 0 rejected
+- LA: 1 leads, 0 new, 0 rejected
+- MA: 2 leads, 0 new, 0 rejected
+- MD: 1 leads, 0 new, 1 rejected
+- MI: 2 leads, 0 new, 0 rejected
+- MS: 3 leads, 1 new, 0 rejected
+- ND: 4 leads, 0 new, 0 rejected
+- NJ: 11 leads, 0 new, 0 rejected
+- NM: 1 leads, 0 new, 0 rejected
+- NY: 16 leads, 0 new, 3 rejected
+- OH: 30 leads, 0 new, 5 rejected
+- OK: 1 leads, 0 new, 0 rejected
+- OR: 18 leads, 0 new, 3 rejected
+- PA: 1 leads, 0 new, 0 rejected
+- SC: 0 leads, 1 new, 0 rejected
+- TN: 4 leads, 0 new, 1 rejected
+- TX: 21 leads, 0 new, 2 rejected
+- VA: 1 leads, 0 new, 1 rejected
+- WA: 1 leads, 0 new, 0 rejected
+
+## Utilities without an EIA id
+
+- none
+
+## Confirmed unchanged
+
+- nm-ga-dekalb-county-2025: https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- nm-ga-clayton-county-2025: https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- nm-tx-hill-county-2026: https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- nm-co-denver-2026: https://gathergov.com/articles/data-center-moratorium-2026-tracker
+- nm-il-lake-county-2026: https://patch.com/illinois/chicago/chicagos-data-center-fight-really-zoning-fight
+- nm-il-city-of-west-chicago-2026: https://patch.com/illinois/chicago/chicagos-data-center-fight-really-zoning-fight
+- nm-oh-defiance-undated: https://www.wtol.com/article/news/politics/elections/defiance-voters-to-decide-whether-to-limit-the-size-of-data-centers-vote-ballot-charter-amendment/512-fa88297e-c9f1-4813-bd7c-860a7600ca2b
+- nm-wa-seattle-2026: https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- nm-oh-swancreek-township-fulton-county-2026: https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- nm-oh-lake-township-2026: https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- nm-oh-plain-township-wood-county-2026: https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- nm-oh-portage-township-wood-county-2026: https://suedatacenters.org/guides/data-center-moratoriums-tracker
+- nm-oh-sunbury-2026: https://www.start-midwest.com/news/ohio-voters-back-data-center-limits-as-developers-turn-to-jet-engines-for-power
+- add-oh-upper-sandusky-2026: https://ohiocapitaljournal.com/2026/11/09/data-centers-go-0-for-21-in-ballot-initiatives-around-ohio/
+- nm-oh-butler-county-2026: https://www.datacenterdynamics.com/en/news/amazon-plans-18-building-campus-outside-cincinnati-ohio/
+- nm-oh-fayette-county-2026: https://www.wlwt.com/article/ohio-community-data-centers-amazon-fayette-county-votes/74350646
+- nm-ky-scott-county-2026: https://www.wkyt.com:443/2026/10/09/georgetown-scott-county-planning-commission-reviews-draft-data-center-ordinance/
+- nm-nd-harmony-township-undated: https://kfgo.com/2026/10/20/1365860/
+- nm-nd-harmony-township-undated: https://kfgo.com/2026/10/13/geronimo-power-pushes-back-against-proposed-harmony-township-moratorium-with-140m-incentive-pitch/
+- nm-nd-harmony-township-undated: https://www.inforum.com/news/north-dakota/harmony-township-board-to-meet-twice-this-week
+- nm-tx-fort-worth-undated: https://fortworthreport.org/2026/12/01/data-center-regulation-possible-by-early-2027-fort-worth-council-to-discuss/
+- nm-ca-los-angeles-county-2026: https://www.pacificresearch.org/california-already-won-the-data-center-fight-now-dont-blow-it/
+- add-ny-lansing-2026: https://www.fingerlakes1.com/2026/12/01/new-york-reviews-ai-data-centers-as-report-warns-of-a-rush-to-gas/
+- add-ny-lansing-2026: https://ithacavoice.org/2026/10/lansing-introduces-data-center-ban-amid-shifting-town-board-opinions/
+- add-ny-lansing-2026: https://spectrumlocalnews.com/nys/central-ny/news/2026/11/18/tompkins-county-data-center-proposal-opposition
+- add-ny-lansing-2026: https://ithacavoice.org/2026/11/lansings-data-center-ban-is-in-limbo/
+- add-ny-lansing-2026: https://www.cornellsun.com/article/2026/11/what-to-know-about-the-town-board-of-lansing-s-upcoming-vote-on-data-center-ban
+- add-ny-lansing-2026: https://www.fingerlakes1.com/2026/11/20/lansing-votes-3-2-for-data-center-ban-as-landowner-protest-puts-outcome-in-doubt/
+- add-ny-lansing-2026: https://www.fingerlakes1.com/2026/11/18/lansing-could-ban-data-centers-tonight-after-packed-public-hearing/
+- add-ny-lansing-2026: https://ithacavoice.org/2026/11/on-the-fence-a-toxic-legacy-hangs-over-plans-to-build-a-data-center-in-lansing/
+- nm-az-pima-county-2026: https://sentisense.ai/blog/us-data-center-moratoriums-by-state/
+- add-oh-sunbury-2026: https://www.modemguides.com/blogs/ai-news/sunbury-ohio-amazon-data-center-ban
+- nm-oh-sunbury-2026: https://www.modemguides.com/blogs/ai-news/sunbury-ohio-amazon-data-center-ban
+- add-oh-sunbury-2026: https://www.delawaresource.com/2026/11/03/no-data-centers-in-sunbury-voters-pass-city-charter-amendment/
+- add-tn-shelby-county-2026: https://www.actionnews5.com:443/2026/11/10/county-leader-hosts-town-hall-data-center-moratorium-unincorporated-shelby-co/
+- nm-wi-polk-county-2026: https://fractracker.org/2026/12/data-center-moratoriums-bans-ordinances/
+- add-oh-warren-2026: https://www.wcpo.com/news/local-news/in-your-community/warren-county/warren-county-data-center-moratorium-remains-in-place-following-review
+- nm-nc-chatham-county-2026: https://www.govtech.com/artificial-intelligence/north-carolina-county-considers-data-center-rules-after-setback
+- nm-ia-des-moines-county-2026: https://www.modemguides.com/blogs/ai-news/west-burlington-iowa-data-center-middletown-lead-azide
