@@ -459,14 +459,14 @@
   "title": "US Drought Monitor",
   "category": "environment",
   "kind": "arcgis-feature",
-  "url": "https://services9.arcgis.com/RHVPKKiFTONKtxq3/arcgis/rest/services/US_Drought_Intensity_v1/FeatureServer",
-  "layer": "3",
+  "url": "https://services5.arcgis.com/0OTVzJS4K09zlixn/arcgis/rest/services/USDM_current/FeatureServer",
+  "layer": "0",
   "style": {
    "kind": "fill",
    "color": "#ffaa00",
    "opacity": 0.55,
    "by": {
-    "field": "dm",
+    "field": "DM",
     "categories": [
      [
       0,
@@ -493,10 +493,10 @@
    "minzoom": 2
   },
   "minzoom": 2,
-  "credit": "U.S. Drought Monitor (NDMC, USDA, NOAA)",
-  "licence": "Public domain (NDMC/USDA/NOAA); Esri Living Atlas live feed",
-  "source": "https://www.arcgis.com/home/item.html?id=9731f9062afd45f2be7b3bf2e050fbfa",
-  "host": "services9.arcgis.com",
+  "credit": "U.S. Drought Monitor (NDMC, USDA, NOAA). Map courtesy of NDMC.",
+  "licence": "Free to use with credit (NDMC)",
+  "source": "https://droughtmonitor.unl.edu/",
+  "host": "services5.arcgis.com",
   "description": "Current drought intensity D0-D4 (NDMC, USDA, NOAA)."
  },
  {
@@ -2787,5 +2787,117 @@
   "source": "https://apps.nationalmap.gov/lidar-explorer/",
   "host": "index.nationalmap.gov",
   "description": "Where 3DEP lidar point clouds are available (USGS index, refreshed weekly), for route surveys and terrain work."
+ },
+ {
+  "id": "usfs-burn-probability",
+  "title": "Wildfire burn probability",
+  "category": "hazards",
+  "kind": "arcgis-image",
+  "url": "https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_EDW_RMRS_WRC_BurnProbability/ImageServer",
+  "style": {
+   "kind": "raster",
+   "color": "#000000",
+   "opacity": 0.5
+  },
+  "credit": "USDA Forest Service, Wildfire Risk to Communities",
+  "licence": "Free to use; citation requested (USDA Forest Service)",
+  "source": "https://wildfirerisk.org/",
+  "host": "imagery.geoplatform.gov",
+  "description": "Yearly chance of wildfire at each spot (2024 data): pale is under 1 in 10,000, darkest red is 1 in 22 or more."
+ },
+ {
+  "id": "nifc-7-day-fire-potential",
+  "title": "Significant fire potential (day 1)",
+  "category": "hazards",
+  "kind": "arcgis-export",
+  "url": "https://fsapps.nwcg.gov/psp/arcgis/rest/services/npsg/outlooks_forecast/MapServer",
+  "layer": "0",
+  "style": {
+   "kind": "raster",
+   "color": "#000000",
+   "opacity": 0.35
+  },
+  "credit": "National Interagency Fire Center, Predictive Services",
+  "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NIFC)",
+  "source": "https://www.nifc.gov/nicc/predictive-services/outlooks",
+  "host": "fsapps.nwcg.gov",
+  "description": "Fuel dryness and high-risk days by area: green moist, yellow dry, brown very dry, orange critical burning weather, red ignition trigger such as lightning."
+ },
+ {
+  "id": "nifc-monthly-fire-potential",
+  "title": "Monthly fire potential outlook",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://fsapps.nwcg.gov/psp/arcgis/rest/services/npsg/Outlooks_Monthly_Extended/MapServer",
+  "layer": "0",
+  "style": {
+   "kind": "fill",
+   "color": "#eeeeee",
+   "opacity": 0.3,
+   "by": {
+    "field": "FirePotent",
+    "categories": [
+     [
+      "Above",
+      "#e31a1c"
+     ],
+     [
+      "Normal",
+      "#eeeeee"
+     ],
+     [
+      "Below",
+      "#38a800"
+     ]
+    ]
+   },
+   "minzoom": 2
+  },
+  "minzoom": 2,
+  "credit": "National Interagency Fire Center, Predictive Services",
+  "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NIFC)",
+  "source": "https://www.nifc.gov/nicc/predictive-services/outlooks",
+  "host": "fsapps.nwcg.gov",
+  "description": "This month's chance of significant wildfires by area: red above normal, pale grey normal, green below normal."
+ },
+ {
+  "id": "nifc-fire-history",
+  "title": "Fire perimeters through 2019",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/InterAgencyFirePerimeterHistory_All_Years_View/FeatureServer",
+  "layer": "0",
+  "style": {
+   "kind": "fill",
+   "color": "#b35806",
+   "opacity": 0.12,
+   "minzoom": 10
+  },
+  "minzoom": 10,
+  "credit": "National Interagency Fire Center and contributing agencies",
+  "licence": "No use restriction stated; no warranty, not a legal document (NIFC)",
+  "source": "https://www.arcgis.com/home/item.html?id=e02b85c0ea784ce7bd8add7ae3d293d0",
+  "host": "services3.arcgis.com",
+  "description": "Past wildfire perimeters through 2019; overlaps show where fire returns. Zoom in to load."
+ },
+ {
+  "id": "nifc-fire-perimeters-2020",
+  "title": "Fire perimeters since 2020",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Interagency_Perimeters/FeatureServer",
+  "layer": "0",
+  "style": {
+   "kind": "fill",
+   "color": "#e6550d",
+   "opacity": 0.35,
+   "minzoom": 8
+  },
+  "minzoom": 8,
+  "credit": "National Interagency Fire Center (WFIGS)",
+  "licence": "No use restriction stated; no warranty, not a legal document (NIFC)",
+  "source": "https://www.arcgis.com/home/item.html?id=5e72b1699bf74eefb3f3aff6f4ba5511",
+  "host": "services3.arcgis.com",
+  "description": "Wildfire and prescribed-fire perimeters from 2020 to today. Zoom in to load."
  }
 ]
