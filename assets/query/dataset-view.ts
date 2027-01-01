@@ -8,8 +8,7 @@
 //                                    the zoom does not draw
 // Deps: state.ts, registry (layerById), filters.ts (effectiveFilter),
 //       visibility.ts (wantedLayout, modeOf), feature-id.ts (featureId),
-//       layers/layer-data.ts (loadSource), layers/layer-source.ts (layerSourceId),
-//       layers/base-filters.ts (BASE_LAYER_FILTERS), transmission.ts
+//       layers/layer-data.ts (loadFeatures), layers/base-filters.ts (BASE_LAYER_FILTERS), transmission.ts
 //       (OSM_TL_TIERS), dataset-core.ts (withPolygonParts, DrawnView).
 // Consumed by: dataset-query.ts (drawnFilters is also read by dataset-query.test.ts).
 
@@ -19,8 +18,7 @@ import { layerById } from '../../src/registry/index.js';
 import { effectiveFilter } from '../filters.js';
 import { wantedLayout, modeOf } from '../visibility.js';
 import { featureId, type FeatureId } from '../feature-id.js';
-import { loadSource } from '../layers/layer-data.js';
-import { layerSourceId } from '../layers/layer-source.js';
+import { loadFeatures } from '../layers/layer-data.js';
 import { BASE_LAYER_FILTERS } from '../layers/base-filters.js';
 import { OSM_TL_TIERS } from '../../src/registry/transmission.js';
 import { withPolygonParts, type DrawnView } from './dataset-core.js';
@@ -52,9 +50,7 @@ export function inZoom(mlId: string): boolean {
 export async function featuresOf(layerId: string, fragments = false): Promise<GeoJSON.Feature[] | string> {
   const entry = layerById(layerId)!;
   if (entry.data!.kind === 'geojson') {
-    await loadSource(layerId);
-    const src = layerSourceId(layerId);
-    return state.sourcesLoaded[src] ? (state.sourcesData[src] ?? []) as GeoJSON.Feature[] : `"${layerId}" could not be loaded`;
+    return await loadFeatures(layerId) ?? `"${layerId}" could not be loaded`;
   }
   if (!state.map || !state.mapReady) return 'the map is not ready';
   const seen = new Map<FeatureId, number>();

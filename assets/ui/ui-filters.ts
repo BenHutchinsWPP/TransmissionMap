@@ -11,19 +11,17 @@
 // sub-panels open from items in a row's ⋯ menu (layer-menu.ts), which show
 // whether their panel is open as aria-checked. A row's `where` chip × clears
 // the layer's conditions through panel-mirror.js commitWhere (one url:write).
+// A row's view-setting inputs (colour-by, weather variable, hazard, Grid
+// Operations, routing concern) are wired by layer-controls.ts.
+// Year playback stops when its layer goes off ('layer:visibility').
 import { state } from '../state.js';
 import { LEGEND_FILTERS_BY_KEY, syncLegendMaster, updateLegends } from './ui-legends.js';
-import { emit } from '../state-bus.js';
-import { mwPosToMw, mwToPos, applyGeneratorFilters, applyLayerFilter } from '../filters.js';
+import { emit, on } from '../state-bus.js';
+import { mwPosToMw, mwToPos, applyGeneratorFilters } from '../filters.js';
 import { MW_SLIDER_MAX } from '../../src/colors/ramps.js';
 import { facetAllIds } from '../../src/colors/facets.js';
-import { setWeatherVar } from '../live/weather-live.js';
-import { setNriHazard } from '../fema-nri.js';
-import { setGridGroup, setGridGlyph, setGridNumbers } from '../grid-ops/grid-ops.js';
-import { setRouteConcern } from '../route-constraints.js';
-import { refreshWeatherRampBlock } from './ui-legends.js';
+import { layerById } from '../../src/registry/index.js';
 import { applySmokeOpacity } from '../layers/map-layers-conditions.js';
-import { setColorBy } from '../style-overrides.js';
 import { applyGenMode } from '../visibility.js';
 import {
   syncPanel, updateYearSliderUI, updateYearPlayBtn, updateMwSliderUI, updateSmokeOpacityUI, MW_POS_GAP, commitWhere,
@@ -41,7 +39,7 @@ export function wireLayerFilterPanels() {
     const active = state.layerFilters[cb.dataset.filterLayer!];
     if (!active) return;
     cb.checked ? active.add(cb.dataset.bucketId!) : active.delete(cb.dataset.bucketId!);
-    applyLayerFilter(cb.dataset.filterLayer!);
+    applyGeneratorFilters();  // only generator layers have status chips
     emit('url:write');
   });
 
@@ -125,49 +123,51 @@ function onMwSliderInput(e: Event) {
   let minPos  = parseInt(minEl.value, 10);
   let maxPos  = parseInt(maxEl.value, 10);
 
+  // Only the moved end is written, and never past the other, which may lie
+  // between two slider positions.
+  const range = state.mwFilter;
   if (e.target === minEl) {
     minPos = Math.min(minPos, maxPos - MW_POS_GAP);
     minEl.value = String(minPos);
+    range.min = Math.min(mwPosToMw(minPos), range.max);
   } else {
     maxPos = Math.max(maxPos, minPos + MW_POS_GAP);
     maxEl.value = String(maxPos);
+    range.max = Math.max(mwPosToMw(maxPos), range.min);
   }
-
-  state.mwFilter.min = mwPosToMw(minPos);
-  state.mwFilter.max = mwPosToMw(maxPos);
 
   updateMwSliderUI();
   applyGeneratorFilters();
 }
 
 function onMwTextChange(e: Event) {
-  const minInput  = document.getElementById("mwMinInput") as HTMLInputElement;
-  const maxInput  = document.getElementById("mwMaxInput") as HTMLInputElement;
+  const input     = e.target as HTMLInputElement;
   const minSlider = document.getElementById("mwSliderMin") as HTMLInputElement;
   const maxSlider = document.getElementById("mwSliderMax") as HTMLInputElement;
   const POS_MAX   = parseInt(minSlider.max, 10); // 4000
+  const range     = state.mwFilter;
+  const isMin     = input.id === "mwMinInput";
 
-  let minMw = parseInt(minInput.value, 10);
-  let maxMw = parseInt(maxInput.value, 10);
-  if (isNaN(minMw) || minInput.value === "") minMw = 0;
-  if (isNaN(maxMw) || maxInput.value === "") maxMw = MW_SLIDER_MAX;
+  const typed = parseInt(input.value, 10);
+  const mw = isNaN(typed) ? (isMin ? 0 : MW_SLIDER_MAX) : Math.max(0, Math.min(typed, MW_SLIDER_MAX));
+  if (isMin) range.min = mw; else range.max = mw;
 
-  minMw = Math.max(0, Math.min(minMw, MW_SLIDER_MAX));
-  maxMw = Math.max(0, Math.min(maxMw, MW_SLIDER_MAX));
-
-  // Enforce handle separation in position (log) space, then snap state to it.
-  let minPos = mwToPos(minMw);
-  let maxPos = mwToPos(maxMw);
-  if (e.target === minInput) {
-    if (minPos >= maxPos) maxPos = Math.min(minPos + MW_POS_GAP, POS_MAX);
-  } else {
-    if (maxPos <= minPos) minPos = Math.max(maxPos - MW_POS_GAP, 0);
+  // The handles stay apart in position (log) space: when they meet, the other
+  // handle is pushed along. Its end changes value only when the typed one passed it.
+  let minPos = mwToPos(range.min);
+  let maxPos = mwToPos(range.max);
+  if (minPos >= maxPos) {
+    const passed = range.min > range.max;
+    if (isMin) {
+      maxPos = Math.min(minPos + MW_POS_GAP, POS_MAX);
+      if (passed) range.max = mwPosToMw(maxPos);
+    } else {
+      minPos = Math.max(maxPos - MW_POS_GAP, 0);
+      if (passed) range.min = mwPosToMw(minPos);
+    }
   }
-
   minSlider.value = String(minPos);
   maxSlider.value = String(maxPos);
-  state.mwFilter.min = mwPosToMw(minPos);
-  state.mwFilter.max = mwPosToMw(maxPos);
 
   updateMwSliderUI();
   applyGeneratorFilters();
@@ -185,67 +185,6 @@ export function wireGenModeToggle() {
     applyGenMode(id);
     syncPanel(id);
     updateLegends();
-    emit('url:write');
-  });
-}
-
-export function wireOgfColorByToggle() {
-  document.addEventListener("click", (e) => {
-    const btn = (e.target as Element)?.closest<HTMLElement>(".gen-mode-btn[data-ogf-colorby]");
-    if (!btn) return;
-    const mode = btn.dataset.ogfColorby!;
-    if (state.ogfColorBy === mode || setColorBy("ogf-planned-transmission", mode)) return;
-    syncPanel("ogf-planned-transmission");
-    updateLegends();
-    emit('url:write');
-  });
-}
-
-export function wireWestTECColorByToggle() {
-  document.addEventListener("click", (e) => {
-    const btn = (e.target as Element)?.closest<HTMLElement>(".gen-mode-btn[data-westtec-colorby]");
-    if (!btn) return;
-    const mode = btn.dataset.westtecColorby!;
-    if (state.westtecColorBy === mode || setColorBy("westtec-10yr", mode)) return;
-    syncPanel("westtec-10yr");
-    updateLegends();
-    emit('url:write');
-  });
-}
-
-export function wireWeatherVarSelect() {
-  document.addEventListener("change", (e) => {
-    const sel = (e.target as Element)?.closest<HTMLSelectElement>("select[data-weather-var-select]");
-    if (!sel) return;
-    setWeatherVar(sel.value);
-    refreshWeatherRampBlock();
-    emit('url:write');
-  });
-}
-
-export function wireNriHazardSelect() {
-  document.addEventListener("change", (e) => {
-    const sel = (e.target as Element)?.closest<HTMLSelectElement>("select[data-nri-hazard-select]");
-    if (!sel) return;
-    setNriHazard(sel.value);
-    emit('url:write');
-  });
-}
-
-export function wireGridOpsSelects() {
-  document.addEventListener("change", (e) => {
-    const sel = e.target as Element | null;
-    if (sel?.matches?.("select[data-grid-group-select]")) { setGridGroup((sel as HTMLSelectElement).value); syncPanel('ba-interchange'); }
-    else if (sel?.matches?.("input[data-grid-numbers-toggle]")) setGridNumbers((sel as HTMLInputElement).checked);
-    else if (sel?.matches?.("select[data-grid-glyph-select]")) setGridGlyph((sel as HTMLSelectElement).value);
-  });
-}
-
-export function wireRouteConcernSelect() {
-  document.addEventListener("change", (e) => {
-    const sel = (e.target as Element)?.closest<HTMLSelectElement>("select[data-route-concern-select]");
-    if (!sel) return;
-    setRouteConcern(sel.value);
     emit('url:write');
   });
 }
@@ -279,6 +218,9 @@ export function wireYearFilter() {
   for (const type of ["pointerup", "pointercancel"]) {
     document.addEventListener(type, () => { if (yearDragPending) commitYearDrag(); });
   }
+  on('layer:visibility', ({ id, visible }) => {
+    if (!visible && layerById(id)?.yearFilterLayer) stopYearPlayback();
+  });
 }
 
 let yearDragPending = false;

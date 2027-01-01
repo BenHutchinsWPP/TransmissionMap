@@ -9,7 +9,8 @@
 //                        `focusId` makes that row active. Before the first
 //                        load of a GeoJSON file over 2 MiB the drawer states
 //                        its size and asks; closing the drawer or the next
-//                        showTable() answers "no".
+//                        showTable() answers "no". A sort, a filter or any other
+//                        control used before the answer waits for that load.
 //   zoomToSelection()    fit the map to state.sel's features.
 //   prepareRestore(s) / startRestore(s)  the table's half of a restore of this
 //                        tab (drawer.ts's restoreDrawer, through table-open.ts):
@@ -21,6 +22,11 @@
 //                        runs synchronously up to its first wait.
 // Rows come from dataset-query.ts's query() (≤ QUERY_MAX_ROWS, sorted there,
 // so a sort re-queries); the left column is aggregate() over the same options.
+// While the sort is not the one the table opens with (defaultSumField,
+// descending, else file order), an "Original order" button puts it back: in
+// the footer, or on a compact layout beside the folded summary (paintUnsort).
+// What is asked, what was answered and which answer is too late are
+// table-query.ts's; this module passes it the gestures and draws its notices.
 // The grid is Tabulator (tabulator-tables, this chunk only), a renderer and
 // nothing more: it never sorts, filters or groups; query()/aggregate() do, and
 // a header click re-queries. Copy is not paint: a cell copies its raw value
@@ -43,13 +49,17 @@
 // and the link agree. A vector-tile layer with a columns file (dataset-query.ts
 // scope 'dataset') lists the whole dataset: the partial note follows each
 // result's `complete`, the size prompt uses the file's planned bytes
-// (columnsBytes), and a row (`pointOnly`) carries only a point on its feature,
+// (plannedReadBytes), and a row (`pointOnly`) carries only a point on its feature,
 // so a row's highlight and fit use the loaded tile feature with its id (else
 // the camera goes to the point and the highlight is retried at the next
 // `idle`; the point itself is never drawn). Any other vector-tile layer covers
 // the current view only. A table that follows the view reloads when the layer's `where` changes
 // elsewhere; one asked for with its own conditions keeps them until a column
-// filter makes them the view's.
+// filter makes them the view's. The summary bars of a `barsFilter` table write the
+// view's conditions, but in a table with its own conditions, Area or rows (not
+// asDrawn) its own. A table in TABLE_LOOKS (the wildfire tables) also
+// follows its file: a new one ('layer:data') is read in without moving the reader
+// (placeOf / backTo) or the camera.
 // Fixed strings carry data-i18n* keys (ui.ts's lang:changed handler
 // re-translates them); the rest, the status line included (setStatus keeps
 // its key), is redrawn by this module's own lang:changed subscriber.
@@ -57,13 +67,18 @@
 // itself there at load (bindTable) and wires its controls on the drawer's root
 // once it exists (mount).
 // Deps: utils/utils-dom.ts (h), tabulator-tables (+ its simple theme CSS), state.ts, state-bus.ts (on),
-//       dataset-query.ts, feature-id.ts, columns/columns-read.ts (dynamic import), highlights.ts, filters.ts (drawnFilterLabels),
+//       table-query.ts, dataset-query.ts, feature-id.ts, highlights.ts, filters.ts (drawnFilterLabels),
 //       panel-mirror.ts (commitSelection, conditionLabel), map-api.ts (setWhere),
 //       view-validate.ts (validateWhere), user-data-export.ts (toCsv, downloadFile),
 //       grid-copy.ts (range-grid options, copy key, clipValue, tsvOf, copyText),
 //       layers/layer-source.ts (layerSourceId, layerDataUrl), ../area-labels.ts,
-//       registry (layerById), fuel.ts (fuelFold),
+//       registry (layerById), area-filter.ts (areaCondition),
 //       view-validate.ts (MAX_SELECTION_IDS), i18n (t),
+//       wildfire-cells.ts (TABLE_LOOKS: one layer's own cells, bar icons, bar
+//       order, whether all bars are listed, and row class, looked up by layer id; labelOf: the label a field is
+//       shown under, while the CSV, a copy, the filter pills and the snapshot name the field),
+//       wildfire-strip.ts (hasStrip, paintStrip: the words above a wildfire table's grid; stripFor: the same
+//       sentences as note rows of its CSV), wildfire-open.ts (hidesSmall),
 //       drawer.ts (the shell: panel, openPane, closePane, paneOpen, selectPane,
 //       drawerPadding, drawerChanged, mapIdle, noteVisitorAct, bindTable,
 //       registerSnapshotPart), drawer-snapshot.ts (types);
@@ -82,18 +97,16 @@ import {
 import 'tabulator-tables/dist/css/tabulator_simple.min.css';
 import { state } from '../state.js';
 import { layerById } from '../../src/registry/index.js';
-import { fuelFold } from '../../src/colors/fuel.js';
 import { MAX_SELECTION_IDS, validateWhere } from '../../src/registry/view-validate.js';
 import type { Condition } from '../../src/registry/condition-compile.js';
 import { areaCondition, type AreaFilter } from '../../src/registry/area-filter.js';
 import { featureId, type FeatureId } from '../feature-id.js';
 import {
-  query, aggregate, count, describe, hasColumns, QUERY_MAX_ROWS,
-  type QueryOpts, type QueryRow, type FieldInfo, type Group,
-  type AggregateResult, type CountResult,
+  query, count, describe, hasColumns, QUERY_MAX_ROWS,
+  type QueryRow, type FieldInfo,
 } from '../query/dataset-query.js';
-import type { Outcome } from '../../src/outcome.js';
-import { setHighlightFeatures, clearHighlights } from '../highlights.js';
+import { tableQuery, type TableQuery, type TableRequest, type Seen, type Notice } from './table-query.js';
+import { setHighlightFeatures, clearHighlights, highlightOwner } from '../highlights.js';
 import { drawnFilterLabels } from '../filters.js';
 import { commitSelection, conditionLabel } from './panel-mirror.js';
 import { setWhere } from '../map-api.js';
@@ -110,57 +123,40 @@ import {
 } from './drawer.js';
 import { GRID_RANGE_DEFAULTS, isCopyKey, keepFromGrid, clipValue, tsvOf, copyText } from './grid-copy.js';
 import { MAX_COPY_ITEMS, showCopyResult, downloadCopy } from '../user-data/copy-fit.js';
+import { TABLE_LOOKS, labelOf, svgIcon } from './wildfire-cells.js';
+import { hasStrip, paintStrip, stripFor, STRIP_FAILED, type StripInput } from './wildfire-strip.js';
+import { hidesSmall } from './wildfire-open.js';
 
-export interface TableRequest {
-  layerId: string;
-  where?: Condition[];
-  area?: AreaFilter | null;
-  asDrawn?: boolean;
-  ids?: FeatureId[];
-  focusId?: FeatureId;
-}
+export type { TableRequest };
 
 const SIZE_WARN_BYTES = 2 * 1024 * 1024;
 const MAX_BARS = 10;
+const PHONE_BARS = 6;   // of a list with all its bars, those a compact layout shows folded (style.css)
 const MAX_PILL_VALUES = 4;
 
-interface Bar { id: string; label: string; color?: string; keys: (string | number)[]; count: number; sum: number }
-
 interface Table {
-  req: TableRequest;
-  opts: QueryOpts;
-  areaDropped: boolean;      // the Area could not reach this layer, so the rows ignore it
+  q: TableQuery;             // what is asked and answered; its checks and active row
   fields: FieldInfo[];       // every allowed field: the query, the CSV and the Columns panel
   idField: string;
   shown: Set<string>;        // the columns on screen, in screen order (shownCols' entry for the layer)
   canFilter: boolean;        // the layer takes `where` conditions (the header's ▾)
-  whereKey: string;          // the layer's `where` this table last loaded with (whereKeyOf)
-  rows: QueryRow[];
-  total: number;
-  truncated: boolean;
-  partial: boolean;
-  sort: { field: string; desc: boolean } | null;
-  groupBy: string;           // '' = no grouping
-  sumField: string;          // '' = count
-  bars: Bar[];
-  groupTotal: number;
-  rowCount: number;          // features matching, before a bar narrows them
-  barFilter: string | null;  // Bar.id
-  checked: Set<FeatureId>;
-  active: number;
+  unfolded: boolean;         // a compact layout lists all the bars
+  strip?: StripInput | typeof STRIP_FAILED;   // a wildfire table's strip; `area` is named when it is painted
   init?: TableSnapshot;      // a restore's checks, active row and scroll, until the first load lands
 }
 
 let drawer: HTMLElement | null = null;   // the drawer's root, from drawer.ts (mount)
 let tbl: Table | null = null;
 let opener: HTMLElement | null = null;
-let seq = 0;               // the latest load; an older one that lands later is dropped
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => drawer!.querySelector<T>(sel)!;
 const fmt = (n: number, digits = 1) => n.toLocaleString(getLocale(), { maximumFractionDigits: digits });
 const isMw = (field: string) => /(^|_)mw$/i.test(field);
 const fmtSum = (n: number, field: string) => !field ? fmt(n, 0)
   : isMw(field) ? (Math.abs(n) >= 1000 ? `${fmt(n / 1000)} GW` : `${fmt(n)} MW`) : fmt(n);
+/** A sum over `rows` rows that leaves `uncounted` of them out: a floor, or no figure when it leaves out all. */
+const fmtPartSum = (n: number, field: string, uncounted: number, rows: number) => !uncounted ? fmtSum(n, field)
+  : uncounted >= rows ? t('wf.ahead.sumNone') : `≥ ${fmtSum(n, field)}`;
 
 // ─── Public entry points ─────────────────────────────────────────────────────
 export function showTable(req: TableRequest): Promise<void> {
@@ -192,71 +188,54 @@ async function openTable(req: TableRequest, init?: TableSnapshot): Promise<void>
   const restoredCols = init?.shown.filter(n => names.has(n)) ?? [];
   if (restoredCols.length) shownCols.set(req.layerId, new Set(restoredCols));
   if (!shownCols.has(req.layerId)) shownCols.set(req.layerId, new Set(defaultColumns(req.layerId, ordered, idField)));
-  tbl = {
-    req, opts: {}, areaDropped: false, fields, idField, shown: shownCols.get(req.layerId)!,
-    canFilter: !validateWhere(req.layerId, []), whereKey: whereKeyOf(req.layerId),
-    rows: [], total: 0, truncated: false,
-    partial: !d.result.complete, sort: null,
-    groupBy: groupables[0]?.name ?? '',
-    sumField: defaultSumField(ordered),
-    bars: [], groupTotal: 0, rowCount: 0, barFilter: null, checked: new Set(), active: -1,
+  const summable = summableFields(ordered).map(f => f.name);
+  const groupBy = init?.groupBy !== undefined && (init.groupBy === '' || groupables.some(f => f.name === init.groupBy))
+    ? init.groupBy : groupables[0]?.name ?? '';
+  const openingField = defaultSumField(ordered);
+  const sumField = init?.sumField !== undefined && (init.sumField === '' || summable.includes(init.sumField))
+    ? init.sumField : openingField;
+  tbl?.q.close();
+  const tb: Table = {
+    q: tableQuery({
+      req, fields, partial: !d.result.complete, groupBy, sumField,
+      barFilter: init && !TABLE_LOOKS[req.layerId]?.barsFilter ? init.barFilter : null,
+      barsFilter: TABLE_LOOKS[req.layerId]?.barsFilter,
+      sort: init?.sort !== undefined && (init.sort === null || names.has(init.sort.field)) ? init.sort : undefined,
+      opening: openingField ? { field: openingField, desc: true } : null,
+      marks: init && { checked: init.checked, active: init.active },
+      bars: TABLE_LOOKS[req.layerId]?.bars,
+      strip: hasStrip(req.layerId) ? (seen, shown, rows) => stripInput(req.layerId, seen, shown, rows, !!tb.q.sort) : undefined,
+    }, n => onNotice(tb, n)),
+    fields, idField, shown: shownCols.get(req.layerId)!,
+    canFilter: !validateWhere(req.layerId, []), unfolded: false, init,
   };
-  if (init) {
-    const summable = summableFields(ordered).map(f => f.name);
-    if (init.groupBy !== undefined && (init.groupBy === '' || groupables.some(f => f.name === init.groupBy))) tbl.groupBy = init.groupBy;
-    if (init.sumField !== undefined && (init.sumField === '' || summable.includes(init.sumField))) tbl.sumField = init.sumField;
-    tbl.barFilter = init.barFilter;
-    tbl.init = init;
-  }
-  tbl.sort = tbl.sumField ? { field: tbl.sumField, desc: true } : null;
-  if (init?.sort !== undefined && (init.sort === null || names.has(init.sort.field))) tbl.sort = init.sort;
+  tbl = tb;
   showColPanel(false);
   syncColsButton();
   $('.td-tab-name').dataset.i18n = entry.titleKey;
   $('.td-tab-name').textContent = t(entry.titleKey);
+  drawer!.dataset.layer = req.layerId;
   $<HTMLSelectElement>('.td-groupby').replaceChildren(
-    ...groupables.map(f => new Option(f.name, f.name)));
-  $<HTMLSelectElement>('.td-groupby').value = tbl.groupBy;
+    ...groupables.map(f => new Option(labelOf(req.layerId, f.name), f.name)));
+  $<HTMLSelectElement>('.td-groupby').value = tb.q.groupBy;
   $('.td-group-ctl').hidden = !groupables.length;
   $<HTMLSelectElement>('.td-sum').replaceChildren(
-    new Option(t('table.count'), ''), ...summableFields(ordered).map(f => new Option(f.name, f.name)));
-  $<HTMLSelectElement>('.td-sum').value = tbl.sumField;
+    new Option(t('table.count'), ''), ...summableFields(ordered).map(f => new Option(labelOf(req.layerId, f.name), f.name)));
+  $<HTMLSelectElement>('.td-sum').value = tb.q.sumField;
   $('.td-credit').innerHTML = entry.data!.credit;   // the registry's own credit markup
   open(!!init);
-  const mine = ++seq;
+  clearHighlights('table');
   const src = layerSourceId(req.layerId);
   if (entry.data!.kind === 'geojson' && !state.sourcesLoaded[src]) {
     const bytes = await contentLength(layerDataUrl(src));
-    if (mine !== seq) return;
-    if (bytes > SIZE_WARN_BYTES && !await confirmSize(bytes, !init)) { if (mine === seq) closeTable(); return; }
+    if (tbl !== tb) return;
+    if (bytes > SIZE_WARN_BYTES && !await confirmSize(bytes, !init)) { if (tbl === tb) closeTable(); return; }
   } else if (hasColumns(req.layerId)) {
-    const bytes = await columnsBytes(req);
-    if (mine !== seq) return;
-    if (bytes > SIZE_WARN_BYTES && !await confirmSize(bytes, !init)) { if (mine === seq) closeTable(); return; }
+    const bytes = await tb.q.plannedBytes();
+    if (tbl !== tb) return;
+    if (bytes > SIZE_WARN_BYTES && !await confirmSize(bytes, !init)) { if (tbl === tb) closeTable(); return; }
   }
-  await load(mine, true);
-}
-
-/** Compressed bytes a dataset-scope table open plans to read from the layer's columns file (the test and id
- *  columns of the row groups its conditions leave); 0 when the file cannot be used, where the view answers. */
-async function columnsBytes(req: TableRequest): Promise<number> {
-  const opts = resolveOpts(req);
-  const dataset = layerById(req.layerId)?.dataset;
-  if (opts.ids || !dataset) return 0;
-  try {
-    const cols = await import('../columns/columns-read.js');
-    const e = await cols.columnsEntry(dataset);
-    if (!e.ok) return 0;
-    const conds: Condition[] = [...(opts.where ?? [])];
-    const add = (a: AreaFilter | null | undefined) => {
-      const c = a && areaCondition(dataset, a);
-      if (c && c !== 'all' && !('unfiltered' in c)) conds.push(c);
-    };
-    add(opts.area);
-    if (opts.asDrawn) { conds.push(...(state.where[req.layerId] ?? [])); add(state.area); }
-    const groups = cols.pruneGroups(await cols.columnsMeta(e.result), conds);
-    return await cols.plannedBytes(e.result, groups, cols.columnsFor(e.result, conds, [], [], { rows: true }));
-  } catch { return 0; }
+  await tb.q.start();
 }
 
 export async function zoomToSelection(): Promise<void> {
@@ -276,11 +255,12 @@ export function closeTable(): void { closePane('table'); }
 /** The drawer closes the table (its × or Esc, closePane): what it held goes;
  *  focus returns to what opened it. */
 function dropTable(): HTMLElement | null {
-  seq++;
+  tbl?.q.close();
   sizeAnswer?.(false);
   showColPanel(false);
   clearHighlights('table');
   tbl = null;
+  if (drawer) { delete drawer.dataset.layer; paintStrip($('.td-strip'), '', null); }
   const back = opener;
   opener = null;
   return back;
@@ -337,6 +317,9 @@ export const TABLE_DEFAULT_COLUMNS: Record<string, string[]> = {
   'us-states': ['name'],
   'us-counties': ['NAME', 'STATE_NAME', 'STUSPS'],
   'us-zcta': ['zcta5'],
+  'wildfire-board': ['status', 'fire', 'nearest_mi', 'earlier_mi', 'earlier_utc', 'nearest_kv', 'owner', 'measured_from', 'data_utc'],
+  'wildfire-ahead': ['product', 'office', 'starts_utc', 'ends_utc', 'mi_200', 'mi_500', 'ba_miles'],
+  'fire-history-lines': ['year', 'fire', 'miles', 'line', 'nominal_kv', 'operator', 'states', 'ba'],
 };
 
 /** Layer id → the columns shown; kept for the session, not across reloads. */
@@ -357,52 +340,72 @@ export function defaultSumField(fields: FieldInfo[]): string {
   return summable.find(f => isMw(f.name))?.name ?? summable[0]?.name ?? '';
 }
 
-// What a bare request means: what the map draws when the layer is on, else the
-// view's own `where` and Area for the layer.
-function resolveOpts(req: TableRequest): QueryOpts {
-  if (req.where || req.area !== undefined || req.asDrawn !== undefined || req.ids) {
-    return { where: req.where, area: req.area ?? null, asDrawn: req.asDrawn, ids: req.ids };
-  }
-  if (state.layerVisibility[req.layerId]) return { asDrawn: true };
-  return { where: state.where[req.layerId], area: state.area };
+/** The Area's names; null for more than three. */
+const areaNames = (area: AreaFilter): string | null => area.codes.length > 3 ? null
+  : area.codes.map(c => areaLabel(areaLabelsNow(), area.kind, c)).join(', ');
+
+/** What a wildfire table's strip says of the rows just read; the file's own data as it is now. */
+async function stripInput(layerId: string, { where, area }: Seen, shown: number, rows: readonly QueryRow[], sorted: boolean): Promise<StripInput> {
+  const src = layerSourceId(layerId);
+  const features = (state.sourcesData[src] ?? []) as GeoJSON.Feature[];
+  const meta = state.liveFcMeta[src], inFile = features.length;
+  const uncounted = features.filter(f => f.properties?.mi_200 === null).length;
+  const linesDate = features[0]?.properties?.lines_date;   // one build, one date
+  const within = area ? await count(layerId, { area }) : null;
+  const reached = within?.ok ? within.result.total : null;   // an Area that cannot reach the layer narrows nothing
+  const quiet = rows.filter(r => r.props.quiet === true).length;
+  const hidden = layerId === 'wildfire-board' && hidesSmall(where)
+    ? await count(layerId, { ...(reached !== null && { area: area! }), where: [{ field: 'small', op: '=', value: true }] }) : null;
+  const small = hidden?.ok ? hidden.result.total : 0;
+  return { shown, inArea: reached ?? inFile, inFile, area: reached === null ? null : '', meta, uncounted, quiet, small, sorted, linesDate };
+}
+
+/** The strip's input with the Area named in the current language. */
+function namedStrip({ strip, q: { seen } }: Table) {
+  const area = seen?.area;
+  return strip && strip !== STRIP_FAILED && strip.area !== null && area
+    ? { ...strip, area: areaNames(area) ?? t('wf.strip.areas', { n: area.codes.length }) } : strip;
+}
+
+function renderStrip(tb: Table) {
+  const el = $('.td-strip');
+  const held = el.contains(document.activeElement);
+  let input = namedStrip(tb) ?? null;
+  // The Near-term table's map draws the board; its condition is read as the strip is painted.
+  if (input && input !== STRIP_FAILED && tb.q.req.layerId === 'wildfire-ahead')
+    input = { ...input, aheadSmall: hidesSmall(state.where['wildfire-board'] ?? []) };
+  paintStrip(el, tb.q.req.layerId, input, () => tbl?.q.refresh());
+  if (held && !el.contains(document.activeElement)) gridFocus().focus({ preventScroll: true });   // Retry worked
 }
 
 // `short`: a pill on screen names at most MAX_PILL_VALUES values of a filter;
 // the CSV's note row names them all.
-function pillsFor(layerId: string, opts: QueryOpts, areaDropped: boolean, short = true): string[] {
+function pillsFor(layerId: string, { view, opts, areaDropped, where, area, ids }: Seen, short = true): string[] {
   const out: string[] = [];
-  const area = opts.asDrawn ? state.area : opts.area;
   if (opts.asDrawn) out.push(t('table.asDrawn'));
-  if (opts.ids) out.push(t('table.onlySelected', { n: opts.ids.length }));
+  if (ids?.length) out.push(t('table.onlySelected', { n: ids.length }));
   // The Area comes before the legend filters, so a phone's one-line footer shows it.
-  if (area) {
-    const names = area.codes.map(c => areaLabel(areaLabelsNow(), area.kind, c));
-    out.push(`${t('area.title')}: ${names.length > 3 ? t('area.selected', { n: names.length }) : names.join(', ')}`);
+  const cond = opts.asDrawn && area && areaCondition(layerById(layerId)?.dataset, area);
+  if (cond && typeof cond === 'object' && 'unfiltered' in cond) areaDropped = true;
+  else if (area) {
+    out.push(`${t('area.title')}: ${areaNames(area) ?? t('area.selected', { n: area.codes.length })}`);
   }
   if (areaDropped) out.push(t('table.areaNotApplied'));
   if (opts.asDrawn) {
-    for (const { title, values } of drawnFilterLabels(layerId)) {
+    for (const { title, values } of drawnFilterLabels(layerId, view)) {
       const more = short ? values.length - MAX_PILL_VALUES : 0;
       const shown = more > 0 ? [...values.slice(0, MAX_PILL_VALUES), t('table.more', { n: more })] : values;
       out.push(`${title}: ${shown.join(', ') || '—'}`);
     }
   }
-  for (const c of (opts.asDrawn ? state.where[layerId] : opts.where) ?? []) out.push(conditionLabel(c));
+  for (const c of where) out.push(conditionLabel(c));
   return out;
 }
 
-function barsOf(groups: Group[], groupBy: string, sumField: string): Bar[] {
-  const fold = fuelFold(groupBy);
-  const bars = new Map<string, Bar>();
-  for (const g of groups) {
-    const k = fold ? fold(g.key) : { id: String(g.key ?? ''), label: g.key === null ? '—' : String(g.key) };
-    let b = bars.get(k.id);
-    if (!b) bars.set(k.id, b = { ...k, keys: [], count: 0, sum: 0 });
-    if (g.key !== null) b.keys.push(g.key);
-    b.count += g.count;
-    b.sum += sumField ? g.sums[sumField] ?? 0 : g.count;
-  }
-  return [...bars.values()].sort((a, b) => b.sum - a.sum);
+/** The layer's own bars, while the table is grouped by their field. */
+function barLook({ q }: Table) {
+  const bars = TABLE_LOOKS[q.req.layerId]?.bars;
+  return bars?.field === q.groupBy ? bars : undefined;
 }
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
@@ -452,77 +455,97 @@ function setStatus(key = '', params?: Record<string, string | number>, kind: Sta
   s.textContent = key ? t(key, params) : '';
 }
 
-/** Run the query and the summary for the open table. `fresh`: a new request
- *  (resolve the options, run the summary); else a sort or bar change. */
-async function load(mine: number, fresh: boolean) {
-  const tb = tbl!;
-  setStatus('table.loading');
-  if (fresh) {
-    tb.opts = resolveOpts(tb.req);
-    // The summary doubles as the check of the options: an Area that cannot
-    // reach this layer is dropped (and says so) rather than failing the table.
-    const summary = (o: QueryOpts): Promise<Outcome<AggregateResult | CountResult>> => tb.groupBy
-      ? aggregate(tb.req.layerId, { ...o, groupBy: tb.groupBy, sum: tb.sumField ? [tb.sumField] : [] })
-      : count(tb.req.layerId, o);
-    let areaDropped = false;
-    let s = await summary(tb.opts);
-    if (!s.ok && tb.opts.area && !tb.opts.asDrawn && s.code === 'area-unreachable') {
-      tb.opts = { ...tb.opts, area: null };
-      areaDropped = true;
-      s = await summary(tb.opts);
-    }
-    if (mine !== seq) return;
-    tb.areaDropped = areaDropped;
-    tb.bars = s.ok && 'groups' in s.result ? barsOf(s.result.groups, tb.groupBy, tb.sumField) : [];
-    tb.groupTotal = tb.groupBy ? tb.bars.reduce((a, b) => a + b.sum, 0) : s.ok ? s.result.total : 0;
-    tb.rowCount = s.ok ? s.result.total : 0;
-    // A bar filter (restored, or kept across a new `where`) holds only while its bar is still there.
-    if (!tb.bars.some(b => b.id === tb.barFilter && b.keys.length)) tb.barFilter = null;
-  }
-  const bar = tb.bars.find(b => b.id === tb.barFilter);
-  const where = bar ? [...(tb.opts.where ?? []), { field: tb.groupBy, op: 'in', value: bar.keys } as Condition] : tb.opts.where;
-  const fields = tb.fields.map(f => f.name);
-  const r = await query(tb.req.layerId, { ...tb.opts, where, fields, limit: QUERY_MAX_ROWS,
-    ...(tb.sort && { orderBy: tb.sort }) });
-  if (mine !== seq) return;
+/** What the query state says: a load began, failed, or has new rows to draw. */
+function onNotice(tb: Table, n: Notice): void | Promise<void> {
+  if (n.kind === 'asking') { setStatus('table.loading'); return; }
   const init = tb.init;
   tb.init = undefined;
-  if (!r.ok) { setStatus('table.error', { reason: r.reason }, 'error'); return; }
-  tb.rows = r.result.rows;
-  tb.total = r.result.total;
-  tb.truncated = r.result.truncated;
-  tb.partial = !r.result.complete;
-  if (!bar) tb.rowCount = r.result.total;
-  // A popup's feature beyond the row limit still gets its row, first.
-  const focus = tb.req.focusId;
-  if (fresh && focus !== undefined && !tb.rows.some(x => x.id === focus)) {
-    const one = await query(tb.req.layerId, { ...tb.opts, ids: [focus], fields, limit: 1 });
-    if (mine !== seq) return;
-    if (one.ok && one.result.rows.length) tb.rows = [...one.result.rows, ...tb.rows];
-  }
-  tb.active = fresh && focus !== undefined ? tb.rows.findIndex(x => x.id === focus) : -1;
-  const ids = new Set(tb.rows.map(x => x.id));
-  // Checked rows and the active row come back only while they are still rows;
-  // a new `where` keeps the checks still in the table.
-  if (init) tb.checked = new Set(init.checked.filter(id => ids.has(id)));
-  else if (fresh) tb.checked = new Set([...tb.checked].filter(id => ids.has(id)));
-  if (init?.active != null) tb.active = tb.rows.findIndex(x => x.id === init.active);
-  setStatus(tb.partial ? 'table.partial' : !tb.rows.length ? 'table.empty' : '', undefined, tb.partial ? 'warn' : 'info');
+  if (n.kind === 'answer') return drawAnswer(tb, n, init);
+  const { layerId } = tb.q.req;
+  const strip = hasStrip(layerId);
+  if (strip) { tb.strip = STRIP_FAILED; renderStrip(tb); }
+  if (strip && !state.sourcesLoaded[layerSourceId(layerId)]) setStatus(); else setStatus('table.error', { reason: n.reason }, 'error');
+}
+
+/** Draw a new answer. With `was` (a new file) the reader's place is kept. */
+async function drawAnswer(tb: Table, { was, strip, current }: Extract<Notice, { kind: 'answer' }>, init?: TableSnapshot) {
+  if (strip) tb.strip = strip;
+  const place = was ? placeOf(was) : null;
+  const { q } = tb;
+  setStatus(q.partial ? 'table.partial' : !q.rows.length && !strip ? 'table.empty' : '', undefined, q.partial ? 'warn' : 'info');
   render();
-  await fill(tb, init ? init.scrollTop : 0);
-  if (mine !== seq || tb.active < 0) return;
-  if (!init) grid!.scrollToRow(tb.active, 'center', false).catch(() => {});
-  showRow(tb.active, false);
+  await fill(tb, place ? place.scrollTop : init ? init.scrollTop : 0);
+  if (!current()) return;
+  if (init) drawerChanged();   // render() may have saved before the scroll offset was back
+  if (place) {
+    backTo(tb, place);
+    if (q.active >= 0 && highlightOwner() !== 'table') return;   // a search's highlight stays
+  }
+  if (q.active < 0) { clearHighlights('table'); return; }
+  if (!init && !place) grid!.scrollToRow(q.active, 'center', false).catch(() => {});
+  showRow(q.active, false);
+}
+
+/** Where the reader is in the table, by feature id, since a new file moves the rows. */
+interface Place {
+  scrollTop: number;
+  bar: string | undefined;                                   // the summary bar that has the focus
+  control: { id: FeatureId | null; sel: string } | null;     // the row's own control that has it
+  range: { ids: (FeatureId | null)[]; keys: string[] } | null;   // the cell range's first and last row and column
+}
+
+/** Before the new rows are drawn: `was` are the ones still on screen. */
+function placeOf(was: readonly QueryRow[]): Place {
+  const idAt = (i: unknown) => was[Number(i)]?.id ?? null;
+  const at = document.activeElement as HTMLElement | null;
+  const row = drawer!.contains(at) ? at!.closest<HTMLElement>('.td-grid .tabulator-row') : null;
+  const range = grid?.getRanges()[0], holder = holderEl();
+  const lines = range?.getRows() ?? [], cols = range?.getColumns() ?? [];
+  return {
+    scrollTop: wantScroll ?? (holder?.clientHeight ? holder.scrollTop : gridScroll),   // gridScroll follows a frame later
+    bar: at?.closest<HTMLElement>('.td-bars [data-bar]')?.dataset.bar,
+    control: row && { id: idAt(row.dataset.i), sel: at!.matches('.td-zoom-btn') ? '.td-zoom-btn' : 'input[data-i]' },
+    range: lines.length && cols.length ? {
+      ids: [lines[0], lines[lines.length - 1]].map(r => idAt((r.getData() as GridRow)._i)),
+      keys: [cols[0], cols[cols.length - 1]].map(c => c.getField() ?? ''),
+    } : null,
+  };
+}
+
+/** Once the new rows are drawn: the cell range and the focus return to the same features. A control whose row is
+ *  gone, or no longer drawn, leaves the focus on the grid. */
+function backTo(tb: Table, { bar, control, range }: Place) {
+  const rowOf = (id: FeatureId | null) => {
+    const i = id === null ? -1 : tb.q.rows.findIndex(r => r.id === id);
+    return i < 0 ? null : grid!.getRow(i) || null;
+  };
+  if (range) {
+    const [from, to] = range.ids.map((id, n) => rowOf(id)?.getCell(range.keys[n]) || null);
+    if (from && to) grid!.getRanges()[0]?.setBounds(from, to);
+  }
+  if (bar !== undefined) rove($('.td-bars'), '.td-bar', `[data-bar="${CSS.escape(bar)}"]`, true);
+  if (!control) return;
+  const el = rowOf(control.id)?.getElement().querySelector<HTMLElement>(control.sel);
+  (el?.isConnected ? el : gridFocus()).focus({ preventScroll: true });
+}
+
+/** A new file landed for the open table's layer. */
+function onFile({ id }: { id: string }) {
+  const tb = tbl;
+  if (!tb || !TABLE_LOOKS[tb.q.req.layerId] || layerSourceId(tb.q.req.layerId) !== id) return;
+  return tb.q.fileLanded();
 }
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
 function render() {
   const tb = tbl!;
-  $('.td-pills').replaceChildren(...pillsFor(tb.req.layerId, tb.opts, tb.areaDropped).map(p => Object.assign(document.createElement('span'), { className: 'td-pill', textContent: p })));
-  $('.td-count').textContent = tb.truncated
-    ? t('table.rowsOf', { n: fmt(tb.rows.length, 0), total: fmt(tb.total, 0) })
-    : t('table.rows', { n: fmt(tb.total, 0) });
+  const { req, seen, rows, total, truncated } = tb.q;
+  $('.td-pills').replaceChildren(...(seen ? pillsFor(req.layerId, seen) : []).map(p => Object.assign(document.createElement('span'), { className: 'td-pill', textContent: p })));
+  $('.td-count').textContent = truncated
+    ? t('table.rowsOf', { n: fmt(rows.length, 0), total: fmt(total, 0) })
+    : t('table.rows', { n: fmt(total, 0) });
   renderSummary();
+  renderStrip(tb);
   markHeader();
   syncChecks();
   syncUnfilter();
@@ -531,49 +554,90 @@ function render() {
 
 function renderSummary() {
   const tb = tbl!;
-  $('.td-total').textContent = fmtSum(tb.groupTotal, tb.groupBy ? tb.sumField : '');
-  $('.td-total-sub').textContent = t('table.rows', { n: fmt(tb.rowCount, 0) });
-  const max = Math.max(...tb.bars.map(b => b.sum), 1);
+  const { req, bars, groupBy, sumField, barFilter, rowCount, sort } = tb.q;
+  const byCondition = !!TABLE_LOOKS[req.layerId]?.barsFilter;
+  const on: readonly string[] = byCondition ? tb.q.pressed : barFilter === null ? [] : [barFilter];
+  const uncounted = tb.q.groupUncounted;
+  $('.td-total').textContent = fmtPartSum(tb.q.groupTotal, groupBy ? sumField : '', uncounted, rowCount);
+  $('.td-total-sub').textContent = t('table.rows', { n: fmt(rowCount, 0) });
+  const max = Math.max(...bars.map(b => b.sum), 1);
   const list = $('.td-bars');
-  list.replaceChildren(...tb.bars.slice(0, MAX_BARS).map(b => {
+  const look = barLook(tb);
+  const listed = look?.all ? bars : bars.slice(0, MAX_BARS);
+  // The bars are drawn anew: the one with the focus gets it back.
+  const held = byCondition
+    ? (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.td-bars [data-bar]')?.dataset.bar : undefined;
+  list.replaceChildren(...listed.map(b => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'td-bar';
     btn.dataset.bar = b.id;
-    btn.setAttribute('aria-pressed', String(tb.barFilter === b.id));
-    btn.disabled = !b.keys.length;
+    btn.setAttribute('aria-pressed', String(on.includes(b.id)));
+    btn.disabled = !b.keys.length && !on.includes(b.id);
     btn.innerHTML = `<span class="td-bar-sw"></span><span class="td-bar-name truncate"></span>`
       + `<span class="td-bar-track"><span class="td-bar-fill"></span></span><span class="td-bar-val"></span>`;
-    (btn.querySelector('.td-bar-sw') as HTMLElement).style.background = b.color ?? '#94a3b8';
+    const sw = btn.querySelector('.td-bar-sw') as HTMLElement;
+    const icon = look?.icon?.(b.id);
+    if (icon) {
+      sw.classList.add('td-bar-sw--icon');
+      sw.append(svgIcon(icon));
+    } else sw.style.background = b.color ?? '#94a3b8';
     (btn.querySelector('.td-bar-fill') as HTMLElement).style.width = `${(Math.max(b.sum, 0) / max) * 100}%`;
     (btn.querySelector('.td-bar-fill') as HTMLElement).style.background = b.color ?? 'var(--accent)';
     btn.querySelector('.td-bar-name')!.textContent = b.label;
-    btn.querySelector('.td-bar-val')!.textContent = fmtSum(b.sum, tb.sumField);
-    btn.title = `${b.label}: ${fmtSum(b.sum, tb.sumField)} · ${t('table.rows', { n: fmt(b.count, 0) })}`;
+    const value = fmtPartSum(b.sum, sumField, b.uncounted, b.count);
+    btn.querySelector('.td-bar-val')!.textContent = value;
+    btn.title = `${b.label}: ${value} · ${t('table.rows', { n: fmt(b.count, 0) })}`;
     return btn;
   }));
-  rove(list, '.td-bar', `[data-bar="${CSS.escape(tb.barFilter ?? '')}"]`, list.contains(document.activeElement));
-  const more = tb.bars.length - MAX_BARS;
+  // A compact layout folds a list with all its bars; a pressed bar below the fold opens it.
+  if (look?.all && listed.slice(PHONE_BARS).some(b => on.includes(b.id))) tb.unfolded = true;
+  list.classList.toggle('td-bars--all', !!look?.all);
+  list.classList.toggle('td-bars--open', !!look?.all && tb.unfolded);
+  if (look?.all && !tb.unfolded && listed.length > PHONE_BARS) {
+    list.append(Object.assign(document.createElement('button'), {
+      type: 'button', className: 'td-link td-bars-more', textContent: t('table.more', { n: listed.length - PHONE_BARS }),
+    }));
+  }
+  rove(list, '.td-bar', `[data-bar="${CSS.escape(held ?? on[0] ?? '')}"]`,
+    held !== undefined || list.contains(document.activeElement));
+  const more = bars.length - listed.length;
   $('.td-more').textContent = more > 0 ? t('table.more', { n: more }) : '';
-  $('.td-note').textContent = tb.sumField === 'nameplate_mw' ? t('table.nameplateNote') : '';
+  const sumNote = sumField ? TABLE_LOOKS[req.layerId]?.sumNote : undefined;
+  $('.td-note').textContent = sumField === 'nameplate_mw' ? t('table.nameplateNote')
+    : !sumNote ? ''
+    : [uncounted ? t(uncounted === 1 ? 'wf.ahead.sumLeftOut.one' : 'wf.ahead.sumLeftOut', { n: fmt(uncounted, 0) }) : '', t(sumNote)].filter(Boolean).join(' ');
   // The folded one-line summary (compact layouts, style.css): total, rows, a
   // stacked bar of the groups, the bar filter in force, the sort column (the
   // footer's "sorted by" is hidden there) and "by <field>".
   $('.td-fold-total').textContent = $('.td-total').textContent;
   $('.td-fold-rows').textContent = $('.td-total-sub').textContent;
-  const whole = tb.bars.reduce((a, b) => a + Math.max(b.sum, 0), 0) || 1;
-  $('.td-fold-bar').replaceChildren(...tb.bars.slice(0, MAX_BARS).map(b => {
+  const whole = bars.reduce((a, b) => a + Math.max(b.sum, 0), 0) || 1;
+  $('.td-fold-bar').replaceChildren(...listed.map(b => {
     const seg = document.createElement('span');
     seg.style.width = `${(Math.max(b.sum, 0) / whole) * 100}%`;
     seg.style.background = b.color ?? '#94a3b8';
     return seg;
   }));
-  $('.td-fold-bar').hidden = !tb.bars.length;
-  const bar = tb.bars.find(b => b.id === tb.barFilter);
-  $('.td-fold-filter').textContent = bar ? `${tb.groupBy}: ${bar.label}` : '';
-  $('.td-fold-sort').textContent = tb.sort ? `${tb.sort.desc ? '▼' : '▲'} ${tb.sort.field}` : '';
-  $('.td-fold-by').textContent = tb.groupBy
-    ? `${t('table.byField', { field: tb.groupBy })} ${$('.td-fold').getAttribute('aria-expanded') === 'true' ? '▾' : '▸'}` : '';
+  $('.td-fold-bar').hidden = !bars.length;
+  const names = [...bars.filter(b => on.includes(b.id)).map(b => b.label),
+    ...(byCondition ? on.filter(id => !bars.some(b => b.id === id)) : [])];
+  const named = names.length > 2 ? `${names.slice(0, 2).join(', ')} ${t('table.more', { n: names.length - 2 })}` : names.join(', ');
+  $('.td-fold-filter').textContent = named ? `${labelOf(req.layerId, groupBy)}: ${named}` : '';
+  $('.td-fold-sort').textContent = sort ? `${sort.desc ? '▼' : '▲'} ${labelOf(req.layerId, sort.field)}` : '';
+  paintUnsort();
+  $('.td-fold-by').textContent = groupBy
+    ? `${t('table.byField', { field: labelOf(req.layerId, groupBy) })} ${$('.td-fold').getAttribute('aria-expanded') === 'true' ? '▾' : '▸'}` : '';
+}
+
+/** The "Original order" buttons show while the sort is not the opening one; one that goes while it has the focus
+ *  hands it to the grid. */
+function paintUnsort() {
+  for (const b of drawer!.querySelectorAll<HTMLElement>('.td-unsort')) {
+    const held = b === document.activeElement;
+    b.hidden = !tbl?.q.resorted;
+    if (held && b.hidden) gridFocus().focus({ preventScroll: true });
+  }
 }
 
 // ─── The grid (Tabulator) ────────────────────────────────────────────────────
@@ -587,7 +651,7 @@ Tabulator.registerModule([
   MoveColumnsModule, ResizeColumnsModule, SelectRangeModule,
 ]);
 
-/** A grid row: its index in tbl.rows, then each field's raw value under its
+/** A grid row: its index in tbl.q.rows, then each field's raw value under its
  *  position (`f0`…), never its name (a dot in a name is a path to Tabulator). */
 type GridRow = Record<string, unknown> & { _i: number };
 
@@ -604,7 +668,12 @@ const holderEl = () => drawer?.querySelector<HTMLElement>('.td-grid .tabulator-t
 const gridFocus = () => holderEl() ?? $('.td-grid');
 
 // A number column with a long name (nameplate_mw) gets room for it, the sort arrow and the ▾.
-const colWidth = (f: FieldInfo) => !f.ops.length ? 180 : f.type === 'number' ? (f.name.length > 10 ? 140 : 108) : f.list ? 120 : 130;
+const fieldWidth = (f: FieldInfo) => !f.ops.length ? 180 : f.type === 'number' ? (f.name.length > 10 ? 140 : 108) : f.list ? 120 : 130;
+// A label of its own gets room for its length, about 6.5 px a letter, beside the arrow and the ▾.
+const colWidth = (layerId: string, f: FieldInfo) => {
+  const label = labelOf(layerId, f.name);
+  return label === f.name ? fieldWidth(f) : Math.max(fieldWidth(f), Math.round(44 + 6.5 * label.length));
+};
 
 const shownFields = (tb: Table) => [...tb.shown].map(n => tb.fields.find(f => f.name === n)).filter((f): f is FieldInfo => !!f);
 
@@ -647,13 +716,13 @@ function makeGrid(el: HTMLElement): Tabulator {
     if (!tb) return;
     const order = g.getColumns().map(c => nameOf(tb, c.getField() ?? '')).filter((n): n is string => !!n && tb.shown.has(n));
     tb.shown = new Set(order);
-    shownCols.set(tb.req.layerId, tb.shown);
+    shownCols.set(tb.q.req.layerId, tb.shown);
     colsKey = colsKeyOf(tb);
     drawerChanged();
   });
   g.on('columnResized', col => {
     const name = tbl && nameOf(tbl, col.getField() ?? '');
-    if (name) widths.set(`${tbl!.req.layerId}:${name}`, col.getWidth());
+    if (name) widths.set(`${tbl!.q.req.layerId}:${name}`, col.getWidth());
   });
   g.on('scrollVertical', (top: number) => { gridScroll = top; queueRange(); });
   return g;
@@ -670,7 +739,7 @@ function checkAllCell(): HTMLElement {
   box.addEventListener('change', () => {
     const tb = tbl;
     if (!tb) return;
-    tb.checked = new Set(box.checked ? tb.rows.map(r => r.id).filter((x): x is FeatureId => x !== null) : []);
+    tb.q.checked = new Set(box.checked ? tb.q.rows.map(r => r.id).filter((x): x is FeatureId => x !== null) : []);
     repaintChecks();
   });
   return box;
@@ -678,12 +747,12 @@ function checkAllCell(): HTMLElement {
 
 function checkCell(cell: CellComponent): HTMLElement {
   const i = (cell.getData() as GridRow)._i;
-  const id = tbl?.rows[i]?.id ?? null;
+  const id = tbl?.q.rows[i]?.id ?? null;
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.tabIndex = -1;
   box.dataset.i = String(i);
-  box.checked = id !== null && !!tbl?.checked.has(id);
+  box.checked = id !== null && !!tbl?.q.checked.has(id);
   box.disabled = id === null;
   box.setAttribute('aria-label', t('table.checkRow'));
   keepFromGrid(box);
@@ -695,14 +764,18 @@ function paintRow(row: RowComponent) {
   const i = (row.getData() as GridRow)._i;
   const el = row.getElement();
   const tb = tbl;
-  const id = tb?.rows[i]?.id;
+  const id = tb?.q.rows[i]?.id;
   el.classList.add('td-row');
   el.dataset.i = String(i);
-  el.classList.toggle('td-row--active', !!tb && tb.active === i);
-  el.setAttribute('aria-selected', String(id !== null && id !== undefined && !!tb?.checked.has(id)));
+  el.classList.toggle('td-row--active', !!tb && tb.q.active === i);
+  el.setAttribute('aria-selected', String(id !== null && id !== undefined && !!tb?.q.checked.has(id)));
+  // Tabulator reuses row elements: the class given last time goes first.
+  if (el.dataset.look) el.classList.remove(el.dataset.look);
+  el.dataset.look = (tb && TABLE_LOOKS[tb.q.req.layerId]?.rowClass?.(tb.q.rows[i]?.props ?? {})) || '';
+  if (el.dataset.look) el.classList.add(el.dataset.look);
 }
 
-const colsKeyOf = (tb: Table) => `${tb.req.layerId}|${[...tb.shown].join(',')}`;
+const colsKeyOf = (tb: Table) => `${tb.q.req.layerId}|${[...tb.shown].join(',')}`;
 
 /** The narrow frozen column of per-row "Zoom to" arrows, after the check column. */
 function zoomColumn(): ColumnDefinition {
@@ -729,17 +802,19 @@ function zoomCell(cell: CellComponent): HTMLElement {
 }
 
 function columnsOf(tb: Table): ColumnDefinition[] {
+  const looks = TABLE_LOOKS[tb.q.req.layerId]?.cells;
   return [zoomColumn(), ...shownFields(tb).map(f => ({
     title: f.name,
     field: keyOf(tb, f.name),
-    width: widths.get(`${tb.req.layerId}:${f.name}`) ?? colWidth(f),
+    width: widths.get(`${tb.q.req.layerId}:${f.name}`) ?? looks?.[f.name]?.width ?? colWidth(tb.q.req.layerId, f),
     hozAlign: f.type === 'number' ? 'right' : 'left',
     cssClass: f.type === 'number' ? 'td-num' : undefined,
     titleFormatter: () => headCell(tb, f),
-    formatter: (cell: CellComponent) => document.createTextNode(cellText(f, cell.getValue())) as unknown as HTMLElement,
+    formatter: (cell: CellComponent) => looks?.[f.name]?.render(cell.getValue(), tb.q.rows[(cell.getData() as GridRow)._i]?.props ?? {})
+      ?? document.createTextNode(cellText(f, cell.getValue())) as unknown as HTMLElement,
     headerClick: (ev: UIEvent) => {
       if ((ev.target as HTMLElement).closest('.td-filter-btn') || Date.now() - movedAt < 400) return;
-      sortBy(f.name);
+      tbl?.q.sortBy(f.name);
     },
   } as ColumnDefinition))];
 }
@@ -758,7 +833,7 @@ function headCell(tb: Table, f: FieldInfo): HTMLElement {
   // Born with the header's one tab stop or without it: Tabulator may build
   // a header after markHeader has run.
   b.tabIndex = headKey === f.name ? 0 : -1;
-  b.textContent = f.name;
+  b.textContent = labelOf(tb.q.req.layerId, f.name);
   if (f.description) b.title = f.description;
   const arrow = document.createElement('span');
   arrow.className = 'td-sort-arrow';
@@ -780,25 +855,28 @@ function headCell(tb: Table, f: FieldInfo): HTMLElement {
   return head;
 }
 
-/** Sort arrows, aria-sort and the ▾ marks, repainted in place (a rebuild
+/** Labels, sort arrows, aria-sort and the ▾ marks, repainted in place (a rebuild
  *  would drop the button an open filter popover hangs from). */
 function markHeader() {
   const tb = tbl;
   if (!tb || !grid) return;
-  const where = tableWhere(tb);
+  const where = tb.q.conditions();
   for (const col of grid.getColumns()) {
     const name = nameOf(tb, col.getField() ?? '');
     if (!name) continue;
     const el = col.getElement();
-    const on = tb.sort?.field === name;
-    el.setAttribute('aria-sort', on ? (tb.sort!.desc ? 'descending' : 'ascending') : 'none');
+    const on = tb.q.sort?.field === name;
+    const label = labelOf(tb.q.req.layerId, name);
+    const sort = el.querySelector('.td-sort');
+    if (sort) sort.textContent = label;
+    el.setAttribute('aria-sort', on ? (tb.q.sort!.desc ? 'descending' : 'ascending') : 'none');
     const arrow = el.querySelector('.td-sort-arrow');
-    if (arrow) arrow.textContent = on ? (tb.sort!.desc ? '▼' : '▲') : '';
+    if (arrow) arrow.textContent = on ? (tb.q.sort!.desc ? '▼' : '▲') : '';
     const fb = el.querySelector<HTMLElement>('.td-filter-btn');
     if (!fb) continue;
     const conds = where.filter(c => c.field === name);
     fb.classList.toggle('td-filter-btn--on', conds.length > 0);
-    fb.title = conds.length ? t('table.filtered', { list: conds.map(conditionLabel).join(' · ') }) : t('table.filter', { field: name });
+    fb.title = conds.length ? t('table.filtered', { list: conds.map(conditionLabel).join(' · ') }) : t('table.filter', { field: label });
     fb.setAttribute('aria-label', fb.title);
     fb.setAttribute('aria-expanded', String(filterOpen === name));
   }
@@ -841,7 +919,7 @@ async function fill(tb: Table, scrollTop: number | null) {
   await gridReady;
   if (tbl !== tb || !grid) return;
   if (colsKeyOf(tb) !== colsKey) setGridColumns(tb);
-  const data = tb.rows.map((r, i) => {
+  const data = tb.q.rows.map((r, i) => {
     const o: GridRow = { _i: i };
     tb.fields.forEach((f, c) => { o[`f${c}`] = r.props[f.name]; });
     return o;
@@ -887,7 +965,8 @@ function writeRange() {
   if (!tb || !grid || !drawer) return;
   const at = grid.getRows('visible').map(r => (r.getData() as GridRow)._i);
   const range = at.length ? `${fmt(Math.min(...at) + 1, 0)}–${fmt(Math.max(...at) + 1, 0)}` : '0';
-  $('.td-range').textContent = tb.sort ? t('table.rangeSorted', { range, field: tb.sort.field }) : range;
+  const { req, sort } = tb.q;
+  $('.td-range').textContent = sort ? t('table.rangeSorted', { range, field: labelOf(req.layerId, sort.field) }) : range;
 }
 
 /** The range as tab-separated text: a line of field names, then each row's
@@ -919,11 +998,11 @@ function rangeRows(): number[] {
 }
 
 // One tab stop for a group of controls (the header row, the bars): the one
-// matching `current` (else the first) gets tabIndex 0, the rest -1. `focus`
+// matching `current` (else the first not disabled) gets tabIndex 0, the rest -1. `focus`
 // moves focus there — a rebuild after Enter-to-sort keeps it on the header.
 function rove(box: HTMLElement, items: string, current: string, focus = false) {
   const all = [...box.querySelectorAll<HTMLElement>(items)];
-  const on = box.querySelector<HTMLElement>(current) ?? all[0];
+  const on = box.querySelector<HTMLElement>(current) ?? all.find(el => !(el as HTMLButtonElement).disabled);
   for (const el of all) el.tabIndex = el === on ? 0 : -1;
   if (focus) on?.focus();
 }
@@ -931,7 +1010,8 @@ function rove(box: HTMLElement, items: string, current: string, focus = false) {
 // ←→ (or ↑↓) Home End move focus within a roving group; returns the control
 // focused, or null when the key is not a move.
 function roveKey(ev: KeyboardEvent, box: HTMLElement, items: string, prev: string, next: string): HTMLElement | null {
-  const all = [...box.querySelectorAll<HTMLElement>(items)].filter(el => !(el as HTMLButtonElement).disabled);
+  const all = [...box.querySelectorAll<HTMLElement>(items)]
+    .filter(el => !(el as HTMLButtonElement).disabled && getComputedStyle(el).display !== 'none');
   const i = all.indexOf(document.activeElement as HTMLElement);
   const rtl = getComputedStyle(box).direction === 'rtl' && prev === 'ArrowLeft';
   const step = ev.key === (rtl ? next : prev) ? -1 : ev.key === (rtl ? prev : next) ? 1 : 0;
@@ -949,7 +1029,9 @@ function cellText(f: FieldInfo, v: unknown): string {
   if (f.list && typeof v === 'string') return v.split('|').filter(Boolean).join(' ');
   if (f.type === 'number' && typeof v !== 'object') {
     const n = Number(v);
-    if (Number.isFinite(n)) return n.toLocaleString(getLocale(), { maximumFractionDigits: 1, useGrouping: !/year/i.test(f.name) });
+    if (f.unit === 'kV' && n <= 0) return '';   // unknown
+    if (Number.isFinite(n)) return n.toLocaleString(getLocale(), {
+      ...(Math.abs(n) < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 }), useGrouping: !/year/i.test(f.name) });
   }
   return String(v);
 }
@@ -964,19 +1046,19 @@ function setSelectLabel(text: string) {
 
 function syncChecks() {
   const tb = tbl!;
-  const n = tb.checked.size;
+  const n = tb.q.checked.size;
   const all = drawer!.querySelector<HTMLInputElement>('.td-check-all');
-  const withId = tb.rows.filter(r => r.id !== null).length;
+  const withId = tb.q.rows.filter(r => r.id !== null).length;
   if (all) { all.checked = n > 0 && n === withId; all.indeterminate = n > 0 && n < withId; }
-  const count = n || (tb.truncated ? 0 : withId);
+  const count = n || (tb.q.truncated ? 0 : withId);
   const sel = $<HTMLButtonElement>('.td-select');
   setSelectLabel(t('table.select', { n: fmt(count, 0) }));
   sel.disabled = !count || count > MAX_SELECTION_IDS;
-  sel.title = count > MAX_SELECTION_IDS || (!n && tb.truncated)
+  sel.title = count > MAX_SELECTION_IDS || (!n && tb.q.truncated)
     ? t('table.selectCap', { n: MAX_SELECTION_IDS }) : t('table.selectTitle');
   const copy = $<HTMLButtonElement>('.td-copy');
   copyOffer = null;
-  const mode = copyHere(tb.req.layerId);
+  const mode = copyHere(tb.q.req.layerId);
   const lines = !!mode && mode.noun === 'line';
   copy.hidden = !mode || (!n && compact());   // a phone shows it once a row is checked
   copy.textContent = t(lines ? 'line.copyChecked' : 'table.copyChecked', { n: fmt(n, 0) });
@@ -1003,7 +1085,7 @@ function copyHere(layerId: string): { noun: 'line' | 'feature' } | false {
     const ok = await m.copyAvailable(layerId);
     if (ok === null) { copyModes.delete(layerId); return; }
     copyModes.set(layerId, ok && mode !== 'none' ? { noun: m.copyNoun(layerId) } : false);
-    if (ok && tbl?.req.layerId === layerId) syncChecks();
+    if (ok && tbl?.q.req.layerId === layerId) syncChecks();
   }, () => copyModes.delete(layerId));
   return false;
 }
@@ -1017,8 +1099,8 @@ function onCopyClick() {
 
 async function copyChecked() {
   const tb = tbl!;
-  const owner = layerById(tb.req.layerId);
-  const rows = tb.rows.filter(r => r.id !== null && tb.checked.has(r.id));
+  const owner = layerById(tb.q.req.layerId);
+  const rows = tb.q.rows.filter(r => r.id !== null && tb.q.checked.has(r.id));
   if (!owner || !rows.length) return;
   const btn = $<HTMLButtonElement>('.td-copy');
   btn.disabled = true;
@@ -1056,38 +1138,20 @@ export function filterKind(f: FieldInfo): FilterKind | null {
   return f.ops.includes('in') ? 'codes' : null;
 }
 
-/** The conditions the table applies: the view's for a table drawn as the map
- *  draws, else its own. */
-const tableWhere = (tb: Table): Condition[] => (tb.opts.asDrawn ? state.where[tb.req.layerId] : tb.opts.where) ?? [];
-const whereKeyOf = (layerId: string) => JSON.stringify(state.where[layerId] ?? []);
-const followsView = (req: TableRequest) => !(req.where || req.area !== undefined || req.asDrawn !== undefined || req.ids);
-
 let filterOpen: string | null = null;     // the field whose popover is open
 let filterBtnEl: HTMLElement | null = null;
 let applyingFilter = false;               // our own setWhere: its url:write reloads nothing
 
-/** The layer's `where` changed: a table that follows the view reloads. */
+/** The layer's `where` changed: a table that follows the view, or is drawn as the map draws, reloads. */
 function onViewWhere() {
   syncUnfilter();
   const tb = tbl;
-  if (!tb || applyingFilter || !followsView(tb.req)) return;
-  const key = whereKeyOf(tb.req.layerId);
-  if (key === tb.whereKey) return;
-  tb.whereKey = key;
-  closeFilter();
-  void load(++seq, true);
+  if (tb?.q.req.layerId === 'wildfire-ahead') renderStrip(tb);   // it speaks of the board's condition
+  if (tb && !applyingFilter && tb.q.viewChanged()) closeFilter();
 }
-
-/** What narrows the table's rows now: a selection-only request, a summary bar,
- *  the layer's column conditions, or (a table drawn as the map draws) an
- *  isolating selection. */
-function isolating(tb: Table): boolean {
-  return !!tb.opts.asDrawn && state.sel?.mode === 'isolate' && !!state.sel.ids[tb.req.layerId]?.length;
-}
-const narrowed = (tb: Table) => !!(tb.req.ids || tb.barFilter || tableWhere(tb).length || isolating(tb));
 
 function syncUnfilter() {
-  if (drawer) $('.td-unfilter').hidden = !tbl || !narrowed(tbl);
+  if (drawer) $('.td-unfilter').hidden = !tbl?.q.narrowed();
 }
 
 /** Show all rows: drop the summary bar, the selection-only request and the
@@ -1096,18 +1160,12 @@ function syncUnfilter() {
 function showAllRows() {
   const tb = tbl;
   if (!tb) return;
-  const layerId = tb.req.layerId;
-  tb.barFilter = null;
-  if (state.where[layerId]?.length) {
-    applyingFilter = true;
-    try { setWhere(layerId, []); } finally { applyingFilter = false; }
-  }
-  const sel = state.sel;
-  if (isolating(tb) && sel) commitSelection({ ...sel, mode: 'keep' });
-  if (!followsView(tb.req)) tb.req = { layerId };
-  tb.whereKey = whereKeyOf(layerId);
+  const { layerId } = tb.q.req;
   closeFilter();
-  void load(++seq, true);
+  tb.q.showAll(() => {
+    if (state.where[layerId]?.length) writeWhere(layerId, []);
+    if (tb.q.isolated() && state.sel) commitSelection({ ...state.sel, mode: 'keep' });
+  });
   gridFocus().focus({ preventScroll: true });
 }
 
@@ -1134,8 +1192,8 @@ function toggleFilter(name: string, btn: HTMLElement) {
   filterBtnEl = btn;
   btn.setAttribute('aria-expanded', 'true');
   const pop = $('.td-filterpop');
-  const cur = tableWhere(tb).filter(c => c.field === name);
-  const title = h('div', 'td-fp-title', name);
+  const cur = tb.q.conditions().filter(c => c.field === name);
+  const title = h('div', 'td-fp-title', labelOf(tb.q.req.layerId, name));
   title.id = 'td-fp-title';
   pop.setAttribute('aria-labelledby', 'td-fp-title');
   const body = h('div', 'td-fp-body');
@@ -1143,7 +1201,15 @@ function toggleFilter(name: string, btn: HTMLElement) {
   err.setAttribute('role', 'alert');
   let read: () => Condition[];
   const op = f.list ? 'contains_any' : 'in';
-  const curValues = cur.flatMap(c => Array.isArray(c.value) ? c.value : c.op === 'has' ? [] : [c.value]).map(String);
+  // The control fills from the conditions it can show; Apply keeps the field's others as they are.
+  const has = (...ops: string[]) => cur.find(c => ops.includes(c.op));
+  const eq = cur.length === 1 ? has('=') : undefined;
+  const lower = eq ?? has('>=', '>'), upper = eq ?? has('<=', '<');
+  const listed = has('=', 'in', 'contains', 'contains_any');
+  const truth = has('=', '!=');   // a boolean != is the other value
+  const shown = kind === 'range' ? [lower, upper] : kind === 'bool' ? [truth] : [listed];
+  const kept = cur.filter(c => !shown.includes(c));
+  const curValues = [listed?.value ?? []].flat().map(String);
   if (kind === 'values') {
     const picked = new Set(curValues);
     const list = h('div', 'td-fp-list');
@@ -1178,8 +1244,7 @@ function toggleFilter(name: string, btn: HTMLElement) {
       return typed.length ? [{ field: name, op, value: typed }] : [];
     };
   } else if (kind === 'range') {
-    const bound = (key: string, ops: string[]) => {
-      const c = cur.find(x => ops.includes(x.op as string));
+    const bound = (key: string, c: Condition | undefined) => {
       const input = Object.assign(document.createElement('input'), {
         type: f.type === 'number' ? 'number' : 'text', className: 'td-fp-num', value: c ? String(c.value) : '',
       });
@@ -1189,27 +1254,29 @@ function toggleFilter(name: string, btn: HTMLElement) {
       body.append(label);
       return input;
     };
-    const lo = bound('table.filterMin', ['>=', '>', '=']);
-    const hi = bound('table.filterMax', ['<=', '<', '=']);
-    read = () => {
-      const val = (s: string) => f.type === 'number' ? Number(s) : s;
-      const out: Condition[] = [];
-      if (lo.value.trim()) out.push({ field: name, op: '>=', value: val(lo.value.trim()) });
-      if (hi.value.trim()) out.push({ field: name, op: '<=', value: val(hi.value.trim()) });
-      return out;
+    const lo = bound('table.filterMin', lower);
+    const hi = bound('table.filterMax', upper);
+    const limit = (input: HTMLInputElement, c: Condition | undefined, op: '>=' | '<='): Condition[] => {
+      const s = input.value.trim();
+      if (!s) return [];
+      if (c && c !== eq && s === String(c.value)) return [c];
+      return [{ field: name, op, value: f.type === 'number' ? Number(s) : s }];
     };
+    read = () => [...limit(lo, lower, '>='), ...limit(hi, upper, '<=')];
   } else {
     const sel = document.createElement('select');
     sel.className = 'td-fp-bool';
-    sel.setAttribute('aria-label', name);
-    const now = cur.find(c => c.op === '=')?.value;
+    sel.setAttribute('aria-label', labelOf(tb.q.req.layerId, name));
+    const now = !truth ? '' : String(truth.op === '=' ? truth.value : !truth.value);
     sel.append(new Option(t('table.filterAny'), ''), new Option('true', 'true'), new Option('false', 'false'));
-    sel.value = now === undefined ? '' : String(now);
+    sel.value = now;
     body.append(sel);
-    read = () => sel.value ? [{ field: name, op: '=', value: sel.value === 'true' }] : [];
+    // Unchanged, the condition stays as written: != also keeps a row without the field.
+    read = () => !sel.value ? [] : truth && sel.value === now ? [truth]
+      : [{ field: name, op: '=', value: sel.value === 'true' }];
   }
   const note = h('p', 'td-fp-note', t('table.filterNote'));
-  if (tb.partial) note.append(' ', h('strong', '', t('table.filterTiles')));
+  if (tb.q.partial) note.append(' ', h('strong', '', t('table.filterTiles')));
   const actions = h('div', 'td-fp-actions');
   const cancel = h('button', 'td-btn td-fp-cancel', t('table.cancel'));
   cancel.type = 'button';
@@ -1220,7 +1287,7 @@ function toggleFilter(name: string, btn: HTMLElement) {
   clear.addEventListener('click', () => applyFilter(name, [], err));
   const apply = h('button', 'td-btn td-fp-apply', t('table.filterApply'));
   apply.type = 'button';
-  apply.addEventListener('click', () => applyFilter(name, read(), err));
+  apply.addEventListener('click', () => applyFilter(name, [...kept, ...read()], err));
   actions.append(cancel, clear, apply);
   pop.replaceChildren(title, body, err, note, actions);
   pop.hidden = false;
@@ -1232,17 +1299,27 @@ function toggleFilter(name: string, btn: HTMLElement) {
 function applyFilter(name: string, conds: Condition[], err: HTMLElement) {
   const tb = tbl;
   if (!tb) return;
-  const next = [...tableWhere(tb).filter(c => c.field !== name), ...conds];
-  let r: ReturnType<typeof setWhere>;
-  applyingFilter = true;
-  try { r = setWhere(tb.req.layerId, next); } finally { applyingFilter = false; }
-  if (!r.ok) { err.textContent = t('table.filterRefused', { reason: r.reason }); return; }
+  const reason = tb.q.filterField(name, conds, next => writeWhere(tb.q.req.layerId, next));
+  if (reason !== null) { err.textContent = t('table.filterRefused', { reason }); return; }
   closeFilter(true);
-  // The table now shows the view's conditions: a selection's table keeps its
-  // ids, any other follows the view from here on.
-  if (!followsView(tb.req)) tb.req = tb.req.ids ? { layerId: tb.req.layerId, ids: tb.req.ids, where: next } : { layerId: tb.req.layerId };
-  tb.whereKey = whereKeyOf(tb.req.layerId);
-  void load(++seq, true);
+}
+
+/** Make `next` the layer's `where` (one url:write, one undo step); or why it was refused, with nothing changed. */
+function writeWhere(layerId: string, next: Condition[]): string | null {
+  applyingFilter = true;
+  try {
+    const r = setWhere(layerId, next);
+    return r.ok ? null : r.reason;
+  } finally { applyingFilter = false; }
+}
+
+/** A summary bar was pressed. `multi`: Ctrl or Cmd held. */
+function pressBar(tb: Table, id: string, multi: boolean) {
+  const { layerId } = tb.q.req;
+  const reason = tb.q.pressBar(id, multi, next => writeWhere(layerId, next));
+  if (reason !== null) { setStatus('table.filterRefused', { reason }, 'error'); return; }
+  if (TABLE_LOOKS[layerId]?.barsFilter) closeFilter();
+  repaintChecks();   // the press cleared them, while the rows on screen stay until the answer
 }
 
 function placeFilter(btn: HTMLElement) {
@@ -1295,7 +1372,7 @@ function syncColsButton() {
 function renderColPanel() {
   const tb = tbl;
   if (!tb) return;
-  const pin = TABLE_DEFAULT_COLUMNS[tb.req.layerId] ?? [];
+  const pin = TABLE_DEFAULT_COLUMNS[tb.q.req.layerId] ?? [];
   const suggested = tb.fields.filter(f => pin.includes(f.name)).sort((a, b) => pin.indexOf(a.name) - pin.indexOf(b.name));
   const rest = tb.fields.filter(f => !suggested.includes(f));
   const groups = [-1, ...RANK_KEYS.keys()].map(rank => {
@@ -1313,7 +1390,7 @@ function renderColPanel() {
       input.type = 'checkbox';
       input.dataset.col = f.name;
       const name = document.createElement('span');
-      name.textContent = f.name;
+      name.textContent = labelOf(tb.q.req.layerId, f.name);
       label.append(input, name);
       return label;
     }));
@@ -1336,18 +1413,14 @@ function syncColPanel() {
 function setShown(next: Set<string>) {
   const tb = tbl;
   if (!tb || !next.size) return;
+  // A sort column that was hidden before keeps its sort.
+  const sortShown = !!tb.q.sort && tb.shown.has(tb.q.sort.field);
   tb.shown = next;
-  shownCols.set(tb.req.layerId, next);
+  shownCols.set(tb.q.req.layerId, next);
   syncColsButton();
   syncColPanel();
   drawerChanged();
-  if (tb.sort && !next.has(tb.sort.field)) {
-    tb.sort = tb.sumField && next.has(tb.sumField) ? { field: tb.sumField, desc: true } : null;
-    tb.active = -1;
-    void load(++seq, false);
-  } else if (grid) {
-    setGridColumns(tb);
-  }
+  if (!(sortShown && tb.q.columnsShown(next)) && grid) setGridColumns(tb);
 }
 
 function placeColPanel() {
@@ -1388,7 +1461,7 @@ function wireColPanel() {
     setShown(next);
   });
   $('.td-cols-default').addEventListener('click', () => {
-    if (tbl) setShown(new Set(defaultColumns(tbl.req.layerId, tbl.fields, tbl.idField)));
+    if (tbl) setShown(new Set(defaultColumns(tbl.q.req.layerId, tbl.fields, tbl.idField)));
   });
   $('.td-cols-all').addEventListener('click', () => { if (tbl) setShown(new Set(tbl.fields.map(f => f.name))); });
   p.addEventListener('keydown', (ev) => {
@@ -1463,9 +1536,9 @@ function tilePieces(layerId: string, id: FeatureId | null): GeoJSON.Feature[] {
  *  the map's next `idle`. */
 function showRow(i: number, fly: boolean, retry = true) {
   const tb = tbl;
-  const row = tb?.rows[i];
+  const row = tb?.q.rows[i];
   if (!tb || !row) return;
-  const pieces = row.pointOnly ? tilePieces(tb.req.layerId, row.id) : [row.feature];
+  const pieces = row.pointOnly ? tilePieces(tb.q.req.layerId, row.id) : [row.feature];
   if (pieces.length) setHighlightFeatures(pieces, 'table'); else clearHighlights('table');
   if (fly) {
     const boxes = (pieces.length ? pieces : [row.feature]).map(f => bbox(f.geometry)).filter((b): b is BBox => !!b);
@@ -1473,7 +1546,7 @@ function showRow(i: number, fly: boolean, retry = true) {
     if (boxes.length) fitTo(boxes.reduce(union), !pieces.length || g === 'Point' || g === 'MultiPoint');
   }
   if (fly && retry && row.pointOnly && !pieces.length) {
-    state.map?.once('idle', () => { if (tbl === tb && tb.rows[tb.active] === row) showRow(tb.active, false, false); });
+    state.map?.once('idle', () => { if (tbl === tb && tb.q.rows[tb.q.active] === row) showRow(tb.q.active, false, false); });
   }
 }
 
@@ -1482,42 +1555,33 @@ function showRow(i: number, fly: boolean, retry = true) {
  *  also fits the camera to it. */
 function activate(i: number, fly: boolean) {
   const tb = tbl;
-  if (!tb || !tb.rows[i] || !grid) return;
-  const was = tb.active;
-  tb.active = i;
-  // The rows on screen now; one drawn later reads tb.active in paintRow.
+  if (!tb || !tb.q.rows[i] || !grid) return;
+  const was = tb.q.active;
+  tb.q.active = i;
+  // The rows on screen now; one drawn later reads tb.q.active in paintRow.
   for (const k of [was, i]) { const row = k >= 0 && grid.getRow(k); if (row) row.getElement().classList.toggle('td-row--active', k === i); }
   showRow(i, fly);
   drawerChanged();
 }
 
-function sortBy(field: string) {
-  const tb = tbl;
-  if (!tb) return;
-  const num = tb.fields.find(f => f.name === field)?.type === 'number';
-  tb.sort = tb.sort?.field === field ? { field, desc: !tb.sort.desc } : { field, desc: num };
-  tb.active = -1;
-  void load(++seq, false);
-}
-
 /** Check rows `is` (uncheck them when every one is checked already). */
 function toggleCheck(is: number[]) {
   const tb = tbl!;
-  const ids = is.map(i => tb.rows[i]?.id).filter((x): x is FeatureId => x !== null && x !== undefined);
+  const ids = is.map(i => tb.q.rows[i]?.id).filter((x): x is FeatureId => x !== null && x !== undefined);
   if (!ids.length) return;
-  const on = ids.some(id => !tb.checked.has(id));
-  for (const id of ids) if (on) tb.checked.add(id); else tb.checked.delete(id);
+  const on = ids.some(id => !tb.q.checked.has(id));
+  for (const id of ids) if (on) tb.q.checked.add(id); else tb.q.checked.delete(id);
   repaintChecks();
 }
 
-/** The check boxes and row marks on screen, from tb.checked (rows drawn later
+/** The check boxes and row marks on screen, from tb.q.checked (rows drawn later
  *  read it in their formatters). */
 function repaintChecks() {
   const tb = tbl;
   if (!tb || !drawer) return;
   for (const box of drawer.querySelectorAll<HTMLInputElement>('.td-grid .tabulator-row input[data-i]')) {
-    const id = tb.rows[Number(box.dataset.i)]?.id;
-    const on = id !== null && id !== undefined && tb.checked.has(id);
+    const id = tb.q.rows[Number(box.dataset.i)]?.id;
+    const on = id !== null && id !== undefined && tb.q.checked.has(id);
     box.checked = on;
     box.closest('.tabulator-row')?.setAttribute('aria-selected', String(on));
   }
@@ -1527,29 +1591,33 @@ function repaintChecks() {
 
 function selectRows() {
   const tb = tbl!;
-  const ids = tb.checked.size ? [...tb.checked] : tb.rows.map(r => r.id).filter((x): x is FeatureId => x !== null);
+  const ids = tb.q.checked.size ? [...tb.q.checked] : tb.q.rows.map(r => r.id).filter((x): x is FeatureId => x !== null);
   if (!ids.length) return;
   if (ids.length > MAX_SELECTION_IDS) { setStatus('table.selectCap', { n: MAX_SELECTION_IDS }, 'warn'); return; }
   const err = commitSelection({
     mode: state.sel?.mode ?? 'isolate',
-    ids: { ...(state.sel?.ids ?? {}), [tb.req.layerId]: ids },
+    ids: { ...(state.sel?.ids ?? {}), [tb.q.req.layerId]: ids },
   });
   setStatus(err ? 'table.error' : '', err ? { reason: err } : undefined, err ? 'error' : 'info');
 }
 
 function exportCsv() {
   const tb = tbl!;
-  const entry = layerById(tb.req.layerId)!;
+  const { req, seen, rows, total, truncated } = tb.q;
+  const entry = layerById(req.layerId)!;
   const fields = tb.fields.map(f => f.name);
   // One note row says what the rows are: the pills, the bar narrowing them,
   // and the row cap when the table holds the first QUERY_MAX_ROWS only.
-  const bar = tb.bars.find(b => b.id === tb.barFilter);
-  const notes = [...pillsFor(tb.req.layerId, tb.opts, tb.areaDropped, false),
-    ...(bar ? [`${tb.groupBy}: ${bar.label}`] : []),
-    ...(tb.truncated ? [t('table.rowsOf', { n: fmt(tb.rows.length, 0), total: fmt(tb.total, 0) })] : [])];
+  const notes = [...(seen ? pillsFor(req.layerId, seen, false) : []),
+    ...(seen?.bar ? [seen.bar] : []),
+    ...(truncated ? [t('table.rowsOf', { n: fmt(rows.length, 0), total: fmt(total, 0) })] : [])];
+  // A table with a strip says its sentences too, one note row each, as they read now.
+  const input = namedStrip(tb);
+  const said = input && input !== STRIP_FAILED ? stripFor(req.layerId, input, new Date())?.parts : undefined;
   // The BOM tells Excel the file is UTF-8 (names with accents, the © credit).
-  downloadFile('\uFEFF' + toCsv(tb.rows.map(r => r.props), fields, entry.data!.credit,
-    notes.length ? [t('table.csvFilters', { list: notes.join(' · ') })] : []), `${tb.req.layerId}.csv`, 'text/csv');
+  downloadFile('\uFEFF' + toCsv(rows.map(r => r.props), fields, entry.data!.credit,
+    [...(said ?? (state.liveFcMeta[layerSourceId(req.layerId)]?.sample ? [t('wf.strip.sample')] : [])),
+      ...(notes.length ? [t('table.csvFilters', { list: notes.join(' · ') })] : [])]), `${req.layerId}.csv`, 'text/csv');
 }
 
 function mapContainer() { return document.querySelector<HTMLElement>('.map-container'); }
@@ -1559,6 +1627,7 @@ function open(quiet = false) {
   const chatting = paneOpen('ask') && panel('ask').contains(document.activeElement);
   openPane('table');
   setStatus('');
+  paintStrip($('.td-strip'), tbl?.q.req.layerId ?? '', null);
   gridScroll = 0;
   wantScroll = null;
   // Nothing of a previous table shows while this one loads.
@@ -1569,6 +1638,7 @@ function open(quiet = false) {
   for (const sel of ['.td-count', '.td-total', '.td-total-sub', '.td-more', '.td-note', '.td-range',
     '.td-fold-total', '.td-fold-rows', '.td-fold-filter', '.td-fold-sort', '.td-fold-by']) $(sel).textContent = '';
   $('.td-fold-bar').replaceChildren();
+  for (const b of drawer!.querySelectorAll<HTMLElement>('.td-unsort')) b.hidden = true;
   $('.td-unfilter').hidden = true;
   const select = $<HTMLButtonElement>('.td-select');
   setSelectLabel(t('table.select', { n: 0 }));
@@ -1607,17 +1677,38 @@ function mount(root: HTMLElement) {
     cancelAnimationFrame(keyFrame);
     keyFrame = requestAnimationFrame(() => {
       const at = rangeRows();
-      if (at.length === 1 && at[0] !== tbl?.active) activate(at[0], false);
+      if (at.length === 1 && at[0] !== tbl?.q.active) activate(at[0], false);
     });
   });
   wireFilterPop();
   $('.td-bars').addEventListener('keydown', (ev) => { roveKey(ev, $('.td-bars'), '.td-bar', 'ArrowUp', 'ArrowDown'); });
+  // Ctrl or Cmd with Enter or Space is the keyboard's Ctrl-click. A browser may send no click for it, or one
+  // without the modifier, so the key is taken here and its click stopped, on keyup too for Space.
+  let spaceTaken = false;
+  $('.td-bars').addEventListener('keydown', (ev) => {
+    const id = (ev.target as HTMLElement).closest<HTMLElement>('[data-bar]')?.dataset.bar;
+    if (id === undefined || !tbl || !(ev.ctrlKey || ev.metaKey) || (ev.key !== 'Enter' && ev.key !== ' ')
+      || !TABLE_LOOKS[tbl.q.req.layerId]?.barsFilter) return;
+    ev.preventDefault();
+    spaceTaken = ev.key === ' ';
+    if (!ev.repeat) pressBar(tbl, id, true);
+  });
+  $('.td-bars').addEventListener('keyup', (ev) => {
+    if (ev.key === ' ' && spaceTaken) { ev.preventDefault(); spaceTaken = false; }
+  });
   $('.td-bars').addEventListener('click', (ev) => {
+    if (tbl && (ev.target as HTMLElement).closest('.td-bars-more')) {
+      tbl.unfolded = true;
+      renderSummary();
+      // The button is gone: focus goes to the first bar it brought out.
+      const next = [...$('.td-bars').querySelectorAll<HTMLButtonElement>('.td-bar')].slice(PHONE_BARS).find(x => !x.disabled);
+      if (next) rove($('.td-bars'), '.td-bar', `[data-bar="${CSS.escape(next.dataset.bar!)}"]`, true);
+      showGrid();
+      return;
+    }
     const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-bar]');
     if (!b || !tbl) return;
-    tbl.barFilter = tbl.barFilter === b.dataset.bar ? null : b.dataset.bar!;
-    tbl.checked.clear();
-    void load(++seq, false);
+    pressBar(tbl, b.dataset.bar!, ev.ctrlKey || ev.metaKey);
   });
   $('.td-fold').addEventListener('click', () => {
     const fold = $('.td-fold');
@@ -1629,12 +1720,12 @@ function mount(root: HTMLElement) {
   });
   $('.td-cols-done').addEventListener('click', () => showColPanel(false, true));
   $('.td-unfilter').addEventListener('click', showAllRows);
+  for (const b of root.querySelectorAll('.td-unsort')) b.addEventListener('click', () => {
+    tbl?.q.originalOrder();
+    paintUnsort();
+  });
   const regroup = () => {
-    if (!tbl) return;
-    tbl.groupBy = $<HTMLSelectElement>('.td-groupby').value;
-    tbl.sumField = $<HTMLSelectElement>('.td-sum').value;
-    tbl.barFilter = null;
-    void load(++seq, true);
+    tbl?.q.groupInto($<HTMLSelectElement>('.td-groupby').value, $<HTMLSelectElement>('.td-sum').value);
   };
   $('.td-groupby').addEventListener('change', regroup);
   $('.td-sum').addEventListener('change', regroup);
@@ -1642,18 +1733,21 @@ function mount(root: HTMLElement) {
   $('.td-copy').addEventListener('click', onCopyClick);
   wireColPanel();
   $('.td-csv').addEventListener('click', exportCsv);
-  $('.td-refresh').addEventListener('click', () => { if (tbl) void load(++seq, true); });
+  $('.td-refresh').addEventListener('click', () => tbl?.q.refresh());
   // Runs after ui.ts's handler has re-translated the data-i18n* nodes; what
   // is left is built from data: pills, counts, the Select label, the header.
   // A `where` set elsewhere (the row chip's ×, Undo, a story, the chat)
   // reloads a table that follows the view.
   on('url:write', onViewWhere);
   on('view:applied', onViewWhere);
+  on('layer:data', onFile);
   on('lang:changed', () => {
     if (!tbl) return;
     closeFilter();
     root.querySelector('.td-check-all')?.setAttribute('aria-label', t('table.checkAll'));
-    $<HTMLSelectElement>('.td-sum').options[0].text = t('table.count');
+    const { layerId } = tbl.q.req;
+    for (const o of root.querySelectorAll<HTMLOptionElement>('.td-groupby option, .td-sum option'))
+      o.text = o.value ? labelOf(layerId, o.value) : t('table.count');
     syncColsButton();
     if (!$('.td-colpanel').hidden) renderColPanel();
     if (status) setStatus(status.key, status.params, status.kind);
@@ -1673,14 +1767,15 @@ let wantScroll: number | null = null;   // a restored offset for a grid not yet 
 function tableSnapshot(tb: Table): TableSnapshot {
   // A restore still loading keeps what it was asked to bring back.
   if (tb.init) return tb.init;
-  const req = { ...tb.req };
+  const { q } = tb;
+  const req = { ...q.req };
   delete req.focusId;
-  const checked = [...tb.checked];
+  const checked = [...q.checked];
   return {
-    req, sort: tb.sort, groupBy: tb.groupBy, sumField: tb.sumField, barFilter: tb.barFilter,
+    req, sort: q.sort, groupBy: q.groupBy, sumField: q.sumField, barFilter: q.barFilter,
     shown: [...tb.shown],
     checked: checked.length <= MAX_SELECTION_IDS ? checked : [],
-    active: tb.rows[tb.active]?.id ?? null,
+    active: q.rows[q.active]?.id ?? null,
     scrollTop: Math.round(wantScroll ?? gridScroll),
   };
 }
@@ -1708,4 +1803,4 @@ bindTable({
   sizePromptPending: () => !!sizeAnswer,
   mount,
 });
-registerSnapshotPart('table', () => tbl && !(tbl.req.ids && tbl.req.ids.length > MAX_SELECTION_IDS) ? tableSnapshot(tbl) : null);
+registerSnapshotPart('table', () => tbl && !(tbl.q.req.ids && tbl.q.req.ids.length > MAX_SELECTION_IDS) ? tableSnapshot(tbl) : null);

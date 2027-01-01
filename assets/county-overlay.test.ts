@@ -6,7 +6,7 @@
 // removed); clear takes the keys, layers and legend away, only for the current
 // token; Reset (map-api reset and applyView via the panel's path) clears it;
 // neither a paint nor a clear writes the link or records an undo step; the
-// colours are written again on the idle after new county tiles load; a failed
+// colours come back after a WebGL context restore; a failed
 // frame's clear with restore brings back the overlay it replaced (not when
 // that one's card is gone, or was cleared meanwhile); the legend card is
 // rendered again on lang:changed. The card side: a template card's Clear
@@ -36,15 +36,20 @@ import { disposeAllCanvases } from './sandbox/canvas-host.js';
 
 type Spec = LayerSpecification & { paint?: Record<string, unknown>; layout?: Record<string, unknown> };
 const fs = new Map<string, Record<string, unknown>>();
-const handlers: Record<string, ((e: unknown) => void)[]> = {};
 let order: string[] = [];
+const handlers = new Map<string, Set<() => void>>();
+const fire = (ev: string) => { for (const fn of [...handlers.get(ev) ?? []]) fn(); };
 
 function recordingMap() {
   const layers = new Map<string, Spec>();
   const sources = new Set<string>();
   order = [];
+  handlers.clear();
+  const listen = (ev: string, fn: () => void) => { handlers.set(ev, (handlers.get(ev) ?? new Set()).add(fn)); };
+  const unlisten = (ev: string, fn: () => void) => { handlers.get(ev)?.delete(fn); };
   const known: Record<string, unknown> = {
-    on: (ev: string, fn: (e: unknown) => void) => { (handlers[ev] ??= []).push(fn); }, off: () => {},
+    on: listen, off: unlisten,
+    once: (ev: string, fn: () => void) => { const one = () => { unlisten(ev, one); fn(); }; listen(ev, one); },
     addLayer: (spec: Spec, before?: string) => {
       layers.set(spec.id, structuredClone(spec));
       const i = before ? order.indexOf(before) : -1;
@@ -81,7 +86,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   clearCountyOverlay();
   fs.clear();
-  for (const k of Object.keys(handlers)) delete handlers[k];
   state.map = null;
   state.mapReady = false;
   state.layerVisibility = {};
@@ -212,12 +216,19 @@ describe('county overlay', () => {
     expect(document.querySelectorAll('#tplCountyLegend')).toHaveLength(1);
   });
 
-  it('writes the colours again on the idle after county tiles load', () => {
+  it('writes the colours again on the first idle after a WebGL context restore, and none once cleared', () => {
     paintCountyOverlay({ '48201': '#253494' }, LEGEND);
-    fs.clear();
-    for (const fn of handlers.sourcedata ?? []) fn({ sourceId: COUNTY_SRC, isSourceLoaded: true });
-    for (const fn of handlers.idle ?? []) fn({});
+    fs.clear();   // MapLibre rebuilds the style without its feature-state
+    fire('webglcontextrestored');
+    expect(fs.size).toBe(0);   // the rebuilt style is not loaded yet
+    fire('idle');
     expect(fs.get('48201')).toEqual({ [OVERLAY_KEY]: '#253494' });
+
+    clearCountyOverlay();
+    fs.clear();
+    fire('webglcontextrestored');
+    fire('idle');
+    expect(fs.size).toBe(0);
   });
 });
 

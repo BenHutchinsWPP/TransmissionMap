@@ -11,18 +11,26 @@
 //                                    ({ok: true, result} | {ok: false, reason,
 //                                    code?}; code 'area-unreachable': the Area
 //                                    cannot filter this layer).
+//         plannedReadBytes(layerId, opts)
+//                                    the bytes of the condition and id columns
+//                                    such a call plans to read from the layer's
+//                                    columns file (0: none).
 //         shapeRows(layerId, opts)   the template data pass (see its JSDoc);
 //                                    shapeSlots() lists what each slot takes.
 //         summarise(result)          the capped copy a model may see:
 //                                    ≤ 50 rows or ≤ 200 groups, and ≤ 8 KB
 //                                    of JSON either way (trimmed, never refused).
+//         drawnPieces(layerId, ids?) every piece of the features the map draws
+//                                    now, unmerged; async, an Outcome.
+//         pickableLayers()           the layers that are on, queryable and draw
+//                                    features at this zoom.
 //       Filters are the map's: `where` and `area` compile through
 //       toMapLibreFilter()/areaCondition(), `asDrawn` takes effectiveFilter()
 //       of each of the layer's map layers wantedLayout() shows and the current
 //       zoom reaches, `ids` keeps only those features (featureId()), and every
 //       test runs through style-spec featureFilter (a lazy chunk, shared with
-//       ui-search.ts). A GeoJSON layer reads the whole file from
-//       state.sourcesData, loading it first with loadSource().
+//       ui-search.ts). A GeoJSON layer reads the whole file, through
+//       layers/layer-data.ts loadFeatures().
 //       A vector-tile layer whose dataset is in COLUMNS_DATASETS (scope
 //       'dataset', the default) reads its columns file (columns/columns-read.ts,
 //       dynamic import): every row, pruned by row group on the Conditions of
@@ -45,7 +53,7 @@
 // Deps: state.ts, dataset-core.ts, dataset-view.ts, registry (layerById, LAYERS),
 //       field-schema.ts (FIELD_SCHEMA), field-roles.ts (rolesOf),
 //       condition-compile.ts (Condition), area-filter.ts (areaCondition),
-//       filters.ts (whereOwnership), feature-id.ts (featureId),
+//       filters.ts (whereOwnership, effectiveFilter), feature-id.ts (featureId),
 //       layers/layer-data.ts (liveGeneratedUtc), layers/layer-source.ts
 //       (layerSourceId), layers/base-filters.ts (BASE_LAYER_FILTERS); dynamic imports: @maplibre/maplibre-gl-style-spec
 //       (featureFilter) and columns/columns-read.ts (hyparquet stays out of the
@@ -58,8 +66,8 @@ import { FIELD_SCHEMA } from '../../src/registry/field-schema.js';
 import { rolesOf } from '../../src/registry/field-roles.js';
 import type { Condition } from '../../src/registry/condition-compile.js';
 import { areaCondition, type AreaFilter } from '../../src/registry/area-filter.js';
-import { whereOwnership } from '../filters.js';
-import { featureId } from '../feature-id.js';
+import { effectiveFilter, whereOwnership } from '../filters.js';
+import { featureId, type FeatureId } from '../feature-id.js';
 import { liveGeneratedUtc } from '../layers/layer-data.js';
 import { layerSourceId } from '../layers/layer-source.js';
 import { BASE_LAYER_FILTERS } from '../layers/base-filters.js';
@@ -139,32 +147,44 @@ const WHY: Record<string, string> = {
   error: 'its whole-dataset file could not be read',
 };
 class Miss extends Error { constructor(readonly reason: string) { super(reason); } }
+const reasonOf = (e: unknown) => (e as { reason?: unknown } | null)?.reason;
 const whyOf = (e: unknown) => {
-  const r = (e as { reason?: unknown } | null)?.reason;
+  const r = reasonOf(e);
   return WHY[typeof r === 'string' && Object.hasOwn(WHY, r) ? r : 'error'];
 };
 
 type ColumnsMod = typeof import('../columns/columns-read.js');
 let columnsMod: Promise<ColumnsMod> | null = null;
-const loadColumns = () => columnsMod ??= import('../columns/columns-read.js');
+const loadColumns = () => columnsMod ??= import('../columns/columns-read.js').catch(e => { columnsMod = null; throw e; });
 
 /** `conds` and `filters`: everything the row test reads (what columnsFor reads columns for). */
 interface ColumnsCtx { mod: ColumnsMod; entry: ColumnsEntry; groups: number[]; conds: Condition[]; filters: unknown[] }
 
-/** The dataset's columns file and the row groups the `prune` Conditions leave (none when `nothing`);
- *  throws a Miss or a read failure. */
-async function openColumns(
-  dataset: string, prune: Condition[], conds: Condition[], filters: unknown[], nothing = false,
-): Promise<ColumnsCtx> {
+/** The layer's columns file, and the row groups a call with `opts` reads: those its pruneConds leave, none when
+ *  `drawn` (the drawn filters, under asDrawn) is empty, since no row passes then. An index naming a file that is gone is read again once.
+ *  Throws a Miss or a read failure. */
+async function openColumns(layerId: string, opts: QueryOpts, drawn?: (FilterSpecification | null)[]): Promise<ColumnsCtx> {
+  const ds = layerById(layerId)!.dataset!;
+  const prune = pruneConds(ds, layerId, opts);
   const mod = await loadColumns();
-  const e = await mod.columnsEntry(dataset);
-  if (!e.ok) throw new Miss(e.reason);
-  const md = await mod.columnsMeta(e.result);
-  return { mod, entry: e.result, groups: nothing ? [] : mod.pruneGroups(md, prune), conds, filters };
+  const open = async () => {
+    const e = await mod.columnsEntry(ds);
+    if (!e.ok) throw new Miss(e.reason);
+    return { entry: e.result, md: await mod.columnsMeta(e.result) };
+  };
+  const { entry, md } = await open().catch(e => {
+    if (reasonOf(e) !== 'stale-build') throw e;
+    mod.forgetIndex();
+    return open();
+  });
+  return { mod, entry, groups: drawn && !drawn.length ? [] : mod.pruneGroups(md, prune), conds: ownConds(ds, opts), filters: drawn ?? [] };
 }
 
-async function withinBudget(c: ColumnsCtx, columns: readonly string[]) {
-  if (await c.mod.plannedBytes(c.entry, c.groups, columns) > COLUMNS_MAX_BYTES) throw new Miss('too-large');
+/** Throws a Miss when `columns` over the call's row groups, plus `more.columns` over the groups holding `more.rows`, pass the cap. */
+async function withinBudget(c: ColumnsCtx, columns: readonly string[], more?: { rows: ColumnsRow[]; columns: string[] }) {
+  let n = await c.mod.plannedBytes(c.entry, c.groups, columns);
+  if (more) n += await c.mod.plannedBytes(c.entry, await c.mod.groupsOf(c.entry, more.rows.map(r => r.at)), more.columns);
+  if (n > COLUMNS_MAX_BYTES) throw new Miss('too-large');
 }
 
 function asFeature(r: ColumnsRow): ColumnsFeature {
@@ -175,28 +195,38 @@ function asFeature(r: ColumnsRow): ColumnsFeature {
 
 let ownerOf: Record<string, string> | null = null;
 
-/** The call's own Conditions — `where` and the area's — which the row test applies (buildTest). */
-function ownConds(dataset: string, opts: QueryOpts): Condition[] {
-  const c = opts.area && areaCondition(dataset, opts.area);
-  return [...(opts.where ?? []), ...(c && c !== 'all' && !('unfiltered' in c) ? [c] : [])];
+function areaConds(dataset: string, area: AreaFilter | null | undefined): Condition[] {
+  const c = area && areaCondition(dataset, area);
+  return c && c !== 'all' && !('unfiltered' in c) ? [c] : [];
 }
 
-/** The Conditions every row a call passes must meet, for row-group pruning: `where`, the area's and, under
- *  asDrawn, the view's where and Area — when every map layer of the layer obeys them (effectiveFilter ANDs
- *  them unless a kept selection ORs its ids in). The legend parts are not pruned. */
+/** The call's own Conditions — `where` and the area's — which the row test applies (buildTest). */
+const ownConds = (dataset: string, opts: QueryOpts): Condition[] => [...(opts.where ?? []), ...areaConds(dataset, opts.area)];
+
+/** The view's Conditions on the layer: its where and the Area's. */
+const viewConds = (dataset: string, layerId: string): Condition[] => [...(state.where[layerId] ?? []), ...areaConds(dataset, state.area)];
+
+/** The Conditions every row a call passes must meet, for row-group pruning: its own and, under asDrawn, the
+ *  view's — when every map layer of the layer obeys them (effectiveFilter ANDs them unless a kept selection
+ *  ORs its ids in). The legend parts are not pruned. */
 function pruneConds(dataset: string, layerId: string, opts: QueryOpts): Condition[] {
-  const out = ownConds(dataset, opts);
-  const add = (a: AreaFilter | null) => {
-    const c = a && areaCondition(dataset, a);
-    if (c && c !== 'all' && !('unfiltered' in c)) out.push(c);
-  };
-  if (opts.asDrawn) {
-    ownerOf ??= whereOwnership(LAYERS);
-    const owned = (layerById(layerId)?.mapLayerIds ?? []).every(id => ownerOf![id] === layerId);
-    const kept = state.sel?.mode !== 'isolate' && !!state.sel?.ids[layerId]?.length;
-    if (owned && !kept) { out.push(...(state.where[layerId] ?? [])); add(state.area); }
-  }
-  return out;
+  const own = ownConds(dataset, opts);
+  if (!opts.asDrawn) return own;
+  ownerOf ??= whereOwnership(LAYERS);
+  const owned = (layerById(layerId)?.mapLayerIds ?? []).every(id => ownerOf![id] === layerId);
+  const kept = state.sel?.mode !== 'isolate' && !!state.sel?.ids[layerId]?.length;
+  return owned && !kept ? [...own, ...viewConds(dataset, layerId)] : own;
+}
+
+/** Compressed bytes a call with `opts` plans to read from the layer's columns file: the condition and id columns
+ *  of the row groups it opens. 0 when the call does not read the file, or the file cannot be used. Never throws. */
+export async function plannedReadBytes(layerId: string, opts: QueryOpts = {}): Promise<number> {
+  if (readFrom(layerId, opts) !== 'columns') return 0;
+  try {
+    const view = opts.asDrawn ? viewConds(layerById(layerId)!.dataset!, layerId) : [];
+    const { mod, entry, groups, conds } = await openColumns(layerId, opts, opts.asDrawn ? drawnFilters(layerId, false) : undefined);
+    return await mod.plannedBytes(entry, groups, mod.columnsFor(entry, [...conds, ...view], [], [], { rows: true }));
+  } catch { return 0; }
 }
 
 // ─── Map-facing ──────────────────────────────────────────────────────────────
@@ -205,11 +235,13 @@ async function loadFeatureFilter(): Promise<FeatureFilterFn> {
   return featureFilterFn ??= (await import('@maplibre/maplibre-gl-style-spec')).featureFilter;
 }
 
+type RowTest = (f: GeoJSON.Feature) => boolean;
+
 /** The feature test for `opts` and, under asDrawn, the drawn filters it holds (at the map's zoom); or why there is none.
  *  `dataset`: the same for a columns-file read, where "as drawn" is the layer's filters over the whole dataset at any zoom. */
 async function compileTest(layerId: string, opts: QueryOpts): Promise<Refusal | {
-  test: (f: GeoJSON.Feature) => boolean; drawn?: (FilterSpecification | null)[];
-  dataset: { test: (f: GeoJSON.Feature) => boolean; drawn?: (FilterSpecification | null)[] };
+  test: RowTest; drawn?: (FilterSpecification | null)[];
+  dataset: { test: RowTest; drawn?: (FilterSpecification | null)[] };
 }> {
   const q = queryable(layerId);
   if ('reason' in q) return q;
@@ -230,12 +262,10 @@ async function compileTest(layerId: string, opts: QueryOpts): Promise<Refusal | 
 async function fromColumns<T>(
   layerId: string, opts: QueryOpts, drawn: (FilterSpecification | null)[] | undefined, run: (c: ColumnsCtx) => Promise<T>,
 ): Promise<{ result: T } | { why: string }> {
-  const ds = layerById(layerId)!.dataset!;
   try {
-    // asDrawn with nothing drawn passes no row: no row group is read.
-    const c = await openColumns(ds, pruneConds(ds, layerId, opts), ownConds(ds, opts), drawn ?? [], !!drawn && !drawn.length);
-    return { result: await run(c) };
+    return { result: await run(await openColumns(layerId, opts, drawn)) };
   } catch (e) {
+    if (reasonOf(e) === 'stale-build') (await loadColumns()).forgetIndex();   // the next call reads the new index
     return { why: whyOf(e) };
   }
 }
@@ -249,9 +279,9 @@ async function viewFeatures(layerId: string, opts: QueryOpts & { fragments?: boo
 }
 
 /** Dataset-scope rows in two phases: the test and sort columns for every row of the kept groups, then the
- *  fields (and the point) for the kept rows only. Unsorted, the first `limit` passing rows in file order. */
+ *  fields (and the point) for the kept rows only, once both phases together fit the cap. Unsorted, the first `limit` passing rows in file order. */
 async function queryColumns(
-  layerId: string, c: ColumnsCtx, test: (f: GeoJSON.Feature) => boolean, opts: RowOpts, plan: { fields: string[]; limit: number },
+  layerId: string, c: ColumnsCtx, test: RowTest, opts: RowOpts, plan: { fields: string[]; limit: number },
 ): Promise<Omit<QueryResult, keyof Coverage>> {
   const { mod, entry } = c;
   const order = opts.orderBy && propOrder(opts.orderBy);
@@ -269,7 +299,9 @@ async function queryColumns(
       // A stable sort keeps file order among equals, as runQuery's sort of every hit does.
       if (keep.length >= 2 * plan.limit) keep = keep.sort(order).slice(0, plan.limit);
     }
-    return order ? keep.sort(order).slice(0, plan.limit) : keep;
+    if (order) keep = keep.sort(order).slice(0, plan.limit);
+    await withinBudget(c, first, { rows: keep, columns: rest.filter(k => !first.includes(k)) });
+    return keep;
   });
   const rows = kept.map((r): QueryRow => {
     const f = asFeature(r);
@@ -283,71 +315,102 @@ async function queryColumns(
   return { fields: plan.fields, rows, total, truncated: total > rows.length };
 }
 
-export async function query(layerId: string, opts: QueryOpts & RowOpts = {}): Promise<Outcome<QueryResult>> {
+/** One call: refused by its test or by `filePass`, else answered from the columns file when it reads one, else from
+ *  the view, whose coverage says why the file was not used. `filePass` checks the call's own options before any
+ *  fetch and gives the file read, or a refusal; it runs only for a call that reads the file. */
+async function readRows<T extends Coverage>(
+  layerId: string, opts: QueryOpts & { fragments?: boolean },
+  filePass: () => string | ((c: ColumnsCtx, test: RowTest) => Promise<Omit<T, keyof Coverage>>),
+  viewPass: (src: RowSource, test: RowTest) => Outcome<T>,
+): Promise<Outcome<T>> {
   const p = await compileTest(layerId, opts);
   if ('reason' in p) return { ok: false, ...p };
   let why: string | undefined;
   if (readFrom(layerId, opts) === 'columns') {
-    const plan = rowPlan(layerId, opts);
-    if (typeof plan === 'string') return { ok: false, reason: plan };
-    const r = await fromColumns(layerId, opts, p.dataset.drawn, c => queryColumns(layerId, c, p.dataset.test, opts, plan));
-    if ('result' in r) return { ok: true, result: { ...coverageOf(layerId, 'columns', opts, drawnView(layerId, opts)), ...r.result } };
+    const pass = filePass();
+    if (typeof pass === 'string') return { ok: false, reason: pass };
+    const r = await fromColumns(layerId, opts, p.dataset.drawn, c => pass(c, p.dataset.test));
+    if ('result' in r) return { ok: true, result: { ...coverageOf(layerId, 'columns', opts, drawnView(layerId, opts)), ...r.result } as T };
     why = r.why;
   }
   const v = await viewFeatures(layerId, opts, why);
-  if ('reason' in v) return { ok: false, ...v };
-  return queryRows(layerId, v, p.test, opts);
+  return 'reason' in v ? { ok: false, ...v } : viewPass(v, p.test);
+}
+
+export async function query(layerId: string, opts: QueryOpts & RowOpts = {}): Promise<Outcome<QueryResult>> {
+  return readRows<QueryResult>(layerId, opts, () => {
+    const plan = rowPlan(layerId, opts);
+    return typeof plan === 'string' ? plan : (c, test) => queryColumns(layerId, c, test, opts, plan);
+  }, (src, test) => queryRows(layerId, src, test, opts));
 }
 
 export async function count(layerId: string, opts: QueryOpts = {}): Promise<Outcome<CountResult>> {
-  const p = await compileTest(layerId, opts);
-  if ('reason' in p) return { ok: false, ...p };
-  let why: string | undefined;
-  if (readFrom(layerId, opts) === 'columns') {
-    const r = await fromColumns(layerId, opts, p.dataset.drawn, async c => {
-      const cols = c.mod.columnsFor(c.entry, c.conds, c.filters, []);
-      await withinBudget(c, cols);
-      let total = 0;
-      for await (const row of c.mod.readGroups(c.entry, c.groups, cols)) if (p.dataset.test(asFeature(row))) total++;
-      return total;
-    });
-    if ('result' in r) return { ok: true, result: { ...coverageOf(layerId, 'columns', opts, drawnView(layerId, opts)), total: r.result } };
-    why = r.why;
-  }
-  const v = await viewFeatures(layerId, opts, why);
-  if ('reason' in v) return { ok: false, ...v };
-  return { ok: true, result: countRows(v, p.test) };
+  return readRows<CountResult>(layerId, opts, () => async (c, test) => {
+    const cols = c.mod.columnsFor(c.entry, c.conds, c.filters, []);
+    await withinBudget(c, cols);
+    let total = 0;
+    for await (const row of c.mod.readGroups(c.entry, c.groups, cols)) if (test(asFeature(row))) total++;
+    return { total };
+  }, (src, test) => ({ ok: true, result: countRows(src, test) }));
 }
 
 export async function aggregate(layerId: string, opts: QueryOpts & AggregateOpts): Promise<Outcome<AggregateResult>> {
-  const p = await compileTest(layerId, opts);
-  if ('reason' in p) return { ok: false, ...p };
-  let why: string | undefined;
-  if (readFrom(layerId, opts) === 'columns') {
+  return readRows<AggregateResult>(layerId, opts, () => {
     const acc = aggregator(layerId, opts);
-    if (typeof acc === 'string') return { ok: false, reason: acc };
-    const r = await fromColumns(layerId, opts, p.dataset.drawn, async c => {
+    return typeof acc === 'string' ? acc : async (c, test) => {
       const cols = c.mod.columnsFor(c.entry, c.conds, c.filters, [opts.groupBy, ...(opts.sum ?? [])]);
       await withinBudget(c, cols);
       for await (const row of c.mod.readGroups(c.entry, c.groups, cols)) {
         const f = asFeature(row);
-        if (p.dataset.test(f)) acc.add(f);
+        if (test(f)) acc.add(f);
       }
       return acc.result();
-    });
-    if ('result' in r) return { ok: true, result: { ...coverageOf(layerId, 'columns', opts, drawnView(layerId, opts)), ...r.result } };
-    why = r.why;
+    };
+  }, (src, test) => aggregateRows(layerId, src, test, opts));
+}
+
+// ─── Drawn features (the selection tool) ─────────────────────────────────────
+const pieceLayers = (layerId: string) => shownMapLayers(layerId).filter(id => inZoom(id) && drawsFeatures(layerId, id));
+
+/** Every piece of `layerId`'s features that the map draws now, not merged or deduplicated; `ids` keeps those features. */
+export async function drawnPieces(layerId: string, ids?: readonly FeatureId[]): Promise<Outcome<GeoJSON.Feature[]>> {
+  const q = queryable(layerId);
+  if ('reason' in q) return { ok: false, ...q };
+  const mlIds = pieceLayers(layerId);
+  if (!mlIds.length) return { ok: true, result: [] };
+  const compile = await loadFeatureFilter();
+  const zoom = state.map!.getZoom();
+  const testOf = (group: string[]) =>
+    buildTest(layerId, { ids }, compile, zoom, group.map(id => effectiveFilter(id))) as RowTest;
+  if (layerById(layerId)!.data!.kind === 'geojson') {
+    const features = await featuresOf(layerId);
+    return typeof features === 'string' ? { ok: false, reason: features } : { ok: true, result: features.filter(testOf(mlIds)) };
   }
-  const v = await viewFeatures(layerId, opts, why);
-  if ('reason' in v) return { ok: false, ...v };
-  return aggregateRows(layerId, v, p.test, opts);
+  if (!state.mapReady) return { ok: false, reason: 'the map is not ready' };
+  // layer-plan.ts keeps a layer that is on hidden until its source's metadata is in.
+  if (mlIds.some(id => state.map!.getLayoutProperty(id, 'visibility') === 'none')) {
+    return { ok: false, reason: 'the layer has not loaded' };
+  }
+  // A source layer's features are tested by its own map layers' filters only.
+  const groups = new Map<string, string[]>();
+  for (const id of mlIds) {
+    const { source, sourceLayer } = state.map!.getLayer(id) as { source?: string; sourceLayer?: string };
+    const key = JSON.stringify([source, sourceLayer]);
+    groups.set(key, [...groups.get(key) ?? [], id]);
+  }
+  return { ok: true, result: [...groups.values()].flatMap(group => [...tileFeatures(group)].flat().filter(testOf(group))) };
+}
+
+/** The layers that are on, queryable() and draw features at this zoom, in registry order. */
+export function pickableLayers(): string[] {
+  return LAYERS.map(l => l.id).filter(id => !('reason' in queryable(id)) && pieceLayers(id).length > 0);
 }
 
 /** The shape pass over a columns file: the grouping columns of every passing row in one read; then, for
  *  point features, every k-th passing row (k = ceil(passing / limit), so the sample spans the whole result)
  *  read again with its label and point. */
 async function shapeColumns(
-  layerId: string, c: ColumnsCtx, test: (f: GeoJSON.Feature) => boolean, plan: ShapePlan, baseFilters: unknown[],
+  layerId: string, c: ColumnsCtx, test: RowTest, plan: ShapePlan, baseFilters: unknown[],
 ): Promise<Omit<ShapeResult, 'layerId' | 'scope' | 'complete' | 'precision'>> {
   const { mod, entry } = c;
   const wanted = [...plan.by.map(b => b.read ?? b.name), ...(plan.time ? [plan.time] : []),
@@ -462,7 +525,8 @@ export function summarise(r: QueryResult | AggregateResult | CountResult, maxByt
   const cov = { layerId: r.layerId, complete: r.complete, ...(r.reason && { reason: r.reason }) };
   if ('groups' in r) {
     const groups = r.groups.slice(0, MODEL_MAX_GROUPS).map(g =>
-      ({ key: clip(g.key), count: g.count, sums: Object.fromEntries(Object.entries(g.sums).map(([k, v]) => [k, round(v)])) }));
+      ({ key: clip(g.key), count: g.count, sums: Object.fromEntries(Object.entries(g.sums).map(([k, v]) => [k, round(v)])),
+        ...(g.uncounted && { uncounted: g.uncounted }) }));
     const more = (n: number) => r.groups.length - n;
     return fit(groups, maxBytes, n => ({ ...cov, groupBy: r.groupBy, sum: r.sum, total: r.total,
       groupCount: r.groups.length, returned: n, truncated: more(n) > 0, groups: groups.slice(0, n),

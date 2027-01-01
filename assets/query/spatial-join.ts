@@ -19,12 +19,14 @@
 //       simplified for the zoom; GeoJSON is the full file). Not antimeridian-aware
 //       (geo-kit.ts).
 //
-// Deps: dataset-query.ts (query, describe, QUERY_MAX_ROWS, QueryRow, QueryResult), src/outcome.ts (Outcome),
+// Deps: dataset-query.ts (query, describe, QUERY_MAX_ROWS, QueryResult), src/outcome.ts (Outcome),
+//       src/registry/feature-name.ts (featureName, a polygon's label),
 //       sandbox/geo-kit.ts, condition-compile.ts (Condition), state.ts (zoom).
 
 import { state } from '../state.js';
-import { describe, query, QUERY_MAX_ROWS, type QueryRow, type QueryResult } from './dataset-query.js';
+import { describe, query, QUERY_MAX_ROWS, type QueryResult } from './dataset-query.js';
 import type { Outcome } from '../../src/outcome.js';
+import { featureName } from '../../src/registry/feature-name.js';
 import type { Condition } from '../../src/registry/condition-compile.js';
 import { bbox, pointInGeometry, lineIntersectsGeometry, lineCrossingCount } from '../sandbox/geo-kit.js';
 
@@ -43,12 +45,6 @@ export interface CrossingRow { layer: string; id: string | number | null; label?
 export interface CrossingsResult extends Coverage { layers: string[]; rows: CrossingRow[]; countReason?: string }
 
 const fail = <T = never>(reason: string): Outcome<T> => ({ ok: false, reason });
-
-/** The first name-like property of a row, as its label. */
-function labelOf(row: QueryRow): string | undefined {
-  const k = Object.keys(row.props).find(f => /name/i.test(f) && typeof row.props[f] === 'string' && row.props[f] !== '');
-  return k ? String(row.props[k]) : undefined;
-}
 
 function precisionOf(layerIds: string[]): string {
   const vector = layerIds.some(id => {
@@ -104,7 +100,7 @@ export async function joinPoints(args: JoinPointsArgs): Promise<Outcome<JoinPoin
       if (pointInGeometry(pos, g)) count++;
     }
     if (count > 0) {
-      const polygonLabel = labelOf(p);
+      const polygonLabel = featureName(args.polygons, p.props);
       rows.push({ polygonId: p.id, ...(polygonLabel && { polygonLabel }), count });
     }
   }
@@ -156,7 +152,7 @@ export async function crossings(args: CrossingsArgs): Promise<Outcome<CrossingsR
       if (!g || !b || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue;
       if (b[2] < lb[0] || b[0] > lb[2] || b[3] < lb[1] || b[1] > lb[3]) continue;
       if (!lineIntersectsGeometry(line, g)) continue;
-      const label = labelOf(p);
+      const label = featureName(layer, p.props);
       rows.push({ layer, id: p.id, ...(label && { label }), crossings: isTiled ? null : lineCrossingCount(line, g) });
     }
   }

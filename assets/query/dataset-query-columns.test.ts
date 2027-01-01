@@ -5,10 +5,11 @@
 // count, aggregate by a region list, query + orderBy and shapeRows (by + bins, Area, base filter);
 // length sums and bins read the file's measures; ids / fragments / scope 'view' / geometry 'full'
 // stay on the view; a missing index, or a read over the byte cap, answers from the view with a
-// reason. Also: no Tier 1 base or applier filter depends on zoom or geometry type, which a columns
+// reason; plannedReadBytes is the file footer's own byte sum. Also: no Tier 1 base or applier filter depends on zoom or geometry type, which a columns
 // row cannot answer.
 import { describe as group, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { parquetMetadata } from 'hyparquet';
 import { featureFilter } from '@maplibre/maplibre-gl-style-spec';
 import { state } from '../state.js';
 import { seedView } from '../view-state.js';
@@ -28,14 +29,17 @@ import {
 } from '../layers/map-layers-osm.js';
 import { planHifldTransmission, planHifldNatgasLines, planRetailTerritories } from '../layers/map-layers-hifld.js';
 import { planPadus, planCritHab } from '../layers/map-layers-land.js';
-import { describe, query, count, aggregate, shapeRows, hasColumns } from './dataset-query.js';
+import { describe, query, count, aggregate, plannedReadBytes, shapeRows, hasColumns } from './dataset-query.js';
 import type { ShapeResult, ShapeOpts } from './dataset-core.js';
 
-// plannedBytes is wrapped so one test can push a read over the cap; every other call is the real one.
-const cap = vi.hoisted(() => ({ over: false }));
+// plannedBytes is wrapped so a test can say how many MiB a read of some columns plans; null: the real answer.
+const cap = vi.hoisted(() => ({ mib: (_columns: readonly string[]): number | null => null }));
 vi.mock('../columns/columns-read.js', async importOriginal => {
   const m = await importOriginal<typeof import('../columns/columns-read.js')>();
-  return { ...m, plannedBytes: async (...a: Parameters<typeof m.plannedBytes>) => cap.over ? 33 * 1024 * 1024 : m.plannedBytes(...a) };
+  return { ...m, plannedBytes: async (...a: Parameters<typeof m.plannedBytes>) => {
+    const mib = cap.mib(a[2]);
+    return mib === null ? m.plannedBytes(...a) : mib * 1024 * 1024;
+  } };
 });
 
 const FIX = 'assets/columns/fixtures/';
@@ -59,7 +63,7 @@ beforeEach(() => {
   resetRangeIo();
   resetDecoded();
   indexMissing = false;
-  cap.over = false;
+  cap.mib = () => null;
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);
   state.map = null;
@@ -295,7 +299,43 @@ group('what stays on the view', () => {
   });
 });
 
+group('a refused call', () => {
+  const BAD_WHERE: Condition[] = [{ field: 'no_such_where', op: '>=', value: 1 }];
+
+  it('names a bad where before a bad fields, limit or groupBy', async () => {
+    for (const r of [
+      await query(TL, { where: BAD_WHERE, fields: ['no_such_field'] }),
+      await query(TL, { where: BAD_WHERE, limit: 0 }),
+      await aggregate(TL, { where: BAD_WHERE, groupBy: 'no_such_group' }),
+    ]) expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('no_such_where') });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('for a bad fields, limit, groupBy or sum opens no file and reads no tile', async () => {
+    tileMap();
+    const tiles = vi.spyOn(state.map!, 'querySourceFeatures');
+    expect(await query(TL, { fields: ['no_such_field'] })).toMatchObject({ ok: false, reason: expect.stringContaining('no_such_field') });
+    expect(await query(TL, { limit: 0 })).toMatchObject({ ok: false, reason: expect.stringMatching(/^limit must be/) });
+    expect(await aggregate(TL, { groupBy: 'no_such_group' })).toMatchObject({ ok: false, reason: expect.stringContaining('no_such_group') });
+    expect(await aggregate(TL, { groupBy: 'admin1', sum: ['name'] })).toMatchObject({ ok: false, reason: expect.stringMatching(/cannot be summed/) });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(tiles).not.toHaveBeenCalled();
+  });
+});
+
 group('fallback to the view, with the reason', () => {
+  it.each([
+    ['query', () => query(TL)],
+    ['count', () => count(TL)],
+    ['aggregate', () => aggregate(TL, { groupBy: 'admin1' })],
+  ])('%s with no index.json reads the two loaded lines and says why', async (_name, call) => {
+    indexMissing = true;
+    tileMap();
+    const r = ok<{ total: number; complete: boolean; reason?: string }>(await call());
+    expect(r).toMatchObject({ total: 2, complete: false,
+      reason: 'vector tiles: only the features in the tiles loaded for the current view (no whole-dataset file is published for it)' });
+  });
+
   it('asDrawn with no columns file keeps the zoom-aware test: a tier out of zoom lists nothing, the zoom reason wins', async () => {
     indexMissing = true;
     const ids = layerById(TL)!.mapLayerIds;
@@ -322,12 +362,72 @@ group('fallback to the view, with the reason', () => {
   });
 
   it('a read planned over the byte cap answers from the view and reads no row group', async () => {
-    cap.over = true;
+    cap.mib = () => 33;
     tileMap();
     const r = ok(await count(TL, { where: HIGH }));
     expect(r).toMatchObject({ complete: false, reason: expect.stringMatching(/exceed 32 MiB/) });
     const footerOnly = requestLog.every(x => x.end - x.start <= 4096);
     expect(footerOnly).toBe(true);
+  });
+
+  it.each([
+    ['the displayed columns alone pass the cap', (c: readonly string[]) => c.includes('px') ? 33 : null],
+    ['only both phases together pass it', () => 17],
+  ])('a sorted query answers from the view and fetches no displayed column: %s', async (_name, mib) => {
+    const opts = { orderBy: { field: 'nominal_kv', desc: true }, limit: 5, fields: ['name'] };
+    cap.mib = mib;
+    tileMap();
+    const r = ok(await query(TL, opts));
+    expect(r).toMatchObject({ complete: false, reason: expect.stringMatching(/exceed 32 MiB/) });
+    expect(r.rows.map(x => x.id)).toEqual([99, 10000000012]);
+    // The sort column is held by now, so whatever the same query fetches under the cap was not fetched above.
+    cap.mib = () => null;
+    const n = requestLog.length;
+    expect(ok(await query(TL, opts)).complete).toBe(true);
+    expect(requestLog.length).toBeGreaterThan(n);
+  });
+});
+
+group('plannedReadBytes', () => {
+  const FRA: AreaFilter = { kind: 'countries', codes: ['FRA'] };
+  /** Compressed bytes of `columns` in row groups `groups` of the transmission fixture, from its footer. */
+  function footerBytes(groups: number[], columns: string[]): number {
+    const index = JSON.parse(readFileSync(`${FIX}analysis/index.json`, 'utf8'));
+    const file = readFileSync(`${FIX}analysis/columns/${index.columns[DATASET[TL]].file.name}`);
+    const chunks = parquetMetadata(new Uint8Array(file).buffer).row_groups;
+    return groups.flatMap(g => chunks[g].columns)
+      .filter(c => columns.includes(c.meta_data!.path_in_schema[0]))
+      .reduce((n, c) => n + Number(c.meta_data!.total_compressed_size), 0);
+  }
+
+  it('is the condition and id columns of the one row group that holds France', async () => {
+    const n = footerBytes([2], ['fid', 'countries']);
+    expect(n).toBeGreaterThan(0);
+    expect(await plannedReadBytes(TL, { area: FRA })).toBe(n);
+  });
+
+  it('under a kept selection covers every row group, the view\'s condition columns included', async () => {
+    const tiers = layerById(TL)!.mapLayerIds;
+    state.map = { getLayer: (id: string) => tiers.includes(id) ? { source: TL } : undefined, getZoom: () => 6, setFilter: () => {} } as unknown as typeof state.map;
+    state.layerVisibility[TL] = true;
+    state.area = FRA;
+    expect(await plannedReadBytes(TL, { asDrawn: true })).toBe(footerBytes([2], ['fid', 'countries']));
+    state.sel = { mode: 'keep', ids: { [TL]: [10000000012] } };
+    expect(await plannedReadBytes(TL, { asDrawn: true })).toBe(footerBytes([0, 1, 2], ['fid', 'countries']));
+  });
+
+  it('is 0, with no fetch, for a call that does not read the file', async () => {
+    expect(await plannedReadBytes(TL, { ids: [10000000012] })).toBe(0);
+    expect(await plannedReadBytes(TL, { scope: 'view' })).toBe(0);
+    const geojson = LAYERS.find(l => l.dataset && l.data?.kind === 'geojson')!;
+    expect(await plannedReadBytes(geojson.id)).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('is 0 when the index is missing', async () => {
+    indexMissing = true;
+    expect(await plannedReadBytes(TL, { where: HIGH })).toBe(0);
+    expect(indexFetches()).toBeGreaterThan(0);
   });
 });
 

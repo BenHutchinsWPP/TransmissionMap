@@ -28,21 +28,21 @@ from __future__ import annotations
 
 import json
 import sys
-import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+from arcgis_table import Layer
+from geo_common import write_json_atomic
 
 RAW_DIR = Path("data/raw/fema_nri")
 RAW_FILE = RAW_DIR / "nri_counties.json"
 OUT_FILE = Path("data/layers/fema_nri.json")
 COUNTY_GEOJSON = Path("data/build/county_boundaries.geojson")
 
-QUERY_URL = (
+LAYER_URL = (
     "https://services.arcgis.com/XG15cJAlne2vxtgt/arcgis/rest/services/"
-    "National_Risk_Index_Counties/FeatureServer/0/query"
+    "National_Risk_Index_Counties/FeatureServer/0"
 )
-PAGE = 2000  # the service's maxRecordCount
 
 # Composite first, then the 18 hazards in FEMA's field-prefix spelling. The
 # frontend's NRI_HAZARDS list (src/registry/conditions.ts) mirrors this order.
@@ -65,24 +65,9 @@ def fields_for(prefix: str) -> tuple[str, str]:
 
 
 def fetch_rows() -> list[dict]:
-    """Every county row's attributes, paged past maxRecordCount."""
+    """Every county row's attributes, in STCOFIPS order."""
     out_fields = ["STCOFIPS", "NRI_VER"] + [f for h in HAZARDS for f in fields_for(h)]
-    rows: list[dict] = []
-    offset = 0
-    while True:
-        params = {
-            "where": "1=1", "outFields": ",".join(out_fields), "returnGeometry": "false",
-            "orderByFields": "STCOFIPS", "resultOffset": offset, "resultRecordCount": PAGE, "f": "json",
-        }
-        with urllib.request.urlopen(f"{QUERY_URL}?{urllib.parse.urlencode(params)}", timeout=120) as r:
-            page = json.load(r)
-        if "error" in page:
-            raise RuntimeError(f"FEMA NRI query failed: {page['error']}")
-        feats = page.get("features", [])
-        rows.extend(f["attributes"] for f in feats)
-        if not page.get("exceededTransferLimit") and len(feats) < PAGE:
-            return rows
-        offset += len(feats)
+    return Layer(LAYER_URL).rows(fields=",".join(out_fields), order="STCOFIPS")
 
 
 def build_snapshot(rows: list[dict], retrieved_utc: str) -> dict:
@@ -136,7 +121,7 @@ def main() -> int:
     else:
         rows = fetch_rows()
         raw = {"retrieved_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "rows": rows}
-        RAW_FILE.write_text(json.dumps(raw))
+        write_json_atomic(raw, RAW_FILE, separators=(", ", ": "))
         print(f"  downloaded {len(rows)} rows → {RAW_FILE}")
 
     snapshot = build_snapshot(raw["rows"], raw["retrieved_utc"])

@@ -22,6 +22,18 @@ describe('clipValue', () => {
   });
 });
 
+describe('clipValue and negative numbers', () => {
+  it.each(['-5', '-97.5', '-1.2e-7', '-1E+5'])('leaves the plain negative number %j', (v) => {
+    expect(clipValue(v)).toBe(v);
+  });
+  it.each([
+    '=1+1', '+5', '+1', '@SUM(A1)', '-1+2', '-5-3', '-', '--5', '-A1', '-5%', '-5 ', '-.5', '-5.', '-1e',
+    "-2+3+cmd|' /C calc'!A0", '-5;=1', '-5\t=1',
+  ])('guards %j', (v) => {
+    expect(clipValue(v)).toBe("'" + v.replace('\t', ' '));
+  });
+});
+
 describe('tsvOf', () => {
   it('writes the header line, then one line per row', () => {
     expect(tsvOf(['a', 'b'], [[1, 'x'], [2.5, '']])).toBe('a\tb\n1\tx\n2.5\t');

@@ -71,7 +71,7 @@ const FIXTURE: Row[] = [
     mapLayerIds: ["hifld-natgas-interstate", "hifld-natgas-intrastate", "hifld-natgas-hgl", "hifld-natgas-gathering"],
     field: "pipe_type", bucketIds: ["interstate", "intrastate", "hgl", "gathering"],
     valueMap: { interstate: ["Interstate"], intrastate: ["Intrastate"], hgl: ["HGL"], gathering: ["Gathering"] } },
-  { key: "natgasPts", mapLayerIds: ["hifld-natgas-points", "hifld-petroleum-facilities"], field: "fac_type",
+  { key: "natgasPts", mapLayerIds: ["hifld-natgas-points"], field: "fac_type",
     bucketIds: ["lng_terminal", "underground", "spr", "trading_hub", "processing", "border_cross", "peak_shaving",
                 "lng_storage", "pol_terminal"],
     valueMap: {

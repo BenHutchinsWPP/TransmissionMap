@@ -114,6 +114,9 @@ async function savedDrawer() {
 beforeEach(() => { sessionStorage.clear(); history.replaceState(null, '', '#3/40/-100?l=a'); vi.restoreAllMocks(); setHidden(false); });
 afterEach(async () => { (await import('./test-drawer-env.js')).resetDrawerEnv(); });
 
+// Each page load here is a fresh module graph: seconds of work on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+
 describe('drawer snapshot', () => {
   it('saves the layout and the table state on hidden', async () => {
     await savedDrawer();
@@ -148,6 +151,32 @@ describe('drawer snapshot', () => {
     expect(document.activeElement).toBe(document.body);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(location.hash).toBe(hash);
+  });
+
+  it('keeps the scroll offset when the rows come back on a page that is already hidden', async () => {
+    await savedDrawer();
+    const { t } = await load();
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    await t.restoreDrawer(async () => { t.openAsk(); });
+    await vi.waitFor(() => expect(names()).toEqual(['Delta', 'Charlie']));
+    expect(JSON.parse(stored()!).data.table).toMatchObject({ scrollTop: 40, checked: [4561], active: 3451 });
+  });
+
+  it('a restored sort and sum field of its own offer the way back to the layer\'s opening sort', async () => {
+    await savedDrawer();
+    const saved = JSON.parse(stored()!);
+    saved.data.table.sumField = '';
+    sessionStorage.setItem('tm-drawer', JSON.stringify(saved));
+    const { t } = await load();
+    await t.restoreDrawer(async () => { t.openAsk(); });
+    await vi.waitFor(() => expect(names()).toEqual(['Delta', 'Charlie']));
+    expect(q<HTMLSelectElement>('.td-sum').value).toBe('');
+    expect(q('.td-unsort').hidden).toBe(false);
+    q('.td-unsort').click();
+    await vi.waitFor(() => expect(names()).toEqual(['Charlie', 'Delta']));
+    expect(q('[data-sort="nominal_kv"]').closest('[role="columnheader"]')!.getAttribute('aria-sort')).toBe('descending');
+    expect(checkedNames()).toEqual(['Delta']);
+    expect(q('.td-unsort').hidden).toBe(true);
   });
 
   it('a vector-tile table waits for the map to go idle', async () => {

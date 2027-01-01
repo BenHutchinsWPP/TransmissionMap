@@ -23,7 +23,11 @@ import { registerBaseFilter } from './layers/base-filters.js';
 const SETFILTER_SITES: Record<string, number> = {
   'filters.ts': 1,                  // refilter() — the effectiveFilter writer
   'hover.ts': 2,                    // polygon-hover + line click-highlight twins
+  'layers/fire-history-outlines.ts': 1, // the past fire outlines, within their base filters; no legend filter or `where` targets them
   'layers/map-layers-wecc.ts': 2,   // wecc-path-lines-highlight (click selection)
+  'layers/near-stretch.ts': 1,      // a fire popup's near-line stretch; no legend filter or `where` targets it
+  'layers/wildfire-stretches.ts': 1, // the stretches of the Wildfire board's drawn rows; no legend filter or `where` targets it
+  'ui/line-fires-map.ts': 2,        // lt-fire-hot, lt-fires-* (the Line tab's own layers; no registry filter)
   'ui/proximity/proximity-map.ts': 2, // px-focus, px-focus-pt (the Proximity tool's own layers; no registry filter)
 };
 
@@ -160,6 +164,17 @@ describe('where ownership', () => {
   it('leaves the real cluster and highlight layers unfiltered', () => {
     expect(effectiveFilter('osm-dc-clusters')).toBeNull();
     expect(effectiveFilter('wecc-path-lines-highlight')).toBeNull();
+  });
+
+  it('leaves the lit stretches of fires as they are when the Area or a condition changes', () => {
+    const near = layerById('wildfire-board')!.mapLayerIds.filter(id => id !== 'wildfire-board-symbols');
+    expect(near).toHaveLength(4);
+    const { map } = fakeMap(layerById('wildfire-board')!.mapLayerIds);
+    setArea({ kind: 'states', codes: ['OR'] });
+    setWhere('wildfire-board', [{ field: 'nearest_mi', op: '<=', value: 6 }]);
+    const written = map.setFilter.mock.calls.map(c => c[0]);
+    expect(written).toContain('wildfire-board-symbols');
+    expect(written.filter(id => near.includes(id))).toEqual([]);
   });
 });
 

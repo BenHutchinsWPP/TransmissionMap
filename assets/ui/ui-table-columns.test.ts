@@ -66,6 +66,9 @@ async function open() {
 beforeEach(() => { sessionStorage.clear(); h.complete = true; h.planned = 0; h.queries = 0; h.pointOnly = true; vi.clearAllMocks(); });
 afterEach(async () => { (await import('./test-drawer-env.js')).resetDrawerEnv(); });
 
+// Each open here loads the table afresh: seconds of work on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+
 describe('partial note', () => {
   it('shows only when the result is not complete', async () => {
     h.complete = true;

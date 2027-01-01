@@ -3,7 +3,7 @@
 //       open files (footer read, build_id checked), the range requests, a byte
 //       cache, and the pure row-group helpers.
 //   loadIndex()          index.json, with a `datasets` and/or a `columns` section;
-//                        none of them (or no file) is `unavailable`, remembered for
+//                        none of them (or a 404) is `unavailable`, remembered for
 //                        the session; any other failure is tried again next call
 //   forgetIndex()        read index.json again on the next loadIndex
 //   openFile(dir, entry) a file under `dir.path`: an AsyncBuffer and its footer,
@@ -126,7 +126,7 @@ const isSection = (v: unknown) => v != null && typeof v === 'object';
 
 export function loadIndex(): Promise<AnalysisIndex> {
   return indexLoad ??= fetchTimed(DATA.line_index, { credentials: 'same-origin', cache: 'no-cache' }, async res => {
-    if (!res.ok) throw new Fail('unavailable');
+    if (!res.ok) throw new Fail(res.status === 404 ? 'unavailable' : 'offline');
     const idx = await res.json().catch(() => null) as AnalysisIndex | null;
     if (!idx || typeof idx !== 'object' || !(isSection(idx.datasets) || isSection(idx.columns))) throw new Fail('unavailable');
     return idx;

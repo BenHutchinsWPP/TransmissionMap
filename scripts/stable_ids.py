@@ -44,7 +44,8 @@ the region fields a world build adds after the merge left out of the comparison.
 with the sample, never with the input.
 
 Exit status: 0 clean, 1 on any missing or duplicate id (or, with --attrs, any
-mismatched attribute), 2 on a usage error.
+mismatched attribute) or when nothing was checked, 2 on a usage error. A layer
+that is not built is skipped beside others that are; an --input file counts as checked.
 
 Usage:
   python scripts/stable_ids.py                                 # every layer
@@ -69,6 +70,7 @@ from tile_inputs import _open_text, input_rows, stream_rows, world_spec  # noqa:
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "scripts" / "tile_manifest.yaml"
 LAYERS_DIR = ROOT / "data" / "layers"
+NOTHING_CHECKED = "\nFAIL: nothing was checked"
 
 TILE_RE = re.compile(r'^\{ "type": "FeatureCollection", "properties": \{ "zoom": (\d+), "x": (\d+), "y": (\d+)')
 LAYER_RE = re.compile(r'^\{ "type": "FeatureCollection", "properties": \{ "layer": ')
@@ -524,17 +526,21 @@ def check_lines(analysis_dir, layers_dir, manifest, sample=1000, max_tiles=0, se
     their GEO geometry — lines and points within INTERIOR_TOLERANCE_UNITS of it (edge
     vertices within EDGE_TOLERANCE_UNITS),
     polygons (manifest `geometry`) within POLYGON_TOLERANCE_UNITS once both are
-    clipped to the piece's tile. Prints a line per dataset; returns True if clean."""
+    clipped to the piece's tile. Prints a line per dataset; returns True if clean,
+    False when no dataset was checked."""
     index = json.loads((Path(analysis_dir) / "index.json").read_text())
     layers = {L["id"]: L for L in load_layers(manifest)}
-    clean = True
+    clean, checked = True, 0
     for ds, m in sorted(index["datasets"].items()):
         if only and ds not in only:
             continue
         r = check_dataset(ds, m, analysis_dir, layers.get(ds), layers_dir, sample, max_tiles, seed)
+        checked += 1
         clean &= r["ok"]
         print(r["text"])
-    return clean
+    if not checked:
+        print(NOTHING_CHECKED)
+    return clean and checked > 0
 
 
 # ── --attrs: every tile feature's attributes against its build input row ──
@@ -733,6 +739,9 @@ def main(argv=None):
         if not layers:
             ap.error(f"no layer {args.only!r} with an id_field in {args.manifest}")
         results = [check_attrs(L, args.layers_dir, zooms, tiles) for L in layers]
+        if all(r is None for r in results):
+            print(NOTHING_CHECKED)
+            return 1
         ok = all(r is not False for r in results)
         print("\nOK: every sampled tile feature matches its input row" if ok
               else "\nFAIL: tile attributes differ from the build input")
@@ -751,9 +760,10 @@ def main(argv=None):
 
     fmt = "{:<26} {:<32} {:>4} {:>7} {:>10} {:>10} {:>8} {:>6}"
     print(fmt.format("layer", "archive", "zoom", "tiles", "features", "ids", "missing", "dups"))
-    bad, layer_ids = False, set()
+    bad, layer_ids, checked = False, set(), int(bool(args.input))
     for layer in layers:
         rows = check_layer(layer, Path(args.layers_dir), args.zoom, args.max_tiles)
+        checked += len(rows)
         if not rows:
             print(fmt.format(layer["id"], "[skip] not built", "", "", "", "", "", ""))
         for name, z, st in rows:
@@ -775,6 +785,9 @@ def main(argv=None):
               f"{absent} absent from the archive at the checked zoom")
         bad |= bool(missing or dups)
 
+    if not checked:
+        print(NOTHING_CHECKED)
+        return 1
     print("\nFAIL: missing or duplicate ids" if bad else "\nOK: every id present and unique")
     return 1 if bad else 0
 

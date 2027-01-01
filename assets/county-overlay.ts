@@ -25,11 +25,12 @@
 //       not restored after a reload. Cleared by Reset (ui.ts and map-api.ts
 //       call clearCountyOverlay after applyView({})), by its card's × or its
 //       Clear map colours button, by the legend card's Clear, and by the next
-//       paint. Feature-state sticks to loaded tiles only, so the colours are
-//       written again on the first `idle` after county tiles load (the NRI
-//       pattern). A basemap change keeps the source, the layers and their
-//       state (basemap.ts never calls setStyle).
-//
+//       paint. MapLibre paints county tiles that load later with the state it
+//       holds (measured 2026-12-24, maplibre-gl 6.14.0), so a paint writes its
+//       colours once, and again on the first `idle` after a WebGL context
+//       restore, which rebuilds the style without its feature-state. A basemap
+//       change keeps the source, the layers and their state (basemap.ts never
+//       calls setStyle).
 //
 // Deps: state.ts (map), state-bus.ts (on: lang:changed), constants.ts (COUNTY_SRC*), layers/layer-plan.ts
 //       (applyLayerPlan), layers/layer-init.ts (countyBoundariesSource),
@@ -74,8 +75,6 @@ interface Overlay {
 
 let current: Overlay | null = null;
 let seq = 0;
-let dirty = false;
-let hooked: unknown = null;
 const listeners = new Set<() => void>();
 
 export const countyOverlayToken = (): number | null => current?.token ?? null;
@@ -98,7 +97,6 @@ function apply(): void {
   const map = state.map;
   if (!map || !current || !map.getSource(SRC)) return;
   for (const [id, colour] of current.colours) map.setFeatureState(target(id), { [OVERLAY_KEY]: colour });
-  dirty = false;
 }
 
 function unset(o: Overlay): void {
@@ -122,17 +120,12 @@ function layers(): LayerSpecification[] {
   ] as LayerSpecification[];
 }
 
+const onContextRestored = () => { state.map?.once('idle', apply); };
+
 function ensureLayers(): void {
   const map = state.map;
   if (!map) return;
-  if (hooked !== map) {
-    hooked = map;
-    map.on('sourcedata', e => {
-      const ev = e as { sourceId?: string; isSourceLoaded?: boolean };
-      if (ev.sourceId === SRC && ev.isSourceLoaded) dirty = true;
-    });
-    map.on('idle', () => { if (current && dirty) apply(); });
-  }
+  map.on('webglcontextrestored', onContextRestored);   // the same function each time, so MapLibre holds it once
   if (map.getLayer(OVERLAY_LAYERS[0])) return;
   const ids = (map.getStyle()?.layers ?? []).map(l => l.id);
   const at = ids.indexOf(ABOVE);
@@ -183,7 +176,6 @@ function show(o: Overlay): void {
   current = o;
   ensureLayers();
   apply();
-  dirty = true;   // tiles still loading take the colours on the next idle
   renderLegend(o);
   notify();
 }

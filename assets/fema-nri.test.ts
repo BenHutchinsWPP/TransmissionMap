@@ -26,7 +26,7 @@ async function setup() {
   nri.initFemaNri();
   handlers.idle();
   await vi.waitFor(() => expect(map.setFeatureState).toHaveBeenCalled());
-  return { map, nri, diag };
+  return { map, nri, diag, state, handlers };
 }
 
 beforeEach(() => {
@@ -47,6 +47,32 @@ describe('fema-nri applyJoin', () => {
       { source: 'county_boundaries', sourceLayer: 'county_boundaries', id: '06007' },
       { nri_r: 5, nri_s: 99.7, nri_cr: 4, nri_cs: 96.2 },
     );
+  });
+
+  it('writes a hazard picked while the layer is off once, on the idle after it is switched on', async () => {
+    const { map, nri, state, handlers } = await setup();
+    map.setFeatureState.mockClear();
+    state.layerVisibility = { 'fema-nri': false };
+    nri.setNriHazard('WFIR');
+    handlers.idle();
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    state.layerVisibility = { 'fema-nri': true };
+    handlers.idle();
+    handlers.idle();
+    expect(map.setFeatureState.mock.calls).toEqual([[
+      { source: 'county_boundaries', sourceLayer: 'county_boundaries', id: '06007' },
+      { nri_r: 5, nri_s: 99.7, nri_cr: 4, nri_cs: 96.2 },
+    ]]);
+  });
+
+  it('writes the join again on the first idle after a WebGL context restore', async () => {
+    const { map, handlers } = await setup();
+    map.setFeatureState.mockClear();
+    handlers.webglcontextrestored?.();
+    expect(map.setFeatureState).not.toHaveBeenCalled();   // the rebuilt style is not loaded yet
+    handlers.idle();
+    handlers.idle();
+    expect(map.setFeatureState).toHaveBeenCalledTimes(1);
   });
 
   it('paints nothing and logs once when the selected hazard is missing from the table', async () => {

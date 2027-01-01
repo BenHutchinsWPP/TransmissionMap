@@ -274,6 +274,10 @@ const WHERE_EXCLUDED_MAP_LAYERS: Record<string, string> = {
   "osm-dc-clusters":          "cluster aggregate",
   "osm-dc-cluster-count":     "cluster aggregate",
   "wecc-path-lines-highlight": "click-selection highlight twin",
+  "wildfire-board-near-casing": "lit stretch of an open fire popup",
+  "wildfire-board-near-link":   "lit stretch of an open fire popup",
+  "wildfire-board-near-label":  "lit stretch of an open fire popup",
+  "wildfire-board-stretches":   "lit stretches of the drawn rows",
 };
 
 /** Map layer id → the registry layer whose `where` it obeys: every map layer
@@ -511,12 +515,6 @@ export function compileBucketExpr(
   }
 }
 
-// Per-layer legend chips (state.layerFilters): only the generator registry
-// layers declare filterBuckets, and applyGeneratorFilters() folds them in.
-export function applyLayerFilter(registryId: string) {
-  if (layerById(registryId)?.group === "generators") applyGeneratorFilters();
-}
-
 // ─── Facet appliers ───────────────────────────────────────────────────────────
 // A facet with one field on its own map layers: compileBucketExpr over the
 // record's buckets, written to `mapLayerIds` (or the `layerRef` registry layer's).
@@ -545,6 +543,8 @@ export const FACET_APPLIERS: Record<string, () => void> = Object.fromEntries(
 
 // ─── What the appliers draw, in words ─────────────────────────────────────────
 export interface FilterLabel { title: string; values: string[] }
+/** The view settings drawnFilterLabels reads. */
+export type LegendView = Pick<typeof state, 'layerFilters' | 'legendFilters' | 'mwFilter' | 'yearFilter'>;
 
 const bucketName = (b: BucketDef & { labelKey?: string }) => b.labelKey ? t(b.labelKey) : b.label;
 
@@ -552,8 +552,8 @@ const bucketName = (b: BucketDef & { labelKey?: string }) => b.labelKey ? t(b.la
  *  filter that is not all-on: its status chips (state.layerFilters), each
  *  facet the appliers above write to its map layers, the MW range and the
  *  year. Mirrors the appliers' reach; the table's "As on the map" pills and
- *  CSV read it. Pure over state. */
-export function drawnFilterLabels(layerId: string): FilterLabel[] {
+ *  CSV read it. `view`: a kept copy of these settings, else today's. */
+export function drawnFilterLabels(layerId: string, view: LegendView = state): FilterLabel[] {
   const entry = layerById(layerId);
   if (!entry) return [];
   const out: FilterLabel[] = [];
@@ -562,7 +562,7 @@ export function drawnFilterLabels(layerId: string): FilterLabel[] {
     out.push({ title, values: buckets.filter(b => active.has(b.id)).map(bucketName) });
   };
   if (entry.filterBuckets && entry.bucketField) {
-    add(t('table.status'), entry.filterBuckets, state.layerFilters[entry.id]);
+    add(t('table.status'), entry.filterBuckets, view.layerFilters[entry.id]);
   }
   const own = new Set(entry.mapLayerIds);
   const reaches = (f: BucketedField) =>
@@ -572,28 +572,27 @@ export function drawnFilterLabels(layerId: string): FilterLabel[] {
     || (f.key === 'kv' && entry.filterType === 'kv')
     || (f.key === 'underground' && !!UNDERGROUND_EXPRS[entry.id]);
   for (const f of FACETS) {
-    if (reaches(f)) add(t(f.titleKey), f.buckets, state.legendFilters[f.key], f.syncBuckets ?? f.buckets);
+    if (reaches(f)) add(t(f.titleKey), f.buckets, view.legendFilters[f.key], f.syncBuckets ?? f.buckets);
   }
-  const { min, max } = state.mwFilter;
+  const { min, max } = view.mwFilter;
   if (entry.group === 'generators' && entry.mapLayerIds.some(id => GEN_MW_FIELDS[id]) && (min > 0 || max < MW_SLIDER_MAX)) {
     const n = (v: number) => v.toLocaleString(getLocale());
     out.push({ title: t('table.capacity'), values: [
       min > 0 && max < MW_SLIDER_MAX ? `${n(min)}–${n(max)} MW` : min > 0 ? `≥ ${n(min)} MW` : `≤ ${n(max)} MW`] });
   }
-  if (entry.group === 'generators' && entry.yearFilterLayer && state.yearFilter?.enabled) {
-    out.push({ title: t('popup.year'), values: [String(state.yearFilter.year)] });
+  if (entry.group === 'generators' && entry.yearFilterLayer && view.yearFilter?.enabled) {
+    out.push({ title: t('popup.year'), values: [String(view.yearFilter.year)] });
   }
   return out;
 }
 
 // ─── Apply all ────────────────────────────────────────────────────────────────
-/** Re-apply every filter: each facet applier once, in FACETS order, then every
- *  per-layer legend-chip filter, then applyAllWhere() so a where-owned map
- *  layer no applier writes (the datacenter points/heat, hydrothermal points)
- *  gets its `where` too. Run by view-state.ts's repaintView() (map load,
+/** Re-apply every filter: each facet applier once, in FACETS order (the
+ *  generators' one folds in their status chips, state.layerFilters), then
+ *  applyAllWhere() so a where-owned map layer no applier writes (the
+ *  datacenter points/heat, hydrothermal points) gets its `where` too. Run by view-state.ts's repaintView() (map load,
  *  Reset, a view apply). */
 export function applyAllFilters() {
   for (const apply of new Set(Object.values(FACET_APPLIERS))) apply();
-  for (const entry of LAYERS) if (entry.filterBuckets) applyLayerFilter(entry.id);
   applyAllWhere();
 }

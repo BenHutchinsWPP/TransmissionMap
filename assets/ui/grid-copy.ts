@@ -1,8 +1,11 @@
 // Role: the range grids' shared half, free of Tabulator at runtime and of the DOM model — the Tabulator
 // options all three range grids share, a cell's clipboard value, a range as tab-separated text, the
 // Ctrl/Cmd+C test, the keypress-bound clipboard write, and the guard that keeps a control's presses from the grid.
-// Deps: none. Used by: ui-table.ts (re-exports clipValue),
-// ui-proximity.ts, ui/route/tabs/method-grid.ts, proximity-rows.ts.
+// Deps: utils/utils.js. Used by: ui-table.ts (re-exports clipValue),
+// ui-proximity.ts, ui/route/tabs/method-grid.ts, proximity-rows.ts,
+// popup.ts (copyText), popup-wildfire.ts (clipValue).
+
+import { isFormula } from '../utils/utils.js';
 
 /** The Tabulator options the table drawer, the Proximity grid and the Method grid share: virtual rows, a
  *  one-range cell selection of whole rows, no focus grab on data load, Tab leaves the grid, resize from the header. */
@@ -35,7 +38,7 @@ export function clipValue(v: unknown): string | number {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return Number.isFinite(v) ? v : '';
   const text = (typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/[\t\r\n]+/g, ' ');
-  return typeof v === 'string' && /^[=+\-@]/.test(text) ? "'" + text : text;
+  return typeof v === 'string' && isFormula(text) ? "'" + text : text;
 }
 
 /** A header line, then one line per row, tab-separated, joined by newlines. */

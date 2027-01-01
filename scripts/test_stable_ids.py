@@ -661,6 +661,57 @@ class TestGeometryKinds(unittest.TestCase):
             self.dir / "analysis", layer, layers)["tolerance"], stable_ids.INTERIOR_TOLERANCE_UNITS)
 
 
+class TestNothingChecked(unittest.TestCase):
+    """A run that checked nothing fails; a clean one, and a skip beside a checked layer, pass."""
+    LAYERS = [{"id": "mines", "id_field": "mine_id"}, {"id": "plants", "id_field": "fid"}]
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        (self.dir / "index.json").write_text(json.dumps({"datasets": {"mines": {}}}))
+
+    def run_main(self, *argv, **patches):
+        """(exit status, output) of main() on LAYERS and temp folders."""
+        out = io.StringIO()
+        with mock.patch.multiple(stable_ids, load_layers=lambda _: self.LAYERS, **patches), \
+             contextlib.redirect_stdout(out):
+            code = stable_ids.main(["--layers-dir", str(self.dir), "--analysis-dir", str(self.dir), *argv])
+        return code, out.getvalue()
+
+    def assert_nothing_checked(self, result):
+        code, out = result
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: nothing was checked", out)
+        self.assertNotIn("OK:", out)
+
+    def assert_ok(self, result):
+        code, out = result
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK:", out)
+        self.assertNotIn("FAIL", out)
+
+    def test_lines(self):
+        check = mock.Mock(return_value={"ok": True, "text": "mines"})
+        self.assert_nothing_checked(self.run_main("--lines", "--only", "no_such_layer", check_dataset=check))
+        check.assert_not_called()
+        self.assert_ok(self.run_main("--lines", check_dataset=check))
+
+    def test_attrs(self):
+        self.assert_nothing_checked(self.run_main("--attrs", check_attrs=mock.Mock(return_value=None)))
+        self.assert_ok(self.run_main("--attrs", check_attrs=mock.Mock(side_effect=[None, True])))
+
+    def test_ids(self):
+        self.assert_nothing_checked(self.run_main(check_layer=mock.Mock(return_value=[])))
+        rows = [("plants.geojson", "-", stable_ids.scan_features([feat({"fid": "1"})], "fid"))]
+        self.assert_ok(self.run_main(check_layer=mock.Mock(side_effect=[[], rows])))
+
+    def test_a_given_input_file_counts_as_checked(self):
+        src = self.dir / "in.csv"
+        src.write_text("lon,lat,mine_id\n0,0,0100003\n")
+        self.assert_ok(self.run_main("--only", "mines", "--input", str(src),
+                                     check_layer=mock.Mock(return_value=[])))
+
+
 class TestManifestIds(unittest.TestCase):
     """Every declared id is tiled: it sits in `select` whenever one is given."""
 

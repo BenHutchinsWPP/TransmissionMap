@@ -3,6 +3,7 @@
 //       from data/analysis/columns/<ds>.<sha8>.parquet (built by
 //       scripts/build_columns_parquet.py; index.json `columns` section).
 //   columnsEntry(ds)      the dataset's index.json entry, or why there is none
+//   forgetIndex()         (range-io's) the next columnsEntry reads index.json again
 //   pruneGroups(md, conds)  the row groups that may hold a row passing every
 //                         condition (pure, conservative): number = < <= > >= in
 //                         against min/max statistics of a numeric column; region
@@ -29,6 +30,7 @@
 //   readTwoPhase(entry, groups, first, rest, pick)  phase 1 reads `first` for
 //                         every row, `pick` keeps some; phase 2 reads `rest` for
 //                         the kept rows only
+//   groupsOf(entry, rows)  the row groups holding those absolute row numbers
 //   plannedBytes(entry, groups, columns)  compressed column-chunk bytes
 // Decoded cache: each (file, build_id, row group, column) is decoded once, as a Col (dictionary +
 //   codes), held in one LRU across files: key `${path}${file.name}|${build_id}|${g}|${column}`, a Promise
@@ -50,10 +52,11 @@
 //   `timeout`) and `unsafe-id`.
 // Deps: parquet/range-io.ts (hyparquet + fzstd), columns-decode.ts, columns-worker.ts (worker entry), src/registry/columns.ts,
 //   src/registry/condition-compile.ts (types). Imported only by dynamic import()
-//   (dataset-query.ts), so hyparquet stays out of the boot bundle.
+//   (dataset-query.ts, lines/way-records.ts), so hyparquet stays out of the boot bundle.
 
 import type { FileMetaData, ColumnChunk } from 'hyparquet';
 import { Fail, loadIndex, openFile, type FileDir, type FileEntry } from '../parquet/range-io.js';
+export { forgetIndex } from '../parquet/range-io.js';
 import { decodeColumn, estimateBytes, expand, groupRange, type Col, type DecodeInput } from './columns-decode.js';
 import { COLUMNS_DATASETS } from '../../src/registry/columns.js';
 import type { Condition } from '../../src/registry/condition-compile.js';
@@ -67,6 +70,7 @@ export interface ColumnsEntry extends FileDir {
   geometry: 'point' | 'line' | 'polygon';
   id: { field: string; native: boolean };
   columns: string[];
+  snapshot?: string | null;   // OSM datasets: the date of the extract
 }
 
 export interface ColumnsRow {
@@ -394,6 +398,16 @@ export async function* readGroups(entry: ColumnsEntry, groups: readonly number[]
   }
 }
 
+/** The row groups holding the given absolute row numbers, in file order. */
+export async function groupsOf(entry: ColumnsEntry, rows: readonly number[]): Promise<number[]> {
+  const md = await columnsMeta(entry);
+  const starts = groupStarts(md);
+  return starts.flatMap((a, g) => {
+    const b = a + Number(md.row_groups[g].num_rows);
+    return rows.some(r => r >= a && r < b) ? [g] : [];
+  });
+}
+
 /** Rows by absolute row number, reading `columns` only; each row group holding one is read once, whole. Keyed by row number. */
 export async function readRowsAt(entry: ColumnsEntry, rows: readonly number[], columns: readonly string[]): Promise<Map<number, ColumnsRow>> {
   const md = await columnsMeta(entry);
@@ -401,11 +415,7 @@ export async function readRowsAt(entry: ColumnsEntry, rows: readonly number[], c
   const names = inSchemaOrder(md, columns);
   const want = new Set(rows);
   const out = new Map<number, ColumnsRow>();
-  const todo: number[] = [];
-  for (let g = 0; g < starts.length; g++) {
-    const a = starts[g], b = a + Number(md.row_groups[g].num_rows);
-    for (const r of want) if (r >= a && r < b) { todo.push(g); break; }
-  }
+  const todo = await groupsOf(entry, rows);
   const fetch = (k: number) => {
     if (k >= todo.length || !names.length) return null;
     const p = readColumns(entry, md, todo[k], names);

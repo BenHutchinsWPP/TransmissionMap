@@ -164,6 +164,15 @@ describe('index', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   });
 
+  it('a server error is offline, tried again on the next call; a 404 is remembered', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
+    await expect(loadIndex()).rejects.toMatchObject({ reason: 'offline' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
+    await expect(loadIndex()).rejects.toMatchObject({ reason: 'unavailable' });
+    await expect(loadIndex()).rejects.toMatchObject({ reason: 'unavailable' });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  });
+
   it('a network error is tried again on the next call', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     await expect(loadIndex()).rejects.toMatchObject({ reason: 'offline' });

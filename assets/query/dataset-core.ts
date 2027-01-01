@@ -22,7 +22,8 @@
 //       (featureId), buckets.ts (kvBucketOf), sandbox/geo-kit.ts (lengthKm,
 //       areaKm2, bbox), src/registry/columns.ts (COLUMNS_DATASETS); types only
 //       from maplibre-gl, style-spec and outcome.ts.
-// Consumed by: dataset-query.ts (re-exports the public names), dataset-view.ts.
+// Consumed by: dataset-query.ts (re-exports the public names), dataset-view.ts,
+//       templates/template-accepts.ts (shapeSlots, hasColumns).
 
 import type { FilterSpecification } from 'maplibre-gl';
 import { layerById } from '../../src/registry/index.js';
@@ -80,6 +81,9 @@ export const DISPLAY_FIELDS: Record<string, string[]> = {
   "crithab": ["comname", "sciname", "spcode"],
   "dc-moratoriums": ["name"],
   "us-states": ["geoid"],
+  "wildfire-board": ["fire", "owner", "state", "earlier_utc", "data_utc", "near_key", "order"],
+  "wildfire-ahead": ["office", "starts_utc", "ends_utc", "issued_utc", "ba_miles"],
+  "fire-history-lines": ["line", "line_id", "fire_id", "lines_date"],
 };
 
 export interface FieldInfo {
@@ -127,7 +131,8 @@ export interface AggregateOpts { groupBy: string; sum?: string[] }
 
 /** `pointOnly`: a columns-file row, whose `feature.geometry` is a point on the feature, not its shape. */
 export interface QueryRow { id: FeatureId | null; props: Record<string, unknown>; feature: GeoJSON.Feature; pointOnly?: true }
-export interface Group { key: string | number | null; count: number; sums: Record<string, number> }
+/** `uncounted`: per summed `areaTotal` field, the group's rows without a value, which its sum leaves out; absent when none. */
+export interface Group { key: string | number | null; count: number; sums: Record<string, number>; uncounted?: Record<string, number> }
 export interface Coverage { layerId: string; complete: boolean; reason?: string }
 export interface QueryResult extends Coverage { fields: string[]; rows: QueryRow[]; total: number; truncated: boolean }
 export interface CountResult extends Coverage { total: number }
@@ -275,6 +280,8 @@ export function aggregator(layerId: string, opts: AggregateOpts): { add(f: GeoJS
   if (level) return `"${level}" is a level, not an amount, so it cannot be summed: group by it instead`;
   // A region list (|TX|NM|) counts the feature once under each of its codes.
   const list = !!schema[opts.groupBy]?.list;
+  const whole = list && sum.find(f => schema[f]?.areaTotal);
+  if (whole) return `"${whole}" is an amount for a row's whole area, so it cannot be summed by "${opts.groupBy}": each region would get the row's whole amount`;
   const groups = new Map<string | number | null, Group>();
   let total = 0;
   const add = (f: GeoJSON.Feature) => {
@@ -288,7 +295,12 @@ export function aggregator(layerId: string, opts: AggregateOpts): { add(f: GeoJS
       if (!g) groups.set(key, g = { key, count: 0, sums: Object.fromEntries(sum.map(s => [s, 0])) });
       g.count++;
       for (const s of sum) {
-        const n = Number(f.properties?.[s]);
+        const v = f.properties?.[s];
+        if (schema[s].areaTotal && isEmpty(v)) {
+          g.uncounted = { ...g.uncounted, [s]: (g.uncounted?.[s] ?? 0) + 1 };
+          continue;
+        }
+        const n = Number(v);
         if (Number.isFinite(n)) g.sums[s] += n;
       }
     }
@@ -373,7 +385,8 @@ export function shapeSlots(layerId: string): ShapeSlots | null {
   const s: ShapeSlots = { by: [], measure: [...roles.derived], time: [], bins: [] };
   for (const f of roles.fields) {
     if (f.role === 'category' || f.role === 'region' || (f.role === 'measure' && f.facet === 'kv')) s.by.push(f.name);
-    if (f.role === 'measure' && f.additive !== false) s.measure.push(f.name);
+    // An `areaTotal` field is no template measure: a chart would draw null as 0 and give each region the whole amount.
+    if (f.role === 'measure' && f.additive !== false && !f.areaTotal) s.measure.push(f.name);
     if (f.role === 'time') s.time.push(f.name);
     if (f.role === 'measure') s.bins.push(f.name);
   }
@@ -398,7 +411,8 @@ export function planShape(layerId: string, opts: ShapeOpts): ShapePlan | string 
   const measure = opts.measure ?? 'count';
   if (!slots.measure.includes(measure)) {
     const r = roleOf(measure);
-    const hint = r?.additive === false ? ` ("${measure}" is a level, not an amount: group by it instead)` : '';
+    const hint = r?.additive === false ? ` ("${measure}" is a level, not an amount: group by it instead)`
+      : r?.areaTotal ? ` ("${measure}" is an amount for a row's whole area and may be not counted: sum it with aggregate)` : '';
     return `"${measure}" cannot be summed on "${layerId}"${hint}: measure takes ${list(slots.measure)}`;
   }
   if (opts.time !== undefined) {

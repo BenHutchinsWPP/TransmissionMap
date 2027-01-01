@@ -7,17 +7,20 @@
 //       and score) and `nri_cr`/`nri_cs` (the composite, for the popup). Other
 //       county-keyed layers (ODIN, NWS) share the same per-feature state bag, so
 //       only these keys are ever written.
-//       Feature-state only sticks to features in loaded tiles, so the join is
-//       re-applied after new county tiles load (`sourcedata` marks it dirty, the
-//       next `idle` applies it while the layer is visible). The first `idle`
-//       with the layer visible — from a checkbox, a shared link, a story or
-//       Reset — triggers the one fetch, so no caller needs to know about it.
+//       MapLibre paints county tiles that load later with the state it holds
+//       (measured 2026-12-24, maplibre-gl 6.14.0), so the join is written once
+//       per hazard: at once while the layer is visible, else on the first `idle`
+//       after it is switched on. A WebGL context restore rebuilds the style
+//       without its feature-state, so the next `idle` writes it again. The
+//       first `idle` with the layer visible — from a checkbox, a shared link, a
+//       story or Reset — triggers the one fetch, so no caller needs to know
+//       about it.
 //       Static data: no refresh, no staleness gate.
 // Deps: state (map, layerVisibility, nriHazard), constants (DATA,
 //       COUNTY_SRC*), src/registry/conditions.ts (NRI_HAZARDS),
 //       diag-log.ts (recordDiagEvent). The source/layers are built by
-//       layers/map-layers-conditions.ts (planFemaNri); the picker is rendered by
-//       ui/ui-layer-rows.ts and wired by ui/ui-filters.ts (setNriHazard); the
+//       layers/map-layers-conditions.ts (planFemaNri); the picker is
+//       ui/layer-controls.ts's (nriHazardLabel, setNriHazard); the
 //       popup (popup-format.ts) reads the merged feature-state and nriVersion();
 //       click-resolve.ts hit-tests with nriFeatureLit().
 // Wired from ui/ui.ts init() via initFemaNri().
@@ -125,13 +128,10 @@ export function setNriHazard(id: string) {
 export function initFemaNri() {
   if (!state.map) return;
   renderLegendHazard();
-  state.map.on("sourcedata", (e) => {
-    const ev = e as { sourceId?: string; isSourceLoaded?: boolean };
-    if (ev.sourceId === SRC && ev.isSourceLoaded) dirty = true;
-  });
   state.map.on("idle", () => {
     if (!isVisible()) return;
     if (!table) { void ensureLoaded(); return; }
     if (dirty) applyJoin();
   });
+  state.map.on("webglcontextrestored", () => { dirty = true; });
 }

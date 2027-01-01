@@ -49,6 +49,9 @@ beforeEach(() => {
 });
 afterEach(async () => { (await import('./test-drawer-env.js')).resetDrawerEnv(); });
 
+// The restore here loads a fresh module graph and reads a columns file: seconds of work on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+
 describe('restore over a columns file', () => {
   it('fetches only data/analysis/ paths', async () => {
     await restore();
