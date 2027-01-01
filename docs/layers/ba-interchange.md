@@ -1,4 +1,4 @@
-# Grid Operations (EIA-930)
+# Grid Operations (EIA-930 PUDL)
 
 Hourly operations of every US balancing authority (BA): load, net generation,
 net interchange and generation by fuel, drawn as a bubble per BA, plus an arrow
@@ -11,7 +11,7 @@ the map picks the hour and plays the hours in order. Panel group: Load.
 |---|---|
 | **Provider** | U.S. Energy Information Administration, Form EIA-930 (Hourly Electric Grid Monitor), as published by the [PUDL Project](https://catalyst.coop/pudl/) (Catalyst Cooperative) |
 | **Dataset** | `core_eia930__hourly_operations`, `core_eia930__hourly_interchange`, `core_eia930__hourly_net_generation_by_energy_source` |
-| **Version** | PUDL `v2026.8.0` (`PUDL_VERSION` in `assets/constants.ts`); hours from 2015-07-01 to the version's last hour |
+| **Version** | PUDL `v2026.8.0` (`PUDL_VERSION` in `assets/constants.ts`); hours from 2015-07-01 to the last hour every BA reports (a version ends at each BA's local midnight, so its final three hours lack the eastern and mountain BAs) |
 | **License** | PUDL: CC-BY-4.0. The EIA data is public domain (US federal work, 17 U.S.C. § 105) |
 | **Attribution** | "PUDL (EIA-930, CC-BY-4.0)" (map credit); Data Credits names the PUDL Project |
 | **Served** | Nothing from this project: the browser reads PUDL's Parquet on `s3.us-west-2.amazonaws.com` by HTTP range request (`assets/grid-ops/eia930-read.ts`), only while the layer is on |
@@ -42,7 +42,7 @@ net interchange, each fuel, each neighbour with both sides' reports).
 
 **Numbers on bubbles** is a checkbox on the layer row. It is on by default in
 the balancing authority, EIA region and interconnection groupings and off in the
-WECC area grouping, where the Drawer tab carries the figures instead.
+WECC area and WECC region groupings, where the Drawer tab carries the figures instead.
 
 **Ring:** none when load is unknown or zero, or for nodes outside EIA-930.
 
@@ -75,11 +75,49 @@ region group, so the map stays whole; area bubbles are sized on the western scal
 Gridforce (GRID) is in no area: it is generation-only and ties to BPA in the
 Northwest and to PNM, SRP and WALC in the Southwest, so it is its own node,
 drawn off the Oregon coast at (−126.3, 43.0) (`OFF_AREA` in `ba-graph.ts`). Its
-popup says why. In the balancing authority grouping it keeps its own position.
+popup says why. By WECC area and by WECC region its label
+stands at the right of its node, left-aligned, clear of the map legend, and its ties are
+words under its name instead of arrows, largest first ("→ Arizona", then "310 MW", for an
+export, "←" for an import), at every zoom and with numbers off too. The text is a narrow
+column, so it stays west of the ties that leave the Pacific Northwest. In the balancing authority grouping
+it keeps its own position and its arrows.
 A new western BA in
 `eia930-bas.json` must be added to the table (a test fails until it is).
 
-**Link**: `gt=YYYYMMDDHH` (UTC hour-ending), `gg=r|i|w` (grouping), `gd=d` (fuel
+**By WECC region** (`gg=z`) groups the western BAs into the regions of
+`WECC_ZONES` in `ba-graph.ts` (B.C., Alberta, Pacific Northwest, Montana, WAUW,
+Idaho, PACE, Nevada, CAL, LDWP, IID, CENACE, Arizona, PNM, EPE, Rockies). CAL,
+named "CAL · California (CAISO, BANC, TID)", is one node for those three BAs;
+LDWP and IID are nodes of their own. Arizona holds APS, SRP, TEP, WALC and the generation-only BAs beside
+them; the Rockies hold PSCo, WACM, Black Hills and SPP West. Each region has a
+fixed position, ties are straight lines (the LDWP–PACE number sits near PACE, clear of Nevada–CAL's), and the bubble carries the region's
+name; the popup and tab add its shading region ("Arizona · Southwest"). GRID,
+BAs outside WECC and bubble sizes behave as by WECC area.
+
+**Region shading.** The WECC region grouping shades the map under the ties and
+the infrastructure layers, one colour per shading region (British Columbia, Alberta,
+Northwest, Basin, Rocky Mountain, California, Southwest, Mexico; `ZONE_COLORS` in
+`ba-graph.ts`), with thin white lines between the WECC regions inside them. The
+shading takes no clicks, follows the layer's opacity and keeps its own colours. The
+shapes load the first time the grouping is shown.
+
+- The ground of the node open in the Drawer tab is outlined.
+- In an hour when SPP West (SWPW) reports, the WAUW shape takes the Rockies' colour
+  and outline, since that territory reports there.
+- The shapes are `src/registry/wecc-zones.json`, one polygon per WECC region, built by
+  `scripts/build_wecc_zone_shapes.py`: the union of its members' polygons in the
+  [EIA BA layer](eia-ba.md), so the edges are that layer's. Baja California is EIA's
+  Mexico polygon cut at the [geoBoundaries admin-1](admin1.md) line (CC BY 4.0). The
+  map credits both while the shading shows. Where two polygons overlap the smaller BA
+  keeps the ground. Black Hills has no EIA polygon; its ground is shaded with WACM's.
+  BA territories are EIA's approximation, so the shaded areas are illustrative.
+
+**Key.** In this grouping the layer's legend card starts with each region's colour
+and, under it, each WECC region with the BA codes of the hour shown; a retired code
+drops out. The card opens by itself on a window wider than 640 px and starts folded on a
+narrower one.
+
+**Link**: `gt=YYYYMMDDHH` (UTC hour-ending), `gg=r|i|w|z` (grouping; `y`, an older code, opens WECC region), `gd=d` (fuel
 discs), `gn=1|0` (numbers on bubbles, omitted when left to the default); see
 [url-state.md](../url-state.md).
 
@@ -90,6 +128,8 @@ Tapping a bubble opens the bottom drawer's **Grid Ops** tab on that node
 shows:
 
 - the node's load, generation and net export or import for the shown hour;
+- the BAs it holds, by code and full name, when grouped by WECC area, WECC region or
+  EIA region;
 - its ties, ranked by MW, each as exporter → importer. A note beside them says
   that EIA-930 interchange is metered tie flow, not schedules;
 - a table of every node on the map (name, load, generation, net, top fuel).

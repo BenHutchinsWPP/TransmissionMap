@@ -29,6 +29,8 @@ export type ReadFailure = 'offline' | 'no-data';
 export type ReadOutcome = { ok: true; hour: HourData } | { ok: false; reason: ReadFailure };
 
 const TIMEOUT_MS = 60_000;
+// A release ends at each BA's own local midnight: Eastern BAs stop three hours before Pacific ones.
+const TAIL_MS = 3 * 3_600_000;
 const COMPRESSORS: Compressors = { ZSTD: (input: Uint8Array) => decompress(input) };
 // Hour-ending timestamps as epoch ms, not Date objects (a million of them per
 // interchange row group).
@@ -157,13 +159,13 @@ async function rowsAt(t: Table, at: number): Promise<Record<string, unknown>[]> 
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : null;
 
 // ─── Public ──────────────────────────────────────────────────────────────────
-/** The hours every table covers: [first, last] hour-ending, epoch ms. */
+/** The hours every table and every BA's time zone cover: [first, last] hour-ending, epoch ms. */
 export async function hourRange(): Promise<{ ok: true; first: number; last: number } | { ok: false; reason: ReadFailure }> {
   try {
     const tables = await Promise.all([open(OPS), open(PAIRS), open(FUELS)]);
     const span = (tbl: OpenTable) => [Math.min(...tbl.groups.map(g => g.lo)), Math.max(...tbl.groups.map(g => g.hi))];
     const [ops, pairs] = tables.map(span);
-    return { ok: true, first: ops[0], last: Math.min(ops[1], pairs[1]) };
+    return { ok: true, first: ops[0], last: Math.min(ops[1], pairs[1]) - TAIL_MS };
   } catch (e) {
     return { ok: false, reason: e instanceof Fail ? e.reason : 'offline' };
   }

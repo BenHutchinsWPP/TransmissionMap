@@ -18,7 +18,8 @@ vi.mock('./eia930-read.js', () => ({
 }));
 
 import { state } from '../state.js';
-import { setGridView, setGridNumbers, setGridGroup, ringSpec, RING_COLORS, gridShown, onGridPaint } from './grid-ops.js';
+import { on, emit } from '../state-bus.js';
+import { initGridOps, setGridView, setGridNumbers, setGridGroup, ringSpec, RING_COLORS, gridShown, onGridPaint } from './grid-ops.js';
 import { FUEL_LEGEND } from '../../src/colors/fuel.js';
 
 function fakeMap() {
@@ -94,6 +95,46 @@ describe('painting', () => {
     off();
     state.layerVisibility['ba-interchange'] = false;
   });
+  it('marks the nodes for the glyph and leaves the bubble opacity alone', async () => {
+    const m = fakeMap();
+    const setPaintProperty = vi.fn();
+    state.map = { ...m.map, getLayer: () => ({}), setPaintProperty } as unknown as typeof state.map;
+    state.layerVisibility['ba-interchange'] = true;
+    for (const glyph of ['disc', 'bubble']) {
+      setGridView(AT, 'ba', glyph);
+      await flush();
+      const marks = m.data.nodes.features.map(f => f.properties.disc);
+      expect(marks.length).toBeGreaterThan(0);
+      expect(new Set(marks)).toEqual(new Set([glyph === 'disc']));
+    }
+    expect(setPaintProperty).not.toHaveBeenCalled();
+    state.layerVisibility['ba-interchange'] = false;
+  });
+  it('writes the ties of GRID under its label in the western groupings, numbers on or off, and not by BA', async () => {
+    const pairs = [...fake.pairs];
+    fake.bas.set('GRID', { load: null, gen: 1300, net: 1265, fuels: {} });
+    fake.bas.set('AZPS', { load: 500, gen: 545, net: 45, fuels: {} });
+    fake.pairs.push({ ba: 'GRID', adj: 'BPAT', mw: 1310 }, { ba: 'AZPS', adj: 'GRID', mw: 45 }, { ba: 'GRID', adj: 'PNM', mw: 0.3 });
+    const m = fakeMap();
+    state.map = m.map as unknown as typeof state.map;
+    state.layerVisibility['ba-interchange'] = true;
+    const grid = async (group: string, numbers: boolean | null) => {
+      setGridView(AT, group, 'bubble', numbers);
+      await flush();
+      return m.data.nodes.features.find(f => f.properties.id === 'GRID')!.properties;
+    };
+    try {
+      expect(await grid('zone', null)).toMatchObject({ early: true, detail: '→ Pacific\nNorthwest\n1,310 MW\n← Arizona\n45 MW' });
+      expect((await grid('wecc', null)).detail).toBe('→ A40: NW\n1,310 MW\n← A14: APS\n45 MW');
+      expect((await grid('zone', true)).detail).toBe('L –\nG 1,300\nEXP 1,265\n→ Pacific\nNorthwest\n1,310 MW\n← Arizona\n45 MW');
+      expect(await grid('ba', false)).toMatchObject({ early: false, detail: '' });
+    } finally {
+      fake.pairs.splice(0, Infinity, ...pairs);
+      fake.bas.delete('GRID');
+      fake.bas.delete('AZPS');
+      state.layerVisibility['ba-interchange'] = false;
+    }
+  });
   it('setGridNumbers sets state and repaints', async () => {
     const m = await paintWith(true);
     setGridNumbers(false);
@@ -128,5 +169,128 @@ describe('setGridGroup', () => {
     setGridGroup('ba');
     expect(remove).toHaveBeenCalledTimes(1);
     state.popup = null;
+  });
+});
+
+describe('playback', () => {
+  // The only initGridOps() call in this file: it subscribes to the shared bus.
+  it('stops when a view is applied, and leaves the link to that view', async () => {
+    document.body.innerHTML = `<div id="gridOpsTimebar" hidden><button type="button" data-gridops="play"></button>
+      <input type="date"><input type="range" min="0" max="23"></div>`;
+    const play = document.querySelector<HTMLButtonElement>('[data-gridops=play]')!;
+    state.map = fakeMap().map as unknown as typeof state.map;
+    state.mapReady = true;
+    state.layerVisibility['ba-interchange'] = true;
+    state.gridHour = AT - 5 * HOUR;
+    initGridOps();
+    await flush();
+    play.click();
+    await vi.waitFor(() => expect(state.gridHour).toBe(AT - 4 * HOUR));
+    expect(play.textContent).toBe('❚❚');
+
+    const wrote = vi.fn();
+    on('url:write', wrote);
+    state.gridHour = AT - 5 * HOUR;
+    emit('view:applied');
+    await new Promise(r => setTimeout(r, 1100));   // more than one playback step
+    expect.soft(state.gridHour).toBe(AT - 5 * HOUR);
+    expect.soft(play.textContent).toBe('▶');
+    expect.soft(wrote).not.toHaveBeenCalled();
+
+    // Pressing pause still commits the hour once.
+    play.click();
+    await vi.waitFor(() => expect(state.gridHour).toBe(AT - 4 * HOUR));
+    play.click();
+    expect(play.textContent).toBe('▶');
+    expect(wrote).toHaveBeenCalledTimes(1);
+    state.layerVisibility['ba-interchange'] = false;
+  });
+});
+
+describe('WECC region shading', () => {
+  type Zones = { features: { properties: { zone: string; on: boolean } }[] };
+  const square = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { zone: 'NW' }, geometry: { type: 'Polygon', coordinates: [] } }] };
+  // A fresh controller per test, its shape file answered by `shapes`.
+  async function setUp(shapes: () => Promise<unknown>) {
+    vi.resetModules();
+    vi.doMock('../../src/registry/wecc-zones.json', shapes);
+    const g = await import('./grid-ops.js');
+    const { state } = await import('../state.js');
+    const m = fakeMap();
+    const vis: Record<string, string> = {};
+    const setData = vi.fn<(d: Zones) => void>();
+    const zonesSrc = { setData };
+    state.map = {
+      ...m.map,
+      getSource: (id: string) => id === 'ba-interchange-zones' ? zonesSrc : m.map.getSource(id),
+      getLayer: (id: string) => id.startsWith('bai-zone') ? {} : undefined,
+      setLayoutProperty: (id: string, _p: string, v: string) => { vis[id] = v; },
+    } as unknown as typeof state.map;
+    state.layerVisibility['ba-interchange'] = true;
+    const show = async (group: string) => { g.setGridView(AT, group, 'bubble'); await vi.dynamicImportSettled(); await flush(); };
+    return { g, state, m, vis, setData, show };
+  }
+  const answer = async () => ({ default: square });
+  const hidden = { 'bai-zones': 'none', 'bai-zone-lines': 'none' };
+  const visible = { 'bai-zones': 'visible', 'bai-zone-lines': 'visible' };
+
+  it('shows only in the WECC region grouping, and not once the layer is off', async () => {
+    const { state, vis, setData, show } = await setUp(answer);
+    for (const group of ['ba', 'region', 'interconnect', 'wecc']) {
+      await show(group);
+      expect(vis, group).toEqual(hidden);
+    }
+    expect(setData).not.toHaveBeenCalled();
+    await show('zone');
+    expect(vis).toEqual(visible);
+    expect(setData).toHaveBeenCalled();
+    state.layerVisibility['ba-interchange'] = false;
+    await show('zone');
+    expect(vis).toEqual(hidden);
+  });
+
+  it('draws nothing when the shapes land after the layer is switched off', async () => {
+    let land!: () => void;
+    const gate = new Promise<void>(r => { land = r; });
+    const { g, state, vis, setData, show } = await setUp(async () => { await gate; return { default: square }; });
+    await show('zone');
+    state.layerVisibility['ba-interchange'] = false;
+    g.setGridView(AT, 'zone', 'bubble');
+    land();
+    await vi.dynamicImportSettled();
+    await flush();
+    expect(setData).not.toHaveBeenCalled();
+    expect(vis).toEqual(hidden);
+  });
+
+  it('keeps the bubbles when the shapes fail to load, and tries again at the next paint', async () => {
+    let fail = true;
+    const { m, setData, show } = await setUp(async () => {
+      if (fail) { fail = false; throw new Error('offline'); }
+      return { default: square };
+    });
+    let diagnostics = 0;
+    const count = () => { diagnostics++; };
+    window.addEventListener('tm:diagerror', count);
+    await show('zone');
+    await vi.waitFor(() => expect(diagnostics).toBeGreaterThan(0));
+    window.removeEventListener('tm:diagerror', count);
+    expect(diagnostics).toBe(1);
+    expect(m.data.nodes.features.length).toBeGreaterThan(0);
+    await show('zone');
+    expect(setData).toHaveBeenCalled();
+  });
+
+  it('sets the shading once for hour after hour, and a selection redraws it without a paint', async () => {
+    const { g, setData, show } = await setUp(answer);
+    await show('zone');
+    await show('zone');
+    expect(setData).toHaveBeenCalledTimes(1);
+    const painted = vi.fn();
+    g.onGridPaint(painted);
+    g.setGridSelection('Z-NW');
+    expect(setData).toHaveBeenCalledTimes(2);
+    expect(setData.mock.lastCall![0].features[0].properties.on).toBe(true);
+    expect(painted).not.toHaveBeenCalled();
   });
 });

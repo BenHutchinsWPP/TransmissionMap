@@ -16,23 +16,34 @@
 //       hour bar and the row's selects commit with `url:write`; a grouping
 //       change closes the open popup, which names a node of the old grouping. Playback moves
 //       the hour without writing the link and commits once when it stops, so
-//       an animation is one undo step, not hundreds.
+//       an animation is one undo step, not hundreds; an applied view (Undo,
+//       Reset, a story) stops it with no commit, so Redo stays available.
 // Glyphs: "bubble" — a circle sized by max(load, generation) against the
 //       largest in its interconnection, solid dark when the BA exports (net
 //       interchange ≥ 0), white when it imports; the label (code / L / G / EXP
-//       or IMP) sits beside the circle, so it reads at any size. "disc" — the generation's fuel mix as a pie
+//       or IMP) sits beside the circle, so it reads at any size. GRID, drawn
+//       apart in the western groupings, has its label at its right, its ties
+//       in words under its name (tieLines) at every zoom, with numbers off too. "disc" — the generation's fuel mix as a pie
 //       (the fuel legend's colours) inside a dashed ring sized by load, drawn
 //       per hour into map images `bai-pie-<id>`; the bubble circle stays as
-//       the click target, transparent.
+//       the click target, transparent by the nodes' `disc` property (the layer's
+//       paint reads it, so an opacity override holds at every hour).
 // Rings: a node with a generation ÷ load ratio (`cover`) gets a canvas ring image
 //       `bai-ring-<id>` just outside its bubble or disc: full dark blue when
 //       generation covers load, else an orange arc of that fraction over a grey
 //       track (ringSpec decides; no ring for external nodes or no ratio).
 // Paint listeners: gridShown() is the hour last painted (null when nothing is
 //       shown); onGridPaint(cb) calls cb at the end of every paint, and with
-//       null when the layer is cleared (the Grid Ops drawer tab renders from it).
-// Deps: state, state-bus (on 'layer:visibility', 'lang:changed'; emit
-//       'url:write'), i18n (t, getLocale), src/colors/fuel.ts, ba-graph.ts;
+//       null when the layer is cleared (the Grid Ops drawer tab and the legend
+//       key render from it).
+// Shading: in the WECC region grouping ("zone") the source
+//       `ba-interchange-zones` holds the region shapes (src/registry/
+//       wecc-zones.json, imported on first use) coloured by ba-graph.ts
+//       zoneShading; `bai-zones` and `bai-zone-lines` are hidden otherwise, so
+//       their credit leaves the map too. setGridSelection(id) outlines a node.
+// Deps: state, state-bus (on 'layer:visibility', 'view:applied', 'lang:changed'; emit
+//       'url:write'), diag-log.ts, i18n (t, getLocale), src/colors/fuel.ts, ba-graph.ts,
+//       layers/layer-plan.ts (setMapLayerVisibility);
 //       eia930-read.ts dynamically; map-input.ts (onMapTap on bai-bubbles) +
 //       popup.ts (toolOwnsTap) + ui/grid-ops-open.ts: a bubble tap opens the
 //       drawer's Grid Ops tab on that node unless a tool owns the tap.
@@ -41,9 +52,11 @@
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { state } from '../state.js';
 import { on, emit } from '../state-bus.js';
+import { recordDiagEvent } from '../diag-log.js';
 import { t, getLocale } from '../../src/i18n/index.js';
 import { FUEL_LEGEND } from '../../src/colors/fuel.js';
-import { buildHour, arrowAt, sizeScale, numbersShown, GROUP_BYS, GRID_GLYPHS, type GroupBy, type GridGlyph, type HourData, type NodeProps } from './ba-graph.js';
+import { buildHour, tieLines, arrowAt, sizeScale, numbersShown, zoneShading, GROUP_BYS, GRID_GLYPHS, type GroupBy, type GridGlyph, type HourData, type NodeProps, type Tie, type ZoneNode, type ZoneShapes } from './ba-graph.js';
+import { setMapLayerVisibility } from '../layers/layer-plan.js';
 import type { ReadOutcome } from './eia930-read.js';
 import { onMapTap } from '../map-input.js';
 import { toolOwnsTap } from '../popup.js';
@@ -52,6 +65,8 @@ import { openGridOps } from '../ui/grid-ops-open.js';
 export const GRID_LAYER = "ba-interchange";
 export const GRID_NODES_SRC = "ba-interchange-nodes";
 export const GRID_EDGES_SRC = "ba-interchange-edges";
+export const GRID_ZONES_SRC = "ba-interchange-zones";
+const ZONE_LAYERS = ["bai-zones", "bai-zone-lines"];
 
 const HOUR = 3_600_000;
 const PLAY_MS = 900;
@@ -106,6 +121,7 @@ export function setGridView(hour: number | null, group: string, glyph: string, n
   state.gridGroup = (GROUP_BYS as readonly string[]).includes(group) ? group as GroupBy : "ba";
   state.gridGlyph = (GRID_GLYPHS as readonly string[]).includes(glyph) ? glyph as GridGlyph : "bubble";
   if (numbers !== undefined) state.gridNumbers = typeof numbers === "boolean" ? numbers : null;
+  syncZones();
   if (isVisible()) void showHour();
 }
 
@@ -124,11 +140,56 @@ export function setGridGroup(group: string) {
 }
 export function setGridGlyph(glyph: string) { setGridView(state.gridHour, state.gridGroup, glyph); emit('url:write'); }
 
+// ─── Region shading ──────────────────────────────────────────────────────────
+let shapes: ZoneShapes | null = null;
+let shapesLoading: Promise<void> | null = null;
+let selectedNode: string | null = null;
+let zonesDrawn: { src: GeoJSONSource; key: string } | null = null;
+
+/** A painted hour's nodes with their member codes. */
+export const zoneNodes = (s: GridShown | null): ZoneNode[] =>
+  (s?.nodes ?? []).map(n => ({ id: n.properties.id, members: JSON.parse(n.properties.members) as string[] }));
+
+/** Outline the node `id` on the shading; null for none. */
+export function setGridSelection(id: string | null) {
+  selectedNode = id;
+  syncZones();
+}
+
+function loadShapes() {
+  shapesLoading ??= import('../../src/registry/wecc-zones.json').then(
+    m => { shapes = m.default as unknown as ZoneShapes; syncZones(); },
+    err => { shapesLoading = null; recordDiagEvent('layer', `${GRID_LAYER}: ${err}`); },
+  );
+}
+
+function syncZones() {
+  const map = state.map;
+  const src = map?.getSource(GRID_ZONES_SRC) as GeoJSONSource | undefined;
+  if (!map || !src) return;
+  const show = isVisible() && state.gridGroup === "zone";
+  for (const id of ZONE_LAYERS) if (map.getLayer(id)) setMapLayerVisibility(map, id, show ? "visible" : "none");
+  if (!show) return;
+  if (!shapes) { loadShapes(); return; }
+  const features = zoneShading(shapes, zoneNodes(lastShown), selectedNode);
+  const key = JSON.stringify(features.map(f => f.properties));
+  if (zonesDrawn?.src === src && zonesDrawn.key === key) return;
+  zonesDrawn = { src, key };
+  src.setData({ type: "FeatureCollection", features });
+}
+
 // ─── Loading and painting ────────────────────────────────────────────────────
 async function showHour() {
   const my = ++seq;
   setStatus(t('gridOps.loading'));
-  const r = await reader();
+  let r: Awaited<ReturnType<typeof reader>>;
+  try {
+    r = await reader();
+  } catch (err) {
+    recordDiagEvent('layer', `${GRID_LAYER}: ${err}`);
+    if (my === seq) setStatus(t('gridOps.offline'));
+    return;
+  }
   if (!range) {
     const span = await r.hourRange();
     if (my !== seq) return;
@@ -168,6 +229,7 @@ function paint(hour: HourData | null) {
     edgesSrc.setData({ type: "FeatureCollection", features: [] });
     for (const id of [...pieIds, ...ringIds]) if (map.hasImage(id)) map.removeImage(id);
     pieIds = new Set(); ringIds = new Set();
+    syncZones();
     notifyPaint();
     return;
   }
@@ -181,11 +243,15 @@ function paint(hour: HourData | null) {
     const k = sizeScale(f.properties.id, state.gridGroup);
     top.set(k, Math.max(top.get(k) ?? 0, f.properties.size));
   }
+  const tags = new Map(nodes.features.map(f => [f.properties.id, f.properties.tag]));
   const features = nodes.features.map(f => {
     const p = f.properties;
     const exp = p.net != null && p.net >= 0;
     const net = p.net == null ? "" : t(exp ? 'gridOps.expShort' : 'gridOps.impShort', { mw: fmt(Math.abs(p.net)) });
-    const lines = disc || p.kind === "external" ? [net] : [t('gridOps.loadShort', { mw: fmt(p.load) }), t('gridOps.genShort', { mw: fmt(p.gen) }), net];
+    const load = t('gridOps.loadShort', { mw: fmt(p.load) });
+    const lines = disc || p.kind === "external" ? [net] : [load, t('gridOps.genShort', { mw: fmt(p.gen) }), net];
+    // A node drawn apart has its ties in words, at every zoom.
+    const ties = p.offArea ? tieLines(JSON.parse(p.ties) as Tie[], id => tags.get(id) ?? id, fmt) : [];
     const scaleTop = top.get(sizeScale(p.id, state.gridGroup)) ?? 0;
     const r = p.kind === "external" ? R_MIN : Math.max(R_MIN, radius(p.size, scaleTop));
     let pie = "", ring = "";
@@ -193,7 +259,7 @@ function paint(hour: HourData | null) {
     if (disc && p.kind === "ba") { pie = "bai-pie-" + p.id; ringR = drawPie(map, pie, p, scaleTop) + 2.5; pies.add(pie); }
     const spec = p.kind === "external" ? null : ringSpec(p.cover);
     if (spec) { ring = "bai-ring-" + p.id; drawRing(map, ring, ringR, spec); rings.add(ring); }
-    return { ...f, properties: { ...p, at: hour.at, exp, pie, ring, r, early: state.gridNumbers === true, detail: numbers ? lines.filter(Boolean).join("\n") : "" } };
+    return { ...f, properties: { ...p, at: hour.at, exp, disc, pie, ring, r, early: state.gridNumbers === true || ties.length > 0, detail: [...(numbers ? lines.filter(Boolean) : []), ...ties].join("\n") } };
   });
   for (const id of pieIds) if (!pies.has(id) && map.hasImage(id)) map.removeImage(id);
   for (const id of ringIds) if (!rings.has(id) && map.hasImage(id)) map.removeImage(id);
@@ -213,11 +279,7 @@ function paint(hour: HourData | null) {
       ];
     }),
   });
-  const bubbleOpacity = disc ? 0 : 1;
-  if (map.getLayer("bai-bubbles")) {
-    map.setPaintProperty("bai-bubbles", "circle-opacity", bubbleOpacity);
-    map.setPaintProperty("bai-bubbles", "circle-stroke-opacity", bubbleOpacity);
-  }
+  syncZones();
   notifyPaint();
 }
 
@@ -359,13 +421,18 @@ function step(dir: 1 | -1) {
   if (at != null) goTo(at + dir * HOUR, true);
 }
 
-function stopPlayback() {
-  if (!playing) return;
+/** Stop the animation without writing the link; true when it was playing. */
+function haltPlayback(): boolean {
+  if (!playing) return false;
   playing = false;
   if (playTimer) clearTimeout(playTimer);
   playTimer = null;
   renderBar();
-  emit('url:write');
+  return true;
+}
+
+function stopPlayback() {
+  if (haltPlayback()) emit('url:write');
 }
 
 function startPlayback() {
@@ -409,6 +476,7 @@ function wireBar() {
 
 // ─── Wiring ──────────────────────────────────────────────────────────────────
 function sync() {
+  syncZones();
   renderBar();
   if (isVisible()) void showHour();
   else { stopPlayback(); seq++; paint(null); }
@@ -417,6 +485,7 @@ function sync() {
 export function initGridOps() {
   wireBar();
   on('layer:visibility', ({ id }) => { if (id === GRID_LAYER) sync(); });
+  on('view:applied', haltPlayback);
   on('lang:changed', () => { renderBar(); if (shown) paint(shown); });
   onMapTap('bai-bubbles', (e, f) => {
     if (toolOwnsTap(e)) return;

@@ -16,26 +16,24 @@ The upstream NETGENMWH / NETGENRNG net-generation columns are an undated
 snapshot, so they are dropped here rather than served.
 """
 from __future__ import annotations
-import json
 import os
 import sys
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
 from shapely.ops import unary_union
 
+from arcgis_table import Layer
 from geo_common import assign_color_index, write_shp_csv
 
 RAW_DIR  = Path("data/raw/eia-ba")
 BUILD    = Path("data/build")
 GEOJSON_FILE = RAW_DIR / "balancing_authorities.geojson"
 
-ARCGIS_QUERY_BASE = (
+ARCGIS_LAYER_URL = (
     "https://services5.arcgis.com/bsqU0jSPAuI04L89/arcgis/rest/services/"
-    "Balancing_Authorities/FeatureServer/0/query"
+    "Balancing_Authorities/FeatureServer/0"
 )
 
 # ── helpers ────────────────────────────────────────────────────────────────────
@@ -87,51 +85,10 @@ def _clean_geometry(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 
 # ── ArcGIS download ────────────────────────────────────────────────────────────
 
-def download_arcgis_geojson(url_base: str, out_path: Path) -> None:
-    """Download paginated ArcGIS FeatureServer query → merged FeatureCollection."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-
-    all_features = []
-    result_offset = 0
-
-    while True:
-        params = {
-            "where": "1=1",
-            "outFields": "*",
-            "outSR": "4326",
-            "f": "geojson",
-            "resultOffset": result_offset,
-            "resultRecordCount": 2000,
-        }
-
-        url = f"{url_base}?{urllib.parse.urlencode(params)}"
-        print(f"  Fetching {result_offset}...", flush=True)
-
-        with urllib.request.urlopen(url, timeout=30) as response:
-            data = json.loads(response.read().decode())
-
-        features = data.get("features", [])
-        if not features:
-            break
-
-        all_features.extend(features)
-
-        # Stop if transfer limit not exceeded
-        if not data.get("exceededTransferLimit", False):
-            break
-
-        result_offset += len(features)
-
-    # Write merged FeatureCollection
-    out_geojson = {
-        "type": "FeatureCollection",
-        "features": all_features,
-    }
-
-    with open(out_path, "w") as f:
-        json.dump(out_geojson, f, indent=2)
-
-    print(f"  Downloaded {len(all_features)} features to {out_path}")
+def download_arcgis_geojson(layer_url: str, out_path: Path) -> None:
+    """The whole ArcGIS layer → one FeatureCollection file."""
+    fc = Layer(layer_url).geojson(out_path, indent=2)
+    print(f"  Downloaded {len(fc['features'])} features to {out_path}")
 
 
 # ── Main ────────────────────────────────────────────────────────────────────────
@@ -143,7 +100,7 @@ def main():
     # Auto-download if missing
     if not GEOJSON_FILE.exists():
         print("=== Downloading EIA Balancing Authorities ===")
-        download_arcgis_geojson(ARCGIS_QUERY_BASE, GEOJSON_FILE)
+        download_arcgis_geojson(ARCGIS_LAYER_URL, GEOJSON_FILE)
 
     # Read the GeoJSON
     print("\n=== Processing Balancing Authorities ===")

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   shown: null as GridShown | null,
   listeners: new Set<(s: GridShown | null) => void>(),
   setGridGroup: vi.fn(),
+  setGridSelection: vi.fn(),
   syncPanel: vi.fn(),
   tapOpen: null as null | ((id: string | null, from?: unknown) => Promise<void>),
   taps: [] as { layer: string; fn: (e: unknown, f: { properties: Record<string, unknown> }[]) => void }[],
@@ -25,6 +26,7 @@ vi.mock('../grid-ops/grid-ops.js', async (orig) => ({
   gridShown: () => mocks.shown,
   onGridPaint: (cb: (s: GridShown | null) => void) => { mocks.listeners.add(cb); return () => { mocks.listeners.delete(cb); }; },
   setGridGroup: mocks.setGridGroup,
+  setGridSelection: mocks.setGridSelection,
 }));
 vi.mock('./panel-mirror.js', async (orig) => ({
   ...(await orig<typeof import('./panel-mirror.js')>()),
@@ -49,6 +51,8 @@ const { state } = await import('../state.js');
 const { emit } = await import('../state-bus.js');
 const { loadDictionary, setLocale } = await import('../../src/i18n/index.js');
 const go = await import('./ui-grid-ops.js');
+// Listeners the imports themselves registered (the legend's key).
+const standing = mocks.listeners.size;
 const { gopsPanel, gopsOpen, closeGops } = await import('./drawer-test-names.js');
 
 const AT = Date.UTC(2026, 9, 30, 18);
@@ -126,6 +130,60 @@ describe('the node view', () => {
     go.openGridOps('X');
     expect(gopsPanel().querySelector('img')).toBeNull();
     expect(text('.gops-name')).toContain('<img');
+  });
+});
+
+describe('WECC regions', () => {
+  const AZ = node('Z-AZ', {
+    name: 'Arizona · Southwest', short: 'Arizona', tag: 'Arizona',
+    ties: JSON.stringify([{ with: 'Z-CAL', mw: 1000 }, { with: 'Z-PNM', mw: -20 }]),
+  });
+  const CAL = node('Z-CAL', { name: 'CAL · California (CAISO, BANC, TID)', short: 'CAL', tag: 'CAL', load: 18000 });
+
+  it('shows names, never ids, in the header, the ties and the table', () => {
+    mocks.shown = { at: AT, group: 'zone', nodes: [AZ, CAL] };
+    go.openGridOps('Z-AZ');
+    expect(text('.gops-name')).toBe('Arizona · Southwest');
+    // Z-PNM is not on the map this hour: its label still stands in for the id.
+    expect([...gopsPanel().querySelectorAll('.gops-tie')].map(li => li.textContent)).toEqual(['Arizona → CAL 1,000 MW', 'PNM → Arizona 20 MW']);
+    expect(gopsPanel().textContent).not.toContain('Z-');
+  });
+});
+
+describe('the member list', () => {
+  const list = () => [...gopsPanel().querySelectorAll('.gops-member')].map(li => li.textContent);
+  const members = (...codes: string[]) => JSON.stringify(codes);
+  const show = (group: GridShown['group'], n: PaintedNode) => {
+    mocks.shown = { at: AT, group, nodes: [n] };
+    go.openGridOps(n.properties.id);
+  };
+
+  it('names each BA of the node, before and after SWPW takes over', () => {
+    show('zone', node('Z-ROCK', { members: members('PSCO', 'WACM') }));
+    expect(text('.gops')).toContain('Balancing authorities');
+    expect(list()).toEqual([
+      'PSCO  Public Service Co of Colorado',
+      'WACM  WAPA Rocky Mountain Region',
+    ]);
+    show('zone', node('Z-ROCK', { members: members('SWPW') }));
+    expect(list().map(l => l!.split('  ')[0])).toEqual(['SWPW']);
+  });
+
+  it('lists them by WECC area and EIA region too, not by BA or interconnection', () => {
+    for (const group of ['wecc', 'region', 'ba', 'interconnect'] as const) {
+      show(group, node('X', { members: members('BPAT') }));
+      expect(list().length, group).toBe(group === 'wecc' || group === 'region' ? 1 : 0);
+    }
+  });
+
+  it('outlines the node shown, and nothing for a node off the map or a closed tab', () => {
+    show('zone', node('Z-AZ'));
+    expect(mocks.setGridSelection).toHaveBeenLastCalledWith('Z-AZ');
+    paint({ at: AT, group: 'zone', nodes: [node('Z-PNM')] });
+    expect(mocks.setGridSelection).toHaveBeenLastCalledWith(null);
+    paint({ at: AT, group: 'zone', nodes: [node('Z-AZ')] });
+    closeGops();
+    expect(mocks.setGridSelection).toHaveBeenLastCalledWith(null);
   });
 });
 
@@ -215,7 +273,7 @@ describe('repaints', () => {
     go.openGridOps('A40');
     paint(null);
     expect(gopsOpen()).toBe(false);
-    expect(mocks.listeners.size).toBe(0);
+    expect(mocks.listeners.size).toBe(standing);
   });
 
   it('follows the language', async () => {

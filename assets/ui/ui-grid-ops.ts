@@ -8,7 +8,9 @@
 //       eases the map to it above the drawer. "Inside the area" (a group of
 //       ≥ 2 BAs) switches the grouping to BAs (one `url:write` through
 //       setGridGroup), fits the members and, on the next paint without the
-//       group, selects the member with the largest load.
+//       group, selects the member with the largest load. In the WECC and EIA
+//       region groupings a node lists its BAs; the node shown is outlined on the
+//       map's region shading (setGridSelection).
 //       It renders from grid-ops.ts's gridShown() and again on every paint
 //       (playback included), keeping focus on the element with the same
 //       data-id; it follows lang:changed and closes when the layer is switched
@@ -16,8 +18,8 @@
 //       only. DOM is built as text (createElement + textContent; lint-enforced).
 // Opened only through grid-ops-open.ts (a bubble tap).
 // Deps: utils/utils-dom.ts (h), drawer.ts (panel, openPane, closePane, drawerPadding),
-//       grid-ops/grid-ops.ts (gridShown, onGridPaint, setGridGroup, GRID_LAYER),
-//       grid-ops/ba-graph.ts (BAS, Tie), panel-mirror.ts (syncPanel), state.ts,
+//       grid-ops/grid-ops.ts (gridShown, onGridPaint, setGridGroup, setGridSelection, GRID_LAYER),
+//       grid-ops/ba-graph.ts (BAS, Tie, nodeLabel), panel-mirror.ts (syncPanel), state.ts,
 //       state-bus.ts (on: lang:changed, layer:visibility), src/colors/fuel.ts
 //       (FUEL_LEGEND), i18n (t, getLocale), undo.ts (asOwnStep: Inside the area
 //       is its own undo step), ui-grid-ops.css.
@@ -27,8 +29,8 @@ import { on } from '../state-bus.js';
 import { t, getLocale } from '../../src/i18n/index.js';
 import { h } from '../utils/utils-dom.js';
 import { FUEL_LEGEND } from '../../src/colors/fuel.js';
-import { BAS, type Tie } from '../grid-ops/ba-graph.js';
-import { gridShown, onGridPaint, setGridGroup, GRID_LAYER, type GridShown, type PaintedNode } from '../grid-ops/grid-ops.js';
+import { BAS, nodeLabel, type Tie } from '../grid-ops/ba-graph.js';
+import { gridShown, onGridPaint, setGridGroup, setGridSelection, GRID_LAYER, type GridShown, type PaintedNode } from '../grid-ops/grid-ops.js';
 import { panel, openPane, closePane, drawerPadding } from './drawer.js';
 import { syncPanel } from './panel-mirror.js';
 import { asOwnStep } from '../undo.js';
@@ -36,6 +38,8 @@ import './ui-grid-ops.css';
 
 const FUEL_LABEL = new Map(FUEL_LEGEND.map(f => [f.id, f.label]));
 const BA_AT = new Map(BAS.map(b => [b.code, [b.lon, b.lat] as [number, number]]));
+const BA_NAME = new Map(BAS.map(b => [b.code, b.name]));
+const LISTS_MEMBERS = new Set(['zone', 'wecc', 'region']);
 
 let selected: string | null = null;
 let pendingArea: string | null = null;      // "Inside the area": the group left behind…
@@ -79,6 +83,7 @@ function drop() {
   unsub?.();
   unsub = null;
   selected = null; pendingArea = null; pendingMembers = null;
+  setGridSelection(null);
   panel('gops').replaceChildren();
 }
 
@@ -109,11 +114,11 @@ function render() {
   const focusId = active && host.contains(active) ? active.dataset.id ?? null : null;
   const root = h('div', 'gops');
   const s = gridShown();
+  const node = s?.nodes.find(n => n.properties.id === selected) ?? null;
   if (!s) {
     root.append(h('p', 'gops-msg', t('gridOps.noData')));
     actions(root, null);
   } else {
-    const node = s.nodes.find(n => n.properties.id === selected) ?? null;
     if (node) nodeView(root, node, s);
     else root.append(h('p', 'gops-msg', t('gridOps.pickNode')));
     actions(root, node);
@@ -124,13 +129,18 @@ function render() {
     const back = [...host.querySelectorAll<HTMLElement>('[data-id]')].find(e => e.dataset.id === focusId);
     back?.focus({ preventScroll: true });
   }
+  setGridSelection(node?.properties.id ?? null);
 }
+
+/** "Name (id)"; a zone's id is internal, so its name stands alone. */
+const heading = (p: PaintedNode['properties']) =>
+  p.name && p.name !== p.id && nodeLabel(p.id) === p.id ? `${p.name} (${p.id})` : p.name || nodeLabel(p.id);
 
 function nodeView(root: HTMLElement, node: PaintedNode, s: GridShown) {
   const p = node.properties;
   const head = h('div', 'gops-head');
   root.append(head);
-  head.append(h('h3', 'gops-name', p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id));
+  head.append(h('h3', 'gops-name', heading(p)));
   head.append(h('p', 'gops-hour', hourText(s.at)));
 
   const figs = h('div', 'gops-figs');
@@ -146,6 +156,14 @@ function nodeView(root: HTMLElement, node: PaintedNode, s: GridShown) {
   fig(t('gridOps.gen'), mwText(p.gen));
   fig(t(p.net != null && p.net < 0 ? 'gridOps.netImport' : 'gridOps.netExport'), mwText(p.net == null ? null : Math.abs(p.net)));
 
+  const members = LISTS_MEMBERS.has(s.group) ? parseList<string>(p.members) : [];
+  if (members.length) {
+    root.append(h('h4', 'gops-sub', t('gridOps.members')));
+    const list = h('ul', 'gops-members');
+    root.append(list);
+    for (const code of members) list.append(h('li', 'gops-member', `${code}  ${BA_NAME.get(code) ?? code}`));
+  }
+
   root.append(h('h4', 'gops-sub', t('gridOps.ties')));
   const ties = parseList<Tie>(p.ties).filter(x => x && typeof x.with === 'string' && typeof x.mw === 'number' && Math.round(x.mw) !== 0);
   if (!ties.length) root.append(h('p', 'gops-msg', t('gridOps.noTies')));
@@ -156,7 +174,7 @@ function nodeView(root: HTMLElement, node: PaintedNode, s: GridShown) {
     const list = h('ul', 'gops-ties');
     root.append(list);
     for (const x of ties) {
-      const other = shortOf.get(x.with) ?? x.with;
+      const other = shortOf.get(x.with) ?? nodeLabel(x.with);
       const [from, to] = x.mw > 0 ? [me, other] : [other, me];
       const li = h('li', 'gops-tie');
       list.append(li);
@@ -214,7 +232,7 @@ function table(root: HTMLElement, s: GridShown) {
     body.append(tr);
     const th = h('th');
     tr.append(th);
-    const name = h('button', 'gops-pick', p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id);
+    const name = h('button', 'gops-pick', heading(p));
     th.append(name);
     name.type = 'button';
     name.dataset.id = `row:${p.id}`;
