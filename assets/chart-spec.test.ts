@@ -39,6 +39,14 @@ describe('validateChart', () => {
     ['a unit that is not a string', { ...GOOD, unit: 5 }, /unit/],
   ])('refuses %s', (_, v, re) => { expect(reason(v)).toMatch(re); });
 
+  it('quotes a short unknown key whole, and only the start of a long one', () => {
+    const rest = ' is not a chart key (type, title, categories, series, unit, xLabel, colors)';
+    expect(reason({ ...GOOD, html: '<b>' })).toBe(`"html"${rest}`);
+    const long = reason({ ...GOOD, ['k'.repeat(100_000)]: 1 });
+    expect(long.length).toBeLessThan(300);
+    expect(long).toMatch(/^"k+…" is not a chart key/);
+  });
+
   it('clips long labels and titles, and copies the arrays', () => {
     const values = [1, 2];
     const r = validateChart({ ...GOOD, title: 't'.repeat(500), categories: ['c'.repeat(200), 'b'], series: [{ name: 'n'.repeat(200), values }] });
@@ -79,9 +87,9 @@ describe('chartCsv', () => {
     expect(lines[1]).toBe(`"'=HYPERLINK(""x"")",1,0`);
     expect(lines[2]).toBe("'+1,2,0");
     expect(lines[3]).toBe("'@a,3,0");
-    expect(lines[4]).toBe("'-2,-4,0");
+    expect(lines[4]).toBe('-2,-4,0');
     expect(lines[5]).toBe('"Gas, ""lean""",5,0');
-    expect(lines.slice(1, 6).every(l => !/^[=+@-]/.test(l))).toBe(true);
+    expect(lines.slice(1, 4).every(l => !/^[=+@-]/.test(l))).toBe(true);
   });
 
   it('ends with the title (and unit) and the layer credit', () => {

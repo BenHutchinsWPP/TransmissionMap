@@ -21,10 +21,13 @@ import { build as buildTimeline } from './timeline.js';
 import { build as buildCompare } from './compare-regions.js';
 import { build as buildDistribution } from './distribution.js';
 import { layoutWidth, wrap, compact, uniqueLabels } from './common.js';
-import { showTemplate, validateTemplateArgs, summarise, templatesFor, monthly } from '../show-template.js';
+import { showTemplate, summarise, monthly } from '../show-template.js';
+import { validateTemplateArgs } from '../template-accepts.js';
+import { templatesFor } from '../catalogue.js';
 import { LAYERS } from '../../../src/registry/index.js';
 import { validateVegaLite, MAX_SPEC_BYTES } from '../../vega-spec.js';
 import { rolesOf } from '../../../src/registry/field-roles.js';
+import { FIELD_SCHEMA } from '../../../src/registry/field-schema.js';
 import { facet } from '../../../src/colors/facets.js';
 import { state } from '../../state.js';
 import type { TemplatePayload } from '../payload.js';
@@ -567,6 +570,26 @@ describe('compare-regions and distribution over every layer they fit', () => {
     expect(len.calls[0][2].vconcat[0].layer[0].params).toBeUndefined();
   });
 
+  it('distribution: the title names the binned field and its unit; the summary\'s quantiles have 2 decimals; the Table words its bins', async () => {
+    m.shape.mockResolvedValueOnce({ ok: true, result: {
+      layerId: 'eia-generators', scope: 'area', by: [], measure: 'nameplate_mw', unit: 'MW',
+      bins: { field: 'nameplate_mw', scale: 'log', edges: [0, 10, 100], stats: { n: 6, p10: 1.234, median: 8.555, p90: 88.888 } },
+      rows: [{ bin: 0, lo: 0, hi: 10, count: 4, sum: 20 }, { bin: 1, lo: 10, hi: 100, count: 2, sum: 90 }],
+      totals: { count: 6, sum: 110 }, complete: true, truncated: false, precision: 'full geometry',
+    } });
+    const { r, calls } = await render({ template: 'distribution', layer: 'eia-generators', measure: 'nameplate_mw' });
+    expect(calls[0][1]).toBe('EIA Power Plants: distribution of Nameplate (MW)');
+    expect(r.ok && r.result.summary.stats).toEqual({ n: 6, p10: 1.23, median: 8.56, p90: 88.89 });
+    const { table } = calls[0][4] as unknown as { table: { rows: Spec[] } };
+    expect(table.rows.map(x => x.bin)).toEqual(['0–10 MW', '10–100 MW']);
+  });
+
+  it('timeline by month: the card\'s Table names the months', async () => {
+    const { calls } = await render({ template: 'timeline', layer: 'dc-moratoriums' });
+    const { table } = calls[0][4] as unknown as { table: { rows: Spec[] } };
+    expect(table.rows.slice(0, 3).map(x => x.last_event)).toEqual(['Jan 2024', 'Feb 2024', 'Mar 2024']);
+  });
+
   it('timeline over a date field spanning ≤ 6 years reads by month, with the month pick bridged; a longer span stays yearly', async () => {
     const { r, calls } = await render({ template: 'timeline', layer: 'dc-moratoriums' });
     expect(r.ok, r.ok ? '' : r.reason).toBe(true);
@@ -577,6 +600,41 @@ describe('compare-regions and distribution over every layer they fit', () => {
     m.shape.mockClear();
     await render({ template: 'timeline', layer: 'eia-generators' });
     expect(m.shape.mock.calls.map(c => (c[1] as ShapeOpts).time?.bin)).toEqual(['year']);
+  });
+
+  it('timeline by month bridges both the legend and the month picks', async () => {
+    const { calls } = await render({ template: 'timeline', layer: 'dc-moratoriums' });
+    expect((calls[0][4] as unknown as { signals: Spec[] }).signals).toEqual([
+      { signal: 'leg', kind: 'where', layer: 'dc-moratoriums', field: 'cls', read: 'label' },
+      { signal: 'mon', kind: 'where', layer: 'dc-moratoriums', field: 'last_event', read: 'mkey' },
+    ]);
+  });
+
+  it('ranking over a date field is never read by month and keeps its `by` title', async () => {
+    const { r, calls } = await render({ template: 'ranking', layer: 'dc-moratoriums', time: 'last_event' });
+    expect(r.ok, r.ok ? '' : r.reason).toBe(true);
+    expect(m.shape.mock.calls.map(c => (c[1] as ShapeOpts).time?.bin)).toEqual(['year']);
+    // `by` is the moratorium class, whose legend carries the layer's name; the time field's words would read "by Last event".
+    expect(calls[0][1]).toBe('Data Center Moratoriums: N (MW) by Data Center Moratoriums');
+  });
+
+  it('net mode is never read by month, even over a date field', async () => {
+    const field = FIELD_SCHEMA.eia_generators.op_year;
+    const was = field.time;
+    field.time = 'date';
+    try {
+      m.shape.mockImplementation(async (layerId: string, o: ShapeOpts) => ({ ok: true, result: {
+        layerId, scope: 'area', by: o.by ?? [], measure: o.measure ?? 'count', time: o.time!.field, timeBin: o.time!.bin,
+        rows: [2024, 2025, 2026].map(y => ({ energy_source: 'NG', [o.time!.field]: y, count: 1, sum: 10 })),
+        totals: { count: 3, sum: 30 }, complete: true, truncated: false,
+      } }));
+      const { r } = await render({ template: 'timeline', layer: 'eia-generators', mode: 'net' });
+      expect(r.ok, r.ok ? '' : r.reason).toBe(true);
+      expect(m.shape.mock.calls.map(c => [(c[1] as ShapeOpts).time?.field, (c[1] as ShapeOpts).time?.bin]))
+        .toEqual([['op_year', 'year'], ['retirement_year', 'year']]);
+    } finally {
+      field.time = was;
+    }
   });
 });
 

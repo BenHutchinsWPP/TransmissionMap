@@ -557,6 +557,27 @@ describe('toolSchemas', () => {
     expect(items).toEqual((params('count').properties!.where as { items: unknown }).items);
   });
 
+  it('showTemplate takes these params beside the generated template, layer, area and where', () => {
+    const { properties, required } = params('showTemplate');
+    const { template, layer, area, where, ...own } = properties!;
+    expect([template, layer, area, where].every(Boolean)).toBe(true);
+    expect(required).toEqual(['template', 'layer']);
+    expect(JSON.stringify(own)).toBe(JSON.stringify({
+      by: { type: 'string', description: 'field to group by' },
+      split: { type: 'string', description: 'second field' },
+      measure: { type: 'string' },
+      time: { type: 'string' },
+      top: { type: 'integer', minimum: 3, maximum: 30 },
+      buckets: { type: 'integer', minimum: 5, maximum: 40, description: 'distribution: about this many bins' },
+      mode: { enum: ['additions', 'net'], description: 'timeline: net adds retirements' },
+      title: { type: 'string', maxLength: 120 },
+      layer2: { type: 'string', description: 'nearest: a GeoJSON point layer' },
+      where2: { type: 'array', items: { type: 'object' } },
+      within: { type: 'number', description: 'km' },
+    }));
+    expect(Object.keys(properties!)).toEqual(['template', 'layer', 'area', 'where', ...Object.keys(own)]);
+  });
+
   it('fits in 16,000 bytes of JSON', () => {
     const bytes = new TextEncoder().encode(JSON.stringify(schemas)).length;
     expect(bytes).toBeLessThanOrEqual(16000);

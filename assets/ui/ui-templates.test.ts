@@ -10,7 +10,7 @@
 // whose params no longer pass dropped).
 // Each "page load" is a fresh module graph (vi.resetModules) over the same
 // sessionStorage, as a reload in the same tab.
-// Deps: ui-templates.js over the real ui-table.js (through drawer-test-names.js) / catalogue / validateTemplateArgs;
+// Deps: ui-templates.js over the real ui-table.js (through drawer-test-names.js) / catalogue / template-accepts.js;
 //       show-template.js's showTemplate and visibility.js mocked; test-drawer-env.js.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -19,15 +19,16 @@ const m = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[], switched: 
 
 vi.mock('../templates/show-template.js', async (orig) => {
   const real = await orig<typeof import('../templates/show-template.js')>();
+  const { validateTemplateArgs, renderParams } = await import('../templates/template-accepts.js');
   return {
     ...real,
     showTemplate: async (args: Record<string, unknown>, host: { render?: (...a: unknown[]) => Promise<unknown> }) => {
       m.calls.push(args);
-      const v = real.validateTemplateArgs(args);
+      const v = validateTemplateArgs(args);
       if (!v.ok) return v;
       const kind = v.result.def.kind;
       void host.render?.(kind, `${args.template} of ${args.layer}`, kind === 'vega' ? { mark: 'bar' } : '<p>x</p>', undefined,
-        { template: { kind: 'template', templateId: args.template, layer: args.layer, params: real.renderParams(v.result) }, ...(m.overlay && { overlay: m.overlay++ }) });
+        { template: { kind: 'template', templateId: args.template, layer: args.layer, params: renderParams(v.result) }, ...(m.overlay && { overlay: m.overlay++ }) });
       return { ok: true, result: { shown: true } };
     },
   };
@@ -50,6 +51,7 @@ type Mods = {
   bus: typeof import('../state-bus.js');
   cat: typeof import('../templates/catalogue.js');
   st: typeof import('../templates/show-template.js');
+  acc: typeof import('../templates/template-accepts.js');
 };
 
 async function load(nav = 'reload'): Promise<Mods> {
@@ -66,6 +68,7 @@ async function load(nav = 'reload'): Promise<Mods> {
   return {
     v: await import('./ui-templates.js'), t: await import('./drawer-test-names.js'), state, bus: await import('../state-bus.js'),
     cat: await import('../templates/catalogue.js'), st: await import('../templates/show-template.js'),
+    acc: await import('../templates/template-accepts.js'),
   };
 }
 
@@ -85,6 +88,9 @@ beforeEach(() => {
   m.calls.length = 0; m.switched.length = 0; m.overlay = 0; m.cleared.length = 0;
 });
 afterEach(async () => { (await import('./test-drawer-env.js')).resetDrawerEnv(); });
+
+// Each page load here is a fresh module graph: seconds of work on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe('the Visualize pane', () => {
   it('opens on the layer a row asked for, with the gallery of templates that fit it', async () => {
@@ -114,11 +120,11 @@ describe('the Visualize pane', () => {
   });
 
   it('the form lists only the fields each slot takes, by their labels', async () => {
-    const { v, cat, st } = await load();
+    const { v, cat, st, acc } = await load();
     v.openVisualize('eia-generators');
     pick('composition');
     const def = cat.templateById('composition')!;
-    const c = st.formChoices(def, 'eia-generators')!;
+    const c = acc.formChoices(def, 'eia-generators')!;
     expect(options('.tv-by')).toEqual(c.by.map(f => f.name));
     expect(options('.tv-by')).not.toContain('nameplate_mw');
     expect([...q<HTMLSelectElement>('.tv-by').options].map(o => o.text)).toEqual(c.by.map(f => st.fieldLabel(f)));

@@ -1,23 +1,26 @@
-// showTemplate: arguments checked against the catalogue and the layer's roles
-// (refusals list what each slot takes and the templates that fit), defaults
-// from roles and the view, the payload (folded legend colours, translated
+// showTemplate (argument checks: template-accepts.test.ts): the payload (folded legend colours, translated
 // labels, plain-text credit, scope from shapeRows), the render call for a vega
 // and an html template, the model's summary (page figures, ≤ 1 KB) and what a
 // failed frame may tell the model (a category only).
 // Deps: show-template.js over the real catalogue, registry, roles and builders;
 //       dataset-query.js's shapeRows mocked (shapeSlots real).
 
-import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ShapeOpts, ShapeResult } from '../query/dataset-core.js';
 
-const m = vi.hoisted(() => ({ shape: vi.fn(), paint: vi.fn(() => 7), clear: vi.fn() }));
+const m = vi.hoisted(() => ({ shape: vi.fn(), paint: vi.fn(() => 7), clear: vi.fn(), actions: vi.fn() }));
 vi.mock('../query/dataset-query.js', async orig => ({ ...(await orig<typeof import('../query/dataset-query.js')>()), shapeRows: m.shape }));
 vi.mock('../county-overlay.js', () => ({ paintCountyOverlay: m.paint, clearCountyOverlay: m.clear }));
-vi.mock('../layers/layer-data.js', () => ({ loadSource: vi.fn(async () => {}), liveGeneratedUtc: () => undefined }));
+vi.mock('../layers/layer-data.js', () => ({ loadFeatures: async (id: string) => state.sourcesData[layerSourceId(id)] ?? null, liveGeneratedUtc: () => undefined }));
+vi.mock('./template-actions.js', async orig => {
+  const real = await orig<typeof import('./template-actions.js')>();
+  return { ...real, templateActions: m.actions.mockImplementation(real.templateActions) };
+});
 
-import { showTemplate, groupKeys, validateTemplateArgs, formChoices, TEMPLATE_ARGS, templatesFor, creditText, templateHtml, renderParams, coverageArea, tierLabel, capPayload, MAX_SUMMARY_BYTES, MAX_TEMPLATE_INPUT_BYTES } from './show-template.js';
-import { CATALOGUE, TEMPLATE_IDS, templateById } from './catalogue.js';
-import { VIZ_PARAMS } from '../ui/drawer-snapshot.js';
+import { showTemplate, groupKeys, creditText, templateHtml, tierLabel, capPayload, MAX_TEMPLATE_INPUT_BYTES } from './show-template.js';
+import { MAX_SUMMARY_BYTES } from './summary.js';
+import { validateTemplateArgs, formChoices, renderParams } from './template-accepts.js';
+import { CATALOGUE, TEMPLATE_IDS, templateById, templatesFor } from './catalogue.js';
 import { TEMPLATE_SIGNATURES } from '../../src/registry/template-signatures.js';
 import { state } from '../state.js';
 import type { TemplatePayload } from './payload.js';
@@ -76,266 +79,27 @@ describe('catalogue', () => {
   });
 });
 
-describe('validateTemplateArgs', () => {
-  it('refuses unknown arguments, templates and layers, listing what exists', () => {
-    expect(refusal({ template: 'composition', layer: 'eia-generators', colour: 'red' })).toMatch(/unknown argument "colour".*template, layer/);
-    expect(refusal({ template: 'pie', layer: 'eia-generators' })).toMatch(/unknown template "pie".*composition.*templates that fit "eia-generators": composition, ranking, distribution, timeline, buildout-map, flow, density/);
-    expect(refusal({ template: 'composition', layer: 'wind-speed' })).toMatch(/"wind-speed" takes no template: templates read .*eia-generators/);
-    expect(refusal({ template: 'constructor', layer: 'eia-generators' })).toMatch(/unknown template/);
-  });
-
-  it('refuses a template that is not built yet, suggesting the ready ones that fit', () => {
-    expect(refusal({ template: 'hierarchy', layer: 'eia-generators' })).toBe('"hierarchy" is not available yet; templates that fit "eia-generators": composition, ranking, distribution, timeline, buildout-map, flow, density, compare-regions, points-per-polygon, pies-per-region');
-  });
-
-  it('refuses a template whose signature the layer cannot fill', () => {
-    expect(refusal({ template: 'density', layer: 'osm-transmission-lines' }))
-      .toBe('"density" does not fit "osm-transmission-lines": it draws point or polygon layers and "osm-transmission-lines" is a line layer; templates that fit "osm-transmission-lines": composition, ranking, distribution, flow, lines-by-class, compare-regions, points-per-polygon, pies-per-region');
-  });
-
-  it('a field of the wrong role names its role and lists what the slot takes', () => {
-    const r = refusal({ template: 'composition', layer: 'eia-generators', by: 'plant_name' });
-    expect(r).toMatch(/^"plant_name" is a label on "eia-generators", which composition cannot use as by: by takes energy_source \(category, legend fuel\)/);
-    expect(r).not.toMatch(/states \(region\)/);     // composition's C slot takes no region list
-    expect(refusal({ template: 'composition', layer: 'eia-generators', by: 'nope' })).toMatch(/"eia-generators" has no field "nope"/);
-    expect(refusal({ template: 'density', layer: 'eia-generators', by: 'energy_source' })).toBe('"density" takes no by');
-    expect(refusal({ template: 'composition', layer: 'hifld-substations', measure: 'max_kv' }))
-      .toMatch(/"max_kv" is a level, not an amount: use it as by instead\): measure takes count$/);
-  });
-
-  it('distribution takes buckets (5-40) and keeps them for a re-run', () => {
-    const base = { template: 'distribution', layer: 'eia-generators' };
-    expect(refusal({ ...base, buckets: 4 })).toMatch(/buckets must be a whole number from 5 to 40/);
-    expect(refusal({ ...base, buckets: 41 })).toMatch(/buckets must be a whole number from 5 to 40/);
-    expect(refusal({ ...base, buckets: 7.5 })).toMatch(/buckets/);
-    const v = validateTemplateArgs({ ...base, buckets: 10 });
-    expect(v.ok && renderParams(v.result).buckets).toBe(10);
-    const d = validateTemplateArgs(base);
-    expect(d.ok && 'buckets' in renderParams(d.result)).toBe(false);
-  });
-
-  it('checks top, title, area and where', () => {
-    const base = { template: 'composition', layer: 'eia-generators' };
-    expect(refusal({ ...base, top: 2 })).toMatch(/top must be a whole number from 3 to 30/);
-    expect(refusal({ ...base, buckets: 10 })).toMatch(/takes no buckets/);
-    expect(refusal({ ...base, top: 4.5 })).toMatch(/top/);
-    expect(refusal({ ...base, title: 'x'.repeat(121) })).toMatch(/title/);
-    expect(refusal({ ...base, title: 'a\nb' })).toMatch(/title/);
-    expect(refusal({ ...base, area: { kind: 'states', codes: ['ZZZ'] } })).not.toBe('');
-    expect(refusal({ ...base, where: [{ field: 'nope', op: '==', value: 1 }] })).not.toBe('');
-    expect(refusal({ template: 'lines-by-class', layer: 'osm-transmission-lines', area: { kind: 'states', codes: ['TX'] } }))
-      .toMatch(/tiled layer: lines-by-class covers the current view only/);
-  });
-
-  it('defaults: a facet-linked category, the first additive measure (else length / area, else count), top 10', () => {
-    const eia = validateTemplateArgs({ template: 'composition', layer: 'eia-generators' });
-    expect(eia.ok && { by: eia.result.by, measure: eia.result.measure, top: eia.result.top }).toEqual({ by: 'energy_source', measure: 'nameplate_mw', top: 10 });
-    const lines = validateTemplateArgs({ template: 'composition', layer: 'osm-transmission-lines' });
-    expect(lines.ok && [lines.result.by, lines.result.measure]).toEqual(['nominal_kv', 'length_km']);
-    const subs = validateTemplateArgs({ template: 'composition', layer: 'hifld-substations' });
-    expect(subs.ok && [subs.result.by, subs.result.measure]).toEqual(['max_kv', 'count']);
-    const dc = validateTemplateArgs({ template: 'composition', layer: 'osm-datacenters' });
-    expect(dc.ok && dc.result.by).toBe('operator');                  // no facet: the first category
-  });
-
-  it("defaults area to the view's Area on a GeoJSON layer it reaches, never on a tiled one; where to the layer's conditions", () => {
-    state.area = { kind: 'states', codes: ['TX'] };
-    state.where = { 'eia-generators': [{ field: 'nameplate_mw', op: '>=', value: 100 }] };
-    const eia = validateTemplateArgs({ template: 'composition', layer: 'eia-generators' });
-    expect(eia.ok && [eia.result.area, eia.result.where]).toEqual([state.area, state.where['eia-generators']]);
-    const lines = validateTemplateArgs({ template: 'lines-by-class', layer: 'osm-transmission-lines' });
-    expect(lines.ok && lines.result.area).toBeNull();
-    // A columns-file layer reads the whole dataset: it takes the Area (given or the view's), and formChoices says so.
-    const col = validateTemplateArgs({ template: 'composition', layer: 'osm-transmission-lines' });
-    expect(col.ok && col.result.area).toEqual(state.area);
-    const given = validateTemplateArgs({ template: 'composition', layer: 'osm-transmission-lines', area: { kind: 'states', codes: ['NM'] } });
-    expect(given.ok && given.result.area).toEqual({ kind: 'states', codes: ['NM'] });
-    const tpl = (id: string) => templateById(id)!;
-    expect(formChoices(tpl('composition'), 'osm-transmission-lines')!.tiled).toBe(false);
-    expect(formChoices(tpl('lines-by-class'), 'osm-transmission-lines')!.tiled).toBe(true);
-    const none = validateTemplateArgs({ template: 'composition', layer: 'eia-generators', area: null, where: [] });
-    expect(none.ok && [none.result.area, none.result.where]).toEqual([null, []]);
-  });
-
-  it('renderParams keeps area null and the where actually used, so a Re-run reproduces the card after the view changes', () => {
-    state.where = { 'eia-generators': [{ field: 'nameplate_mw', op: '>=', value: 100 }] };
-    const r = validateTemplateArgs({ template: 'composition', layer: 'eia-generators' });
-    if (!r.ok) throw new Error(r.reason);
-    const kept = renderParams(r.result);
-    expect(kept).toMatchObject({ area: null, where: [{ field: 'nameplate_mw', op: '>=', value: 100 }] });
-    // The view moves on: a TX Area and no conditions. The kept params still read the whole layer at ≥ 100 MW.
-    state.area = { kind: 'states', codes: ['TX'] };
-    state.where = {};
-    const again = validateTemplateArgs({ ...kept, template: 'composition', layer: 'eia-generators' });
-    expect(again.ok && [again.result.area, again.result.where]).toEqual([null, [{ field: 'nameplate_mw', op: '>=', value: 100 }]]);
-    // No conditions at all is kept as [] (not picked up from the view later).
-    const bare = validateTemplateArgs({ template: 'composition', layer: 'eia-generators', area: null });
-    expect(bare.ok && renderParams(bare.result).where).toEqual([]);
-    state.where = { 'eia-generators': [{ field: 'nameplate_mw', op: '>=', value: 5 }] };
-    const rerun = validateTemplateArgs({ ...(bare.ok ? renderParams(bare.result) : {}), template: 'composition', layer: 'eia-generators' });
-    expect(rerun.ok && rerun.result.where).toEqual([]);
-  });
-
-  it('renderParams round-trips through the validator', () => {
-    const r = validateTemplateArgs({ template: 'composition', layer: 'eia-generators', by: 'gen_status', top: 5, title: 'Mine' });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    const again = validateTemplateArgs({ ...renderParams(r.result), template: 'composition', layer: 'eia-generators' });
-    expect(again.ok && renderParams(again.result)).toEqual(renderParams(r.result));
-  });
-
-  it('refuses the wave-2 params on a template whose params do not list them', () => {
-    const base = { template: 'composition', layer: 'eia-generators' };
-    expect(refusal({ ...base, split: 'states' })).toBe('"composition" takes no split; split is for flow, compare-regions, pies-per-region');
-    expect(refusal({ ...base, layer2: 'hifld-substations' })).toBe('"composition" takes no layer2');
-    expect(refusal({ ...base, where2: [] })).toBe('"composition" takes no where2');
-    expect(refusal({ ...base, within: 5 })).toBe('"composition" takes no within');
-    expect(refusal({ template: 'density', layer: 'eia-generators', split: 'states' })).toBe('"density" takes no split; split is for flow, compare-regions, pies-per-region');
-  });
-
-  it('VIZ_PARAMS (the drawer snapshot) holds every param a card keeps', () => {
-    expect([...VIZ_PARAMS].sort()).toEqual(TEMPLATE_ARGS.filter(k => k !== 'template' && k !== 'layer').sort());
-  });
-
-  describe('wave-2 params (on catalogue entries made ready for the test)', () => {
-    const SOURCE = { kind: 'vega' as const, load: async () => () => ({}) };
-    const WAVE2 = ['compare-regions', 'flow', 'nearest', 'distribution'];
-    const made: { ready: boolean; source?: unknown }[] = [];
-    beforeAll(() => {
-      for (const id of WAVE2) {
-        const d = templateById(id)! as { ready: boolean; source?: unknown };
-        made.push({ ...d });
-        Object.assign(d, { ready: true, source: SOURCE });
-      }
-    });
-    afterAll(() => {
-      WAVE2.forEach((id, i) => Object.assign(templateById(id)!, made[i]));
-    });
-
-    it('split: a field of its slot other than by; a malformed or wrong-role one lists what it takes', () => {
-      const cr = { template: 'compare-regions', layer: 'eia-generators' };
-      const d = validateTemplateArgs(cr);
-      expect(d.ok && [d.result.by, d.result.split]).toEqual(['energy_source', 'states']);
-      expect(refusal({ ...cr, split: 7 })).toMatch(/^split must be a field name: split takes states \(region\)/);
-      expect(refusal({ ...cr, split: 'gen_status' })).toMatch(/"gen_status" is a category on "eia-generators", which compare-regions cannot use as split: split takes states/);
-      expect(refusal({ ...cr, split: 'nope' })).toMatch(/"eia-generators" has no field "nope"/);
-      const nerc = validateTemplateArgs({ ...cr, split: 'nerc' });
-      expect(nerc.ok && nerc.result.split).toBe('nerc');
-      // flow: split may be a category or a region, never the by field.
-      expect(refusal({ template: 'flow', layer: 'eia-generators', by: 'energy_source', split: 'energy_source' }))
-        .toMatch(/^split must be another field than by \("energy_source"\)/);
-      const flow = validateTemplateArgs({ template: 'flow', layer: 'eia-generators', split: 'sector_name' });
-      expect(flow.ok && [flow.result.by, flow.result.split]).toEqual(['energy_source', 'sector_name']);
-    });
-
-    it("split defaults to the Area's own field when the template takes it", () => {
-      const r = validateTemplateArgs({ template: 'compare-regions', layer: 'eia-generators', area: { kind: 'ba', codes: ['ERCO', 'CISO'] } });
-      expect(r.ok && r.result.split).toBe('ba');
-    });
-
-    it('layer2: a queryable GeoJSON point layer other than layer; where2 through the link validator', () => {
-      const nb = { template: 'nearest', layer: 'osm-datacenters' };
-      const d = validateTemplateArgs(nb);
-      expect(d.ok && [d.result.layer2, d.result.where2, d.result.within]).toEqual(['hifld-substations', [], 16.1]);
-      expect(refusal({ ...nb, layer2: 'osm-substations-points' })).toMatch(/^"osm-substations-points" is a tiled layer: .*layer2 takes .*hifld-substations/);
-      expect(refusal({ ...nb, layer2: 'hifld-transmission-lines' })).toMatch(/is a line layer and layer2 takes point layers/);
-      expect(refusal({ ...nb, layer2: 'osm-datacenters' })).toMatch(/^layer2 must be another layer than layer/);
-      expect(refusal({ ...nb, layer2: 'wind-speed' })).toMatch(/^"wind-speed" takes no template: layer2 takes/);
-      expect(refusal({ ...nb, layer2: 3 })).toMatch(/^layer2 must be a layer id/);
-      expect(refusal({ ...nb, where2: [{ field: 'nope', op: '=', value: 1 }] })).toMatch(/^where2: /);
-      expect(refusal({ ...nb, where2: 'x' })).toMatch(/^where2: /);
-      const kv = [{ field: 'max_kv', op: '>=' as const, value: 230 }];
-      const ok = validateTemplateArgs({ ...nb, where2: kv });
-      expect(ok.ok && ok.result.where2).toEqual(kv);
-      state.where = { 'hifld-substations': kv };
-      const cur = validateTemplateArgs(nb);
-      expect(cur.ok && cur.result.where2).toEqual(kv);
-    });
-
-    it('within: km from 0.1 to 500', () => {
-      const nb = { template: 'nearest', layer: 'osm-datacenters' };
-      for (const bad of [0, 0.05, 501, '5', Number.NaN]) expect(refusal({ ...nb, within: bad }), String(bad)).toMatch(/^within must be a distance in km from 0.1 to 500/);
-      const r = validateTemplateArgs({ ...nb, within: 3.2 });
-      expect(r.ok && r.result.within).toBe(3.2);
-    });
-
-    it('renderParams keeps split, layer2, where2 and within, and round-trips', () => {
-      for (const args of [
-        { template: 'compare-regions', layer: 'eia-generators', split: 'nerc' },
-        { template: 'nearest', layer: 'osm-datacenters', layer2: 'eia-generators', within: 2 },
-      ]) {
-        const r = validateTemplateArgs(args);
-        if (!r.ok) throw new Error(r.reason);
-        const kept = renderParams(r.result);
-        expect(Object.keys(kept).every(k => VIZ_PARAMS.includes(k))).toBe(true);
-        const again = validateTemplateArgs({ ...kept, template: args.template, layer: args.layer });
-        expect(again.ok && renderParams(again.result)).toEqual(kept);
-      }
-      const n = validateTemplateArgs({ template: 'nearest', layer: 'osm-datacenters' });
-      expect(n.ok && renderParams(n.result)).toMatchObject({ layer2: 'hifld-substations', where2: [], within: 16.1 });
-    });
-
-    it('distribution: measure is the binned field (levels, length / area, years; never count), summed when an amount', async () => {
-      const d = (layer: string, measure?: unknown) => validateTemplateArgs({ template: 'distribution', layer, ...(measure !== undefined && { measure }) });
-      const eia = d('eia-generators');
-      expect(eia.ok && eia.result.measure).toBe('nameplate_mw');
-      const kv = d('hifld-substations');
-      expect(kv.ok && kv.result.measure).toBe('max_kv');
-      const km = d('hifld-natgas-lines');
-      expect(km.ok && km.result.measure).toBe('length_km');
-      expect(refusal({ template: 'distribution', layer: 'eia-generators', measure: 'count' }))
-        .toBe('measure "count" cannot be binned on "eia-generators": measure takes nameplate_mw, op_year, retirement_year');
-      expect(formChoices(templateById('distribution')!, 'hifld-substations')!.measure.map(m => m.name)).toEqual(['max_kv', 'min_kv']);
-      expect(refusal({ template: 'distribution', layer: 'hifld-substations', by: 'max_kv' })).toBe('by must be another field than the binned measure ("max_kv")');
-      const stack = d('eia-generators');
-      expect(stack.ok && stack.result.by).toBeUndefined();   // the stack is off unless asked for
-      await showTemplate({ template: 'distribution', layer: 'eia-generators', area: null }, host());
-      expect(m.shape).toHaveBeenLastCalledWith('eia-generators', { by: [], measure: 'nameplate_mw', bins: { field: 'nameplate_mw' }, geometry: 'none' });
-      await showTemplate({ template: 'distribution', layer: 'hifld-substations', area: null }, host());
-      expect(m.shape).toHaveBeenLastCalledWith('hifld-substations', { by: [], measure: 'count', bins: { field: 'max_kv' }, geometry: 'none' });
-    });
-
-    it('nearest: a world layer beside a US-only layer2 reads the US unless an area is given', () => {
-      const USA = { kind: 'countries', codes: ['USA'] };
-      expect(coverageArea('osm-datacenters', 'hifld-substations')).toEqual(USA);
-      expect(coverageArea('osm-datacenters', 'eia-generators')).toEqual(USA);
-      expect(coverageArea('eia-generators', 'hifld-substations')).toBeNull();   // a US layer needs no cut
-      const n = validateTemplateArgs({ template: 'nearest', layer: 'osm-datacenters' });
-      expect(n.ok && n.result.area).toEqual(USA);
-      expect(n.ok && renderParams(n.result).area).toEqual(USA);
-      const whole = validateTemplateArgs({ template: 'nearest', layer: 'osm-datacenters', area: null });
-      expect(whole.ok && whole.result.area).toBeNull();
-      const fr = { kind: 'countries' as const, codes: ['FRA'] };
-      const frv = validateTemplateArgs({ template: 'nearest', layer: 'osm-datacenters', area: fr });
-      expect(frv.ok && frv.result.area).toEqual(fr);
-      state.area = { kind: 'states', codes: ['TX'] };
-      const tx = validateTemplateArgs({ template: 'nearest', layer: 'osm-datacenters' });
-      expect(tx.ok && tx.result.area).toEqual(state.area);   // the view's Area wins
-      const us = validateTemplateArgs({ template: 'nearest', layer: 'eia-generators' });
-      expect(us.ok && us.result.area).toEqual(state.area);
-      state.area = null;
-      const usAll = validateTemplateArgs({ template: 'nearest', layer: 'eia-generators' });
-      expect(usAll.ok && usAll.result.area).toBeNull();
-    });
-
-    it('formChoices offers split fields and layer2 layers', () => {
-      const f = formChoices(templateById('compare-regions')!, 'eia-generators')!;
-      expect(f.split.map(x => x.name)).toContain('nerc');
-      expect(f.layer2).toEqual([]);
-      const n = formChoices(templateById('nearest')!, 'osm-datacenters')!;
-      expect(n.layer2).toContain('hifld-substations');
-      expect(n.layer2).not.toContain('osm-substations-points');
-      expect(n.layer2).not.toContain('osm-datacenters');
-    });
-  });
-
-  it('templatesFor lists the ready templates a layer fits', () => {
-    expect(templatesFor('osm-transmission-lines').map(d => d.id)).toEqual(expect.arrayContaining(['composition', 'ranking']));
-    expect(templatesFor('wind-speed')).toEqual([]);
-  });
-});
-
 describe('showTemplate', () => {
+  it('distribution: measure is the binned field (levels, length / area, years; never count), summed when an amount', async () => {
+    const d = (layer: string, measure?: unknown) => validateTemplateArgs({ template: 'distribution', layer, ...(measure !== undefined && { measure }) });
+    const eia = d('eia-generators');
+    expect(eia.ok && eia.result.measure).toBe('nameplate_mw');
+    const kv = d('hifld-substations');
+    expect(kv.ok && kv.result.measure).toBe('max_kv');
+    const km = d('hifld-natgas-lines');
+    expect(km.ok && km.result.measure).toBe('length_km');
+    expect(refusal({ template: 'distribution', layer: 'eia-generators', measure: 'count' }))
+      .toBe('measure "count" cannot be binned on "eia-generators": measure takes nameplate_mw, op_year, retirement_year');
+    expect(formChoices(templateById('distribution')!, 'hifld-substations')!.measure.map(m => m.name)).toEqual(['max_kv', 'min_kv']);
+    expect(refusal({ template: 'distribution', layer: 'hifld-substations', by: 'max_kv' })).toBe('by must be another field than the binned measure ("max_kv")');
+    const stack = d('eia-generators');
+    expect(stack.ok && stack.result.by).toBeUndefined();   // the stack is off unless asked for
+    await showTemplate({ template: 'distribution', layer: 'eia-generators', area: null }, host());
+    expect(m.shape).toHaveBeenLastCalledWith('eia-generators', { by: [], measure: 'nameplate_mw', bins: { field: 'nameplate_mw' }, geometry: 'none' });
+    await showTemplate({ template: 'distribution', layer: 'hifld-substations', area: null }, host());
+    expect(m.shape).toHaveBeenLastCalledWith('hifld-substations', { by: [], measure: 'count', bins: { field: 'max_kv' }, geometry: 'none' });
+  });
+
   it('shapes the rows for the resolved params and renders a vega template with folded legend colours', async () => {
     const h = host();
     const r = await showTemplate({ template: 'composition', layer: 'eia-generators', top: 3 }, h);
@@ -360,6 +124,24 @@ describe('showTemplate', () => {
     expect(groupKeys(spec as Record<string, unknown>)).toEqual(new Map<string, string | null>([
       ...values.slice(0, 3).map(v => [v.label, (v as { key?: string }).key!] as [string, string]), ['Other', null]]));
     expect(values.slice(0, 3).map(v => (v as { key?: string }).key)).toEqual(['gas', 'solar', 'wind']);
+  });
+
+  it('gives a vega card\'s actions the row key behind each label it draws, none for Other', async () => {
+    m.actions.mockClear();
+    await showTemplate({ template: 'composition', layer: 'eia-generators', top: 3 }, host());
+    expect(m.actions).toHaveBeenCalledTimes(1);
+    expect(m.actions.mock.calls[0][0].labels).toEqual(new Map([
+      ['energy_source', new Map<string, string | null>([['Gas', 'gas'], ['Solar', 'solar'], ['Wind', 'wind'], ['Other', null]])],
+    ]));
+  });
+
+  it('reads the rows under the layer\'s conditions, and the card keeps them', async () => {
+    const where = [{ field: 'gen_status', op: '=' as const, value: 'existing' }];
+    state.where = { 'eia-generators': where };
+    const h = host();
+    await showTemplate({ template: 'ranking', layer: 'eia-generators' }, h);
+    expect(m.shape.mock.calls).toEqual([['eia-generators', { where, by: ['energy_source'], measure: 'nameplate_mw', geometry: 'none' }]]);
+    expect(h.calls[0][4].template?.params.where).toEqual(where);
   });
 
   it('bridges timeline legend picks as `leg` and none without a by field; an html template gets an onAction and no signals', async () => {
@@ -388,6 +170,12 @@ describe('showTemplate', () => {
     expect(payload.credit.length).toBeGreaterThan(0);
     expect(payload.labels).toMatchObject({ scopeView: expect.any(String), scopeArea: 'Every feature of the layer.', count: 'Count', other: 'Other', locale: 'en', dir: 'ltr' });
     expect(payload.roles.measure).toEqual({ name: 'nameplate_mw', unit: 'MW' });
+  });
+
+  it('says when the rows are an Area\'s, not the whole layer\'s', async () => {
+    const h = host();
+    await showTemplate({ template: 'density', layer: 'eia-generators', area: { kind: 'states', codes: ['TX'] } }, h);
+    expect((h.calls[0][3] as TemplatePayload).labels.scopeArea).toBe('Every feature of the layer within the Area.');
   });
 
   it('folds a facet field: fuel codes into FUEL_LEGEND rows, with the legend colours and labels', async () => {
@@ -433,6 +221,14 @@ describe('showTemplate', () => {
     expect(retire.every(r => !('retirement_year' in r))).toBe(true);
     expect(seen[1].rows.filter(r => r.side === 'add').length).toBe(3);
     expect(m.shape.mock.calls[2][1].time).toEqual({ field: 'retirement_year', bin: 'year' });
+  });
+
+  it('a net timeline\'s Table says Added and Retired', async () => {
+    m.shape.mockImplementation(async (layerId: string, o: ShapeOpts) => ({ ok: true, result: { ...RESULT, layerId, by: ['energy_source'], time: o.time!.field,
+      rows: [{ energy_source: 'NG', [o.time!.field]: 2000, count: 3, sum: 30 }] } }));
+    const h = host();
+    await showTemplate({ template: 'timeline', layer: 'eia-generators', mode: 'net' }, h);
+    expect(h.calls[0][4].table!.rows.map(x => x.side)).toEqual(['Added', 'Retired']);
   });
 
   it('timeline mode: only additions or net, and net needs a retirement year; other templates take no mode', () => {
@@ -517,6 +313,17 @@ describe('showTemplate', () => {
     expect(p.tiersHidden).toEqual(['lv', 'mv']);
     expect(p.labels['tier.lv']).toBe('Low voltage (< 50 kV)');
     expect(p.labels['tier.mv']).toBe('Medium voltage (50–100 kV)');
+  });
+
+  it('compare-regions by admin1 under a states Area on a world layer shows the Area\'s regions, over a where on one of them', async () => {
+    m.shape.mockImplementation(async (layerId: string, o: ShapeOpts) => ({ ok: true, result: { ...RESULT, layerId, by: o.by ?? [], measure: 'count', unit: undefined,
+      rows: [{ [o.by![0]]: 'solar', admin1: 'USAB', count: 30 }, { [o.by![0]]: 'solar', admin1: 'USAI', count: 10 }], totals: { count: 40 } } }));
+    const h = host();
+    const r = await showTemplate({ template: 'compare-regions', layer: 'osm-plants-points', split: 'admin1',
+      area: { kind: 'states', codes: ['TX', 'CA'] }, where: [{ field: 'admin1', op: 'contains_any', value: ['USAI'] }] }, h);
+    expect(r.ok).toBe(true);
+    expect(h.calls[0][4].table!.rows).toHaveLength(2);
+    expect(r.ok && r.result.summary.regions?.map(x => x.key)).toEqual(['Texas — United States', 'California — United States']);
   });
 
   it('passes a shapeRows refusal on as it is', async () => {
@@ -923,7 +730,7 @@ describe('pies-per-region', () => {
   });
 
   it('keeps the largest MAX_PIES regions, says so, and keeps the summary within 1 KB', async () => {
-    const { MAX_PIES } = await import('./show-template.js');
+    const { MAX_PIES } = await import('./page/pies-per-region.js');
     const rows: ShapeResult['rows'] = [];
     for (let i = 0; i < MAX_PIES + 20; i++) rows.push({ energy_source: 'NG', states: `S${i}`, count: 1, sum: 1000 - i });
     shapeBy(rows);

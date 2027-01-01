@@ -29,7 +29,7 @@
 //       the right options passes).
 //
 // Deps: loop.ts (ask, SYSTEM_PROMPT), tools.ts, openrouter.ts, local-commands.ts,
-//       templates/show-template.ts (validateTemplateArgs), scripts/eval_asks.json.
+//       templates/template-accepts.ts (validateTemplateArgs), scripts/eval_asks.json.
 
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -146,10 +146,11 @@ vi.mock('../map-api.js', async () => {
 // The template pass reads the map; here the arguments are the real validator's and the figures are canned.
 vi.mock('../templates/show-template.js', async orig => {
   const actual = await orig<typeof import('../templates/show-template.js')>();
+  const { validateTemplateArgs } = await import('../templates/template-accepts.js');
   return {
     ...actual,
     showTemplate: vi.fn(async (args: unknown) => {
-      const v = actual.validateTemplateArgs(args);
+      const v = validateTemplateArgs(args);
       if (!v.ok) return v;
       const { FIELD_SCHEMA } = await import('../../src/registry/field-schema.js');
       const { layerById } = await import('../../src/registry/index.js');

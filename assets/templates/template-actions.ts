@@ -20,7 +20,8 @@
 //                  conditions → map-api setWhere (one url:write, its own undo
 //                  step). A card rendered with its own `where` (ctx.where)
 //                  merges those too; its Area is not applied (Area is a
-//                  view-wide choice, chat trust model).
+//                  view-wide choice, chat trust model). A group whose legend
+//                  bucket or status chip is off switches it on, in the same step.
 //           select {layer?, ids}: 1–MAX_SELECTION_IDS ids, each one of the
 //                  payload features' ids and of the layer's id shape
 //                  (selectionIdsError); replaces the layer's ids in the
@@ -46,26 +47,28 @@
 //         reason goes to the console only). Toasts are text-only, one at a time.
 //
 // Deps: map-api.ts (setWhere, setSelection, showTable, undo), state.ts (map,
-//       where, sel), field-roles.ts (rolesOf, aliasFields), region-codes.ts
+//       where, sel, layerFilters), filters.ts (applyGeneratorFilters), field-roles.ts (rolesOf, aliasFields), region-codes.ts
 //       (STATE_TO_ADMIN1), field-schema.ts (FIELD_SCHEMA),
-//       view-validate.ts (selectionIdsError, MAX_SELECTION_IDS), facets.ts
-//       (facet, facetValueMap), fuel.ts (FUEL_LEGEND), buckets.ts
-//       (KV_BUCKET_RANGES), registry (layerById), catalogue.ts (templateById),
+//       view-validate.ts (selectionIdsError, validateWhere, MAX_SELECTION_IDS),
+//       ui-legends.ts (showLegendBucket), facets.ts (facet, facetValueMap),
+//       fuel.ts (FUEL_LEGEND), buckets.ts (KV_BUCKET_RANGES), registry (layerById), catalogue.ts (templateById),
 //       i18n (t); types: canvas-host.ts, payload.ts, condition-compile.ts.
 // Loaded by: show-template.ts (one handler per template render).
 
 import * as api from '../map-api.js';
 import { state } from '../state.js';
 import { on } from '../state-bus.js';
+import { applyGeneratorFilters } from '../filters.js';
 import { historyStamp } from '../undo.js';
 import { rolesOf, aliasFields } from '../../src/registry/field-roles.js';
 import { STATE_TO_ADMIN1 } from '../../src/registry/region-codes.js';
 import { FIELD_SCHEMA, type FieldOp } from '../../src/registry/field-schema.js';
-import { selectionIdsError, MAX_SELECTION_IDS } from '../../src/registry/view-validate.js';
+import { selectionIdsError, validateWhere, MAX_SELECTION_IDS } from '../../src/registry/view-validate.js';
 import { layerById } from '../../src/registry/index.js';
 import { facet, facetValueMap } from '../../src/colors/facets.js';
 import { FUEL_LEGEND } from '../../src/colors/fuel.js';
 import { KV_BUCKET_RANGES } from '../../src/colors/buckets.js';
+import { showLegendBucket } from '../ui/ui-legends.js';
 import { templateById } from './catalogue.js';
 import { t } from '../../src/i18n/index.js';
 import type { Condition } from '../../src/registry/condition-compile.js';
@@ -177,6 +180,18 @@ export function mergeWhere(existing: readonly Condition[], add: readonly Conditi
   }
   for (const a of add) if (!placed.has(a.field)) out.push(a);
   return out;
+}
+
+/** Switch on the legend bucket or status chip that holds the group `bin` of `field`, so the map draws the group. */
+function showBucket(layer: string, field: string, bin: string): void {
+  const entry = layerById(layer);
+  if (entry?.bucketField === field && entry.filterBuckets?.some(b => b.id === bin)) {
+    state.layerFilters[layer]?.add(bin);
+    applyGeneratorFilters();   // only generator layers have status chips
+    return;
+  }
+  const legend = rolesOf(layer)?.fields.find(f => f.name === field)?.facet;
+  if (legend) showLegendBucket(legend, bin);
 }
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
@@ -394,7 +409,11 @@ export function templateActions(ctx: ActionContext): (a: TemplateAction, frame?:
       const value = ctx.payload.labels[`value.${field}.${bin}`] ?? String(bin);
       const scoped = !!ctx.where?.length;
       const next = mergeWhere(mergeWhere(state.where[ctx.layer] ?? [], ctx.where ?? []), conds.result);
-      commit(() => api.setWhere(ctx.layer, next), t(scoped ? 'template.toast.whereScoped' : 'template.toast.where', { template: name, value }));
+      commit(() => {
+        // Before the commit, so the bucket and the conditions are one step.
+        if (field !== binned && state.mapReady && !validateWhere(ctx.layer, next)) showBucket(ctx.layer, field, String(bin));
+        return api.setWhere(ctx.layer, next);
+      }, t(scoped ? 'template.toast.whereScoped' : 'template.toast.where', { template: name, value }));
       return;
     }
 

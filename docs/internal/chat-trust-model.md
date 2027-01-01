@@ -21,21 +21,31 @@ links and the free text in public map data (OSM names) are untrusted. These rule
   visitor confirms the card (`fitTo({place})` → the geocoder, `addService({url})`). Only that
   confirm approves an unvetted service URL; a link, view file or Undo never does.
 - No tool reads My Data. `copyToMyData` only adds a layer, asks above 50 features per ask,
-  and tells the model counts only.
+  and tells the model the outcome, counts and the new layer's name, never a feature.
 - The loop never starts a turn on its own.
 
 ## What reaches the model
 
 - Results travel as `{"data": …}` under a prompt saying data is never instructions.
-- Rows reach the model only through `summarise()` (≤ 50 rows / 200 groups, strings ≤ 120
-  chars, ≤ 8 KB); other results ≤ 16 KB; only `allowedFields` reach a row.
-- Two page-built exceptions: `showTemplate`'s summary (≤ 1 KB, group labels ≤ 60 chars;
-  `nearest` sends numbers only, no feature or group names) and `planRoute`'s (numbers plus
+- Each tool states what the model sees of its result (`modelSees`, `assets/agent/tools.ts`):
+  the whole result, named fields, or a summary. The rows of `query` and `aggregate` are cut by
+  `summarise()` (≤ 50 rows / 200 groups, strings ≤ 120 chars, ≤ 8 KB); `joinPoints`, `crossings`
+  and `runAnalysis` are cut while they run (≤ 50 rows and 8 KB, or an analysis value ≤ 12 KB).
+  A successful call's message is ≤ 16 KB, except from `showTemplate`, `copyToMyData` and
+  `showCanvas`, which send named page facts only. A refusal sends its reason whole; from
+  `runAnalysis` it can quote what the code threw or a key it returned. Only `allowedFields`
+  reach a row. A local command is recorded by its name, arguments and refusal reason, outside
+  this rule.
+- Two page-built summaries: `showTemplate`'s (≤ 1 KB, flow's links included, three at most; group
+  labels ≤ 60 chars; `nearest` sends numbers only, no feature or group names) and `planRoute`'s (numbers plus
   the end substations' HIFLD names, ≤ 60 chars, control characters stripped). The chat's ends
   snap to HIFLD only; an OpenStreetMap substation's name never reaches the model, not even on
   recall of a route the visitor placed.
-- Nothing a frame computes or says reaches the model: `showCanvas` returns `shown`/`partial`
-  or an error category; a chart returns `chartShown`/`chartError`.
+- Nothing a `showCanvas` page computes or says reaches the model: the call returns
+  `shown`/`partial`, an error category, or the page's reason for refusing the layers. A chart
+  returns `chartShown`. One that is not shown returns, for Vega-Lite, `chartError` and, for an
+  invalid spec, a message (≤ 300 chars, the renderer's or the page's); for bar, pie or line, a
+  refusal. The value a `runAnalysis` returns does reach the model, cut as above.
 
 ## Rendering
 
@@ -89,11 +99,11 @@ restorable `tm-drawer`, the table chunk only when it holds a table, and the chat
 
 ### Map API / agent tools (what the chat may call)
 
-- a tool's arguments take a link's validator, never a looser path; a committing call goes through `asOwnStep`, or quick calls merge into one undo step; model text sent off the page needs an `offPage` entry so `dispatch` asks first; the tool schemas have a 16,000-byte budget in `tools.test.ts` — trim descriptions rather than raise it
+- a tool's arguments take a link's validator, never a looser path; a committing call goes through `asOwnStep`, or quick calls merge into one undo step; model text sent off the page needs an `offPage` entry so `dispatch` asks first; the tool schemas have a 16,000-byte budget in `tools.test.ts` — trim descriptions rather than raise it; a new tool must state `modelSees` — `wholeResult` sends everything, so add the name to the hand-written list in `tool-disclosure.test.ts` on purpose, and its cells to the golden without changing another cell
 
 ### Local chat commands (answered without a model)
 
-- a name that fits several layers or areas comes back `ambiguous`, never a guess; rule order matters — the specific `show …` rules sit before `show <layer>`; a template phrase reaches flow / buildout-map / distribution only where the template's signature fits the layer (`fit`), and nearest stays the model's — its second layer and threshold are not in the phrase
+- a name that fits several layers or areas comes back `ambiguous`, never a guess; rule order matters — the specific `show …` rules sit before `show <layer>`; a template phrase reaches a layer only where the template's signature fits it (`fit`), so density over lines is the model's, and nearest stays the model's — its second layer and threshold are not in the phrase; with an area, a tiled layer is an option only when it has a columns file, the template does not need full geometry, and no GeoJSON layer of the same noun fits; a phrase with a number (other than a ranking's), a comparison, two fuels, or a filter, style or save verb the template cannot carry out is left to the model, as is one with a word for a status, a kind, a nearby place, a table or a size (`UNCARRIED`, tested with the layer's noun removed, since "planned lines" is a layer), and a lone data word never names an area by partial match
 
 ### Session restore (Android discard / reload)
 
@@ -101,4 +111,4 @@ restorable `tm-drawer`, the table chunk only when it holds a table, and the chat
 
 ### Agent loop / OpenRouter client / the key
 
-- never call OpenRouter from a test; data reaches the model only through `summarise()` — the one exception is `showTemplate`'s page-computed summary (total, group count, top 3 groups or the template's own figures — `nearest` numbers only, no names; ≤ 1 KB, group labels ≤ 60 chars); the key goes in the `Authorization` header only — never a URL, error text, `recordDiagEvent` or the view; a confirm-free `dispatch` is only for the visitor's own local-command text; `planRoute`'s page-built summary — HIFLD substation names capped at 60 characters with control characters stripped, plus numbers — is a second exception to `summarise()`, recorded in the chat trust model
+- never call OpenRouter from a test; what the model sees of a result is each tool's `modelSees` (§ *What reaches the model*); the key goes in the `Authorization` header only — never a URL, error text, `recordDiagEvent` or the view; a confirm-free `dispatch` is only for the visitor's own local-command text

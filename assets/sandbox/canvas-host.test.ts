@@ -203,13 +203,34 @@ describe('downloads', () => {
 
   it('guards formula cells in CSV downloads, quote-aware', () => {
     const input = ['a,b', '=1+1,"@x"', '"q ""=""",-5,+y', '\tz,ok,x=y'].join('\n');
-    const want = ['a,b', "'=1+1,\"'@x\"", '"q ""=""",\'-5,\'+y', "'\tz,ok,x=y"].join('\n');
+    const want = ['a,b', "'=1+1,\"'@x\"", '"q ""=""",-5,\'+y', "'\tz,ok,x=y"].join('\n');
     expect(guardCsv(input)).toBe(want);
     const got: CanvasDownload[] = [];
     const c = start(HTML, { onDownload: d => got.push(d) });
     c.ready();
     c.from({ type: 'download', nonce: c.nonce(), name: 'r', mime: 'text/csv', data: '=cmd' });
     expect(got[0].data).toBe("'=cmd");
+  });
+
+  it.each(['-5', '-97.5', '-1.2e-7', '-1E+5'])('leaves the plain negative number %j, bare or quoted, wherever the field ends', (v) => {
+    for (const f of [v, `"${v}"`]) {
+      const csv = `${f},${f}\n${f}\r\n${f}`;
+      expect(guardCsv(csv)).toBe(csv);
+    }
+  });
+
+  it.each([
+    '=1+1', '+5', '+1', '@SUM(A1)', '-1+2', '-5-3', '-', '--5', '-A1', '-5%', '-5 ', '-.5', '-5.', '-1e',
+    "-2+3+cmd|' /C calc'!A0", '-5;=1', '-5\t=1',
+  ])('guards the field %j, bare or quoted', (v) => {
+    expect(guardCsv(`a,${v}`)).toBe(`a,'${v}`);
+    expect(guardCsv(`a,"${v}"`)).toBe(`a,"'${v}"`);
+  });
+
+  it('guards a field that only begins as a quoted negative number', () => {
+    expect(guardCsv('"-5"+1')).toBe(`"'-5"+1`);
+    expect(guardCsv('"-5""=1"')).toBe(`"'-5""=1"`);
+    expect(guardCsv('"-5,=1"')).toBe(`"'-5,=1"`);
   });
 
   it('a download with the wrong nonce is ignored', () => {

@@ -9,6 +9,7 @@
 // the table through table-open.ts. Real map-api / undo / filters.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { LayerSpecification } from 'maplibre-gl';
+import { featureFilter, type FilterSpecification } from '@maplibre/maplibre-gl-style-spec';
 
 vi.mock('../basemap.js', () => ({ switchBasemap: vi.fn(), switchProjection: vi.fn(), setBasemapLabels: vi.fn() }));
 vi.mock('../terrain.js', () => ({ setTerrain3d: vi.fn(), setBuildings3d: vi.fn(), setHillshade: vi.fn() }));
@@ -22,9 +23,13 @@ import { emit, on } from '../state-bus.js';
 import { formatUrlState } from '../url-state-codec.js';
 import '../url-state.js';
 import { undo } from '../undo.js';
+import { applyAllFilters } from '../filters.js';
 import { setWhere } from '../map-api.js';
 import { openTable } from '../ui/table-open.js';
 import { conditionForBin, mergeWhere, templateActions, flyBox, RATE_MAX, RATE_MS, MIN_SPAN } from './template-actions.js';
+import { validateWhere } from '../../src/registry/view-validate.js';
+import { layerById } from '../../src/registry/index.js';
+import { EIA_FUEL_MAP } from '../../src/colors/fuel.js';
 import type { TemplateAction } from '../sandbox/canvas-host.js';
 
 type Spec = LayerSpecification & { paint?: Record<string, unknown>; layout?: Record<string, unknown>; filter?: unknown };
@@ -104,7 +109,7 @@ describe('conditionForBin', () => {
     expect(c('osm-transmission-lines', 'nominal_kv', 'constructor').ok).toBe(false);
   });
   it('a fuel bucket → `in` its EIA codes / OSM values; other → `not_in` the rest', () => {
-    expect(c(GEN, 'energy_source', 'coal')).toEqual({ ok: true, result: [{ field: 'energy_source', op: 'in', value: ['BIT', 'SUB', 'LIG', 'PC'] }] });
+    expect(c(GEN, 'energy_source', 'coal')).toEqual({ ok: true, result: [{ field: 'energy_source', op: 'in', value: EIA_FUEL_MAP.coal }] });
     expect(c('osm-plants-points', 'source', 'oil')).toEqual({ ok: true, result: [{ field: 'source', op: 'in', value: ['oil', 'diesel'] }] });
     const other = c(GEN, 'energy_source', 'other');
     expect(other.ok && other.result[0].op).toBe('not_in');
@@ -174,6 +179,12 @@ describe('conditionForBin: a value-less "other" bucket', () => {
     expect(r.ok && r.result.map(x => x.op)).toEqual(['not_in', 'has']);
     expect(r.ok && r.result[0].value).toEqual(expect.any(Array));
   });
+  it.each([[GEN, 'energy_source'], ['osm-generators', 'source'], ['osm-pipelines-lines', 'substance']])(
+    '%s.%s: the map takes the conditions', (layer, field) => {
+      const r = conditionForBin(layer, field, 'other');
+      expect(r.ok).toBe(true);
+      expect(r.ok && validateWhere(layer, r.result)).toBeNull();
+    });
 });
 
 describe('mergeWhere', () => {
@@ -274,13 +285,57 @@ describe('templateActions: Undo is for the step the action recorded', () => {
     state.area = null;
     const h = make({ where: [mw] });
     act(h, 'where', { field: 'energy_source', bin: 'gas' });
-    expect(state.where[GEN]).toEqual([mw, { field: 'energy_source', op: 'in', value: ['NG', 'OG'] }]);
+    expect(state.where[GEN]).toEqual([mw, { field: 'energy_source', op: 'in', value: EIA_FUEL_MAP.gas }]);
     expect(state.area).toBeNull();
     expect(toast()?.textContent).toMatch(/within this chart's filters/);
     act(h, 'where', { field: 'energy_source', bin: 'gas' });
     expect(undoBtn()).toBeNull();
     expect(undo()).toBe(true);
     expect(undo()).toBe(false);
+  });
+});
+
+describe('templateActions: a group the legend has off', () => {
+  const PIPES = 'osm-pipelines-lines';
+  const frame = () => templateActions({ templateId: 'composition', layer: PIPES, payload: {
+    rows: [{ substance: 'gas', count: 3 }, { substance: 'other', count: 1 }],
+    roles: { by: [{ field: 'substance', role: 'category' }], measure: { name: 'count' } }, labels: {} } });
+  const drawn = (substance?: string) => {
+    const layer = state.map!.getLayer('osm-pipelines-lines') as unknown as Spec;
+    return featureFilter(layer.filter as FilterSpecification, 'layers[0].filter')
+      .filter({ zoom: 8 }, { type: 2, properties: substance === undefined ? {} : { substance } } as never);
+  };
+
+  it('Other on the pipelines: its legend bucket comes on, the map draws the group, and one Undo takes both back', () => {
+    const baseline = snap();
+    expect(state.legendFilters.substance.has('other')).toBe(false);
+    act(frame(), 'where', { field: 'substance', bin: 'other' });
+    expect([drawn('gas;water'), drawn('gas'), drawn()]).toEqual([true, false, false]);
+    expect(state.legendFilters.substance.has('other')).toBe(true);
+    expect(undo()).toBe(true);
+    expect(snap()).toBe(baseline);
+    expect(state.legendFilters.substance.has('other')).toBe(false);
+  });
+
+  it('Retired on the EIA generators: its status chip comes on, the map draws the group, and one Undo takes both back', () => {
+    const baseline = snap();
+    const id = layerById(GEN)!.mapLayerIds[0];
+    const retired = () => featureFilter((state.map!.getLayer(id) as unknown as Spec).filter as FilterSpecification, 'layers[0].filter')
+      .filter({ zoom: 8 }, { type: 1, properties: { gen_status: 'retired', energy_source: 'NG', sector_name: 'IPP CHP', nameplate_mw: 10 } } as never);
+    applyAllFilters();
+    expect(retired()).toBe(false);
+    act(make({ payload: { rows: [{ gen_status: 'retired', count: 1 }], labels: {},
+      roles: { by: [{ field: 'gen_status', role: 'category' }], measure: { name: 'count' } } } }), 'where', { field: 'gen_status', bin: 'retired' });
+    expect(retired()).toBe(true);
+    expect(undo()).toBe(true);
+    expect(snap()).toBe(baseline);
+    expect(retired()).toBe(false);
+  });
+
+  it('a group the legend has on leaves the legend as it is', () => {
+    const before = [...state.legendFilters.substance];
+    act(frame(), 'where', { field: 'substance', bin: 'gas' });
+    expect([...state.legendFilters.substance]).toEqual(before);
   });
 });
 
@@ -316,22 +371,22 @@ describe('templateActions', () => {
     state.where = { [GEN]: [{ field: 'nameplate_mw', op: '>=', value: 100 }] };
     const h = make();
     act(h, 'where', { field: 'energy_source', bin: 'gas' });
-    expect(state.where[GEN]).toEqual([{ field: 'nameplate_mw', op: '>=', value: 100 }, { field: 'energy_source', op: 'in', value: ['NG', 'OG'] }]);
+    expect(state.where[GEN]).toEqual([{ field: 'nameplate_mw', op: '>=', value: 100 }, { field: 'energy_source', op: 'in', value: EIA_FUEL_MAP.gas }]);
     expect(snap()).toContain('vx=');
     act(h, 'where', { layer: GEN, field: 'energy_source', bin: 'coal' });
-    expect(state.where[GEN][1]).toEqual({ field: 'energy_source', op: 'in', value: ['BIT', 'SUB', 'LIG', 'PC'] });
+    expect(state.where[GEN][1]).toEqual({ field: 'energy_source', op: 'in', value: EIA_FUEL_MAP.coal });
     expect(writes).toBe(2);
     expect(toast()?.textContent).toMatch(/Composition: .*coal/);
     // The toast's Undo takes back the last one; undo again the first.
     (toast()!.querySelector('.tpl-toast-undo') as HTMLButtonElement).click();
-    expect(state.where[GEN][1].value).toEqual(['NG', 'OG']);
+    expect(state.where[GEN][1].value).toEqual(EIA_FUEL_MAP.gas);
     expect(toast()).toBeNull();
   });
 
   it('where from a vega frame: the label maps back to its row key; Other (null) is refused', () => {
     const h = make({ labels: new Map([['energy_source', new Map<string, string | number | null>([['Gas', 'gas'], ['Other', null]])]]) });
     act(h, 'where', { field: 'energy_source', bin: 'Gas' });
-    expect(state.where[GEN]).toEqual([{ field: 'energy_source', op: 'in', value: ['NG', 'OG'] }]);
+    expect(state.where[GEN]).toEqual([{ field: 'energy_source', op: 'in', value: EIA_FUEL_MAP.gas }]);
     act(h, 'where', { field: 'energy_source', bin: 'Other' });
     act(h, 'where', { field: 'energy_source', bin: 'gas' });      // a key, not a label this frame drew
     expect(writes).toBe(1);

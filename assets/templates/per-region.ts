@@ -1,7 +1,7 @@
-// ─── Per region: the page's half of the points-per-polygon template ─────────
-// Role: what show-template.ts adds to a points-per-polygon payload (a layer's
-//       count, or sum of a measure, per region tag — dataset-query.ts shapeRows
-//       by a region field), and the county overlay it paints instead.
+// ─── Per region: the arithmetic behind the region templates ─────────────────
+// Role: value classes, their colours and labels, region outlines and centres, for
+//       the page halves that colour or draw regions
+//       (page/points-per-polygon.ts, page/pies-per-region.ts).
 //         classBreaks(values, k)  quantile class upper bounds (≤ k, distinct)
 //         classOf(v, breaks)      a value's class index
 //         rampColours(k)          k colours spread over the sequential RAMP (none for 0)
@@ -20,9 +20,9 @@
 //                    with repeats and straight-run midpoints dropped (rings
 //                    under 4 points go), no properties; null when the kind
 //                    has no layer or the file did not load. The boundary
-//                    file stays in state.sourcesData: it is that registry
-//                    layer's own source cache (loadSource), which the map,
-//                    the table and the next frame reuse without a refetch
+//                    file stays in that registry layer's own source cache
+//                    (loadFeatures), which the map, the table and the next
+//                    frame reuse without a refetch
 //         regionCentre(geometry)  where a region's pie sits: the area centroid of its
 //                    largest polygon (planar, in degrees; its outer ring), the middle of
 //                    its bounding box when the ring has no area; null for no polygon.
@@ -30,13 +30,9 @@
 //       Region codes are the tags region_join.py writes (scripts/region_join.py
 //       BOUNDARIES: the same key columns as here).
 //
-// Deps: layers/layer-data.ts (loadSource), layers/layer-source.ts
-//       (layerSourceId), state.ts (sourcesData, sourcesLoaded), area-filter.ts
-//       (AreaKind type).
+// Deps: layers/layer-data.ts (loadFeatures), area-filter.ts (AreaKind type).
 
-import { loadSource } from '../layers/layer-data.js';
-import { layerSourceId } from '../layers/layer-source.js';
-import { state } from '../state.js';
+import { loadFeatures } from '../layers/layer-data.js';
 import type { AreaKind } from '../../src/registry/area-filter.js';
 
 /** Sequential, light to dark (ColorBrewer YlGnBu 6). */
@@ -122,11 +118,10 @@ function polygonsOf(g: GeoJSON.Geometry | null | undefined): Ring[][] {
 export async function regionFeatures(kind: string, codes: ReadonlySet<string>): Promise<GeoJSON.Feature[] | null> {
   const def = regionLayer(kind);
   if (!def) return null;
-  try { await loadSource(def.layer); } catch { return null; }
-  const src = layerSourceId(def.layer);
-  if (!state.sourcesLoaded[src]) return null;
+  const features = await loadFeatures(def.layer);
+  if (!features) return null;
   const parts = new Map<string, Ring[][]>();
-  for (const f of (state.sourcesData[src] ?? []) as GeoJSON.Feature[]) {
+  for (const f of features) {
     const code = f.properties?.[def.key];
     if (typeof code !== 'string' || !codes.has(code)) continue;
     const polys = polygonsOf(f.geometry).flatMap(poly => {

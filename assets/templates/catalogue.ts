@@ -17,25 +17,30 @@
 //         source     loads the template's code only when it is shown: vega → a
 //                    builder module ((payload) → spec), html → the script text
 //                    (`?raw`, its own lazy chunk; never model text)
+//         page       loads the archetype's page half (page/*.ts, page-half.ts):
+//                    what it does on the page beyond the shared path
+//         regions    its feature ids are region codes (flown to, never selected)
+//         picks      vega only: the selections bridged to `where` actions
 //         nameKey    its i18n name (`template.<id>`)
 //         libs       names from src/registry/template-libs.json it loads
 //         ready      false: the archetype is catalogued but not built yet, and
-//                    show-template.ts refuses it as "not available yet"
+//                    template-accepts.ts refuses it as "not available yet"
 //       templatesFor(layerId) the ready templates whose signature the layer's
 //       roles fit (registry data only, so the layer panel's Visualize menu item
 //       can ask it from the boot bundle).
-//       Pure data and lazy loaders; read by show-template.ts, the chat's
+//       Pure data and lazy loaders; read by template-accepts.ts, the chat's
 //       snapshot check, the layer rows (templatesFor), the Visualize pane
 //       (ui-templates.ts) and (later) local phrases and the eval.
 //
 // Deps: src/registry/template-signatures.ts (TEMPLATE_SIGNATURES, fit),
-//       field-roles.ts (rolesOf), registry (LAYERS), payload.ts (types);
-//       vega/*.ts and html/*.js loaded on demand.
+//       field-roles.ts (rolesOf), registry (LAYERS), payload.ts and page-half.ts
+//       (types); vega/*.ts, html/*.js and page/*.ts loaded on demand.
 
 import { TEMPLATE_SIGNATURES, fit, type Signature, type Slot } from '../../src/registry/template-signatures.js';
 import { rolesOf, type Roles } from '../../src/registry/field-roles.js';
 import { LAYERS } from '../../src/registry/index.js';
 import type { TemplatePayload } from './payload.js';
+import type { PageHalf } from './page-half.js';
 
 export type TemplateKind = 'vega' | 'html';
 export type VegaBuilder = (p: TemplatePayload) => Record<string, unknown>;
@@ -51,6 +56,11 @@ export interface ParamSpec {
    *  length / area and time fields too, never count) instead of an amount to sum. */
   binned?: true;
 }
+
+/** A vega template's selections the runner bridges to `where` actions: the signal, which of the payload's
+ *  fields it picks (by / split / a month-binned time / the bins), the datum field it reads and the one
+ *  holding the row key (the same field: the value is the key). A signal the spec lacks is skipped. */
+export interface VegaPick { signal: string; of: 'by' | 'split' | 'time' | 'bins'; read: string; key: string }
 
 export interface TemplateDef {
   id: string;
@@ -68,6 +78,12 @@ export interface TemplateDef {
   libs: string[];
   ready: boolean;
   source?: TemplateSource;
+  /** What this archetype does on the page beyond the shared path; loaded only when it is shown. */
+  page?: () => Promise<PageHalf>;
+  /** Its feature ids are region codes: the frame may fly to one, never select it. */
+  regions?: true;
+  /** vega only: the selections bridged to `where` actions. */
+  picks?: readonly VegaPick[];
 }
 
 const sig = (id: string): Signature => {
@@ -101,18 +117,21 @@ export const CATALOGUE: readonly TemplateDef[] = [
   entry('composition', {
     ready: true,
     source: { kind: 'vega', load: async () => (await import('./vega/composition.js')).build },
+    picks: [{ signal: 'pick', of: 'by', read: 'label', key: 'key' }],
   }),
   entry('ranking', {
     ready: true,
     // `time` is optional: given, the bars race through the years (a slider).
     params: { by: { slot: 'CR', required: true }, time: { slot: 'T', required: false }, measure: { required: false }, top: { required: false } },
     source: { kind: 'vega', load: async () => (await import('./vega/ranking.js')).build },
+    picks: [{ signal: 'pick', of: 'by', read: 'label', key: 'key' }],
   }),
   // `measure` is the binned field; a histogram of its values, optionally stacked by `by`.
   entry('distribution', {
     ready: true,
     params: { by: { slot: 'C', required: false }, measure: { required: false, binned: true }, top: { required: false } },
     source: { kind: 'vega', load: async () => (await import('./vega/distribution.js')).build },
+    picks: [{ signal: 'pick', of: 'bins', read: 'label', key: 'key' }],
   }),
   entry('timeline', {
     ready: true,
@@ -120,18 +139,21 @@ export const CATALOGUE: readonly TemplateDef[] = [
     // `mode`: additions (default) or net, which also draws the retirement year's units below zero.
     params: { by: { slot: 'C', required: false }, time: { slot: 'T', required: true }, measure: { required: false }, top: { required: false }, mode: { required: false } },
     source: { kind: 'vega', load: async () => (await import('./vega/timeline.js')).build },
+    picks: [{ signal: 'leg', of: 'by', read: 'label', key: 'key' }, { signal: 'mon', of: 'time', read: 'mkey', key: 'mkey' }],
   }),
   // Points appearing by year (or month), coloured by an optional `by`, sized by the measure; plays and scrubs.
   entry('buildout-map', {
     ready: true, geometry: 'point', libs: ['maplibre-gl', 'maplibre-gl.css'],
     params: { by: { slot: 'C', required: false }, time: { slot: 'T', required: true }, measure: { required: false } },
     source: { kind: 'html', load: async () => (await import('./html/buildout-map.js?raw')).default },
+    page: async () => (await import('./page/buildout-map.js')).page,
   }),
   // A sankey: `by` the source side, `split` the target side, each kept to its `top` groups + Other.
   entry('flow', {
     ready: true, libs: ['d3', 'd3-sankey'],
     params: { by: { slot: 'C', required: true }, split: { slot: 'CR', required: true }, measure: { required: false }, top: { required: false } },
     source: { kind: 'html', load: async () => (await import('./html/flow.js?raw')).default },
+    page: async () => (await import('./page/flow.js')).page,
   }),
   entry('hierarchy'),
   entry('density', {
@@ -148,27 +170,34 @@ export const CATALOGUE: readonly TemplateDef[] = [
     ready: true,
     params: { by: { slot: 'C', required: true }, split: { slot: 'R', required: true }, measure: { required: false }, top: { required: false } },
     source: { kind: 'vega', load: async () => (await import('./vega/compare-regions.js')).build },
+    page: async () => (await import('./page/compare-regions.js')).page,
+    picks: [{ signal: 'pick', of: 'by', read: 'label', key: 'key' }, { signal: 'reg', of: 'split', read: 'region', key: 'rkey' }],
   }),
   // Per region tag (no spatial join): by counties the main map is painted (county-overlay.ts) and the
   // frame lists the counties; by states / NERC / BA / countries / admin-1 the frame draws their outlines
-  // (per-region.ts, from the app's own GeoJSON boundaries); by retail the list alone.
+  // (per-region.ts, from the app's own GeoJSON boundaries); by retail the list alone
+  // (page half: page/points-per-polygon.ts).
   entry('points-per-polygon', {
-    ready: true, libs: ['maplibre-gl', 'maplibre-gl.css'],
+    ready: true, libs: ['maplibre-gl', 'maplibre-gl.css'], regions: true,
     source: { kind: 'html', load: async () => (await import('./html/points-per-polygon.js?raw')).default },
+    page: async () => (await import('./page/points-per-polygon.js')).page,
   }),
   // One pie per region (`split`: states, countries or admin-1) on a map, its slices the `by` groups (top + Other),
-  // its area the region's total (page half: per-region.ts regionCentre, regionFeatures).
+  // its area the region's total (page half: page/pies-per-region.ts).
   entry('pies-per-region', {
-    ready: true, libs: ['maplibre-gl', 'maplibre-gl.css'],
+    ready: true, libs: ['maplibre-gl', 'maplibre-gl.css'], regions: true,
     params: { by: { slot: 'C', required: true }, split: { slot: 'R', required: true }, measure: { required: false }, top: { required: false } },
     source: { kind: 'html', load: async () => (await import('./html/pies-per-region.js?raw')).default },
+    page: async () => (await import('./page/pies-per-region.js')).page,
   }),
-  // Each point's distance to the nearest feature of `layer2` (a GeoJSON point layer), `within` km the threshold.
+  // Each point's distance to the nearest feature of `layer2` (a GeoJSON point layer), `within` km the threshold
+  // (page half: page/nearest.ts).
   // ready: false: not offered in the gallery or the chat.
   entry('nearest', {
     ready: false, geometry: 'point', libs: ['maplibre-gl', 'maplibre-gl.css'],
     params: { by: { slot: 'C', required: false }, layer2: { required: false }, within: { required: false } },
     source: { kind: 'html', load: async () => (await import('./html/nearest.js?raw')).default },
+    page: async () => (await import('./page/nearest.js')).page,
   }),
   entry('crossings', { geometry: 'full' }),
 ];

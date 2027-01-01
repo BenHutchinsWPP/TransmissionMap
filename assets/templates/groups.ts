@@ -7,8 +7,8 @@
 //       first `top` kept and the rest summed
 //       into "Other"; each with its display label (labels `value.<field>.<v>`,
 //       null → labels.none) and colour (payload.colours, else NEUTRAL by rank,
-//       OTHER_COLOUR for "Other"). Shared by the Vega builders and
-//       show-template.ts's summary, so the chart and what a model is told agree.
+//       OTHER_COLOUR for "Other"). Shared by the Vega builders and the
+//       summary figures (summary.ts, page/), so chart and model text agree.
 //
 // Deps: payload.ts (types).
 

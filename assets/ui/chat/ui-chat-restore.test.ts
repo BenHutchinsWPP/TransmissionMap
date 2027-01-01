@@ -9,7 +9,7 @@
 // Deps: ui-chat.js with drawer.js, ui-canvas.js, ui-chart.js, agent/tools.js (dispatch),
 //       local-commands, view-state, url-state-codec, undo and the catalogue
 //       mocked; agent/loop.js's ask is scripted (history/validateHistory real);
-//       templates/show-template.js's showTemplate mocked (its validator real).
+//       templates/show-template.js's showTemplate mocked (template-accepts.js real).
 // Template cards are kept as {templateId, layer, params}: a Vega one is drawn
 // again at once, an html one on Re-run, both through showTemplate.
 
@@ -30,12 +30,16 @@ const m = vi.hoisted(() => ({
   showTemplate: vi.fn(),
   /** Free frame slots for restored redraws (ui-canvas.ts claimRestoreSlots). */
   slots: 3,
+  /** Whether a frame can be drawn without closing one (ui-canvas.ts frameFree). */
+  free: true,
+  /** The map's tiles (drawer.ts mapIdle): resolved, or held open by a test. */
+  idle: Promise.resolve() as Promise<void>,
 }));
 
 vi.mock('../drawer.js', () => {
   const p = document.createElement('div');
   document.body.replaceChildren(p);
-  return { panel: () => p, openPane: (_id: unknown, ...a: unknown[]) => { m.opened.push(a); } };
+  return { panel: () => p, openPane: (_id: unknown, ...a: unknown[]) => { m.opened.push(a); }, mapIdle: () => m.idle };
 });
 vi.mock('./ui-canvas.js', () => ({
   canvasCard: (...a: unknown[]) => {
@@ -47,6 +51,7 @@ vi.mock('./ui-canvas.js', () => ({
   closeAllCanvases: () => {},
   claimRestoreSlots: (n: number) => { const k = Math.min(n, m.slots); m.slots -= k; return k; },
   releaseRestoreSlot: () => { m.slots++; },
+  frameFree: () => m.free,
 }));
 vi.mock('./ui-chart.js', () => ({
   chartCard: (c: { title: string }) => Object.assign(document.createElement('figure'), { className: 'chat-chart', textContent: c.title }),
@@ -117,6 +122,8 @@ beforeEach(() => {
   setHidden(false);
   m.dispatch.mockReset();
   m.slots = 3;
+  m.free = true;
+  m.idle = Promise.resolve();
   m.showTemplate.mockReset();
 });
 
@@ -450,6 +457,66 @@ describe('template cards', () => {
     expect(m.showTemplate).toHaveBeenCalledTimes(2);
     expect(m.slots).toBe(2);             // each claim given back once its redraw settled
     expect(document.querySelectorAll('.chat-canvas-restored[data-kind="vega"] .chat-canvas-rerun')).toHaveLength(4);
+  });
+
+  /** One restored Vega card, with the map's tiles held open until the returned function is called. */
+  function seedCard(templateId: string, layer: string, params: Record<string, unknown>): () => void {
+    const entries = [{ t: 'template', kind: 'vega', title: 'Card', templateId, layer, params }];
+    sessionStorage.setItem('tm-chat', JSON.stringify({ v: 1, hash: location.hash, at: 1, data: { busy: false, model: 'openai/gpt-6-luna', cost: 0, entries, messages: [] } }));
+    m.showTemplate.mockResolvedValue({ ok: true, result: { shown: true } });
+    let loaded!: () => void;
+    m.idle = new Promise(r => { loaded = r; });
+    return () => loaded();
+  }
+
+  it('a restored card that reads the current view waits for the tiles; the restore itself does not', async () => {
+    const loaded = seedCard('ranking', 'railroads', {});
+    const c = await load();
+    await c.resumeChat();
+    expect(document.querySelectorAll('.chat-canvas-restored[data-kind="vega"]')).toHaveLength(1);
+    await new Promise(r => setTimeout(r, 20));
+    expect(m.showTemplate).not.toHaveBeenCalled();
+    expect(m.slots).toBe(2);             // its frame slot stays claimed while it waits
+    loaded();
+    await vi.waitFor(() => expect(m.slots).toBe(3));
+    expect(m.showTemplate).toHaveBeenCalledTimes(1);
+    expect(m.showTemplate).toHaveBeenCalledWith({ template: 'ranking', layer: 'railroads' }, expect.anything());
+  });
+
+  it('a restored card whose frame slot was taken while it waited stays Re-run, and Re-run draws it', async () => {
+    const loaded = seedCard('ranking', 'railroads', {});
+    m.showTemplate.mockImplementation(async (_a: unknown, h: { render: (...a: unknown[]) => Promise<{ error?: string }> }) => {
+      const out = await h.render('vega', 'Card', {}, undefined, { partial: [] });
+      return out.error ? { ok: false, reason: out.error } : { ok: true, result: { shown: true } };
+    });
+    const c = await load();
+    await c.resumeChat();
+    m.free = false;                      // the visitor's own charts took every frame
+    loaded();
+    await vi.waitFor(() => expect(m.slots).toBe(3));
+    expect(m.rendered).toHaveLength(0);
+    expect(document.querySelector('.chat-canvas-restored .chat-canvas-error')!.textContent).toBe('');
+    const again = document.querySelector<HTMLButtonElement>('.chat-canvas-restored .chat-canvas-rerun')!;
+    expect(again.disabled).toBe(false);
+    again.click();
+    await vi.waitFor(() => expect(m.rendered).toHaveLength(1));
+  });
+
+  it('a card that left the page while it waited is not drawn', async () => {
+    const loaded = seedCard('ranking', 'railroads', {});
+    const c = await load();
+    await c.resumeChat();
+    document.querySelector('.chat-canvas-restored')!.remove();
+    loaded();
+    await vi.waitFor(() => expect(m.slots).toBe(3));
+    expect(m.showTemplate).not.toHaveBeenCalled();
+  });
+
+  it('a restored card on a layer read whole is drawn while the tiles still load', async () => {
+    seedCard('composition', 'eia-generators', COMP.params);
+    const c = await load();
+    await c.resumeChat();
+    await vi.waitFor(() => expect(m.showTemplate).toHaveBeenCalledTimes(1));
   });
 
   it('a template that fails again shows why and keeps Re-run', async () => {

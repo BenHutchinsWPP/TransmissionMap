@@ -48,23 +48,26 @@ Which of the 15 template archetypes (`src/registry/template-signatures.ts`) each
 | us-states | polygon | Y | Y | Y | — | — | — | — | Y | — | — | — | — | — | — | — |
 | us-counties | polygon | P | P | P | — | — | P | P | P | — | — | — | — | — | — | — |
 | us-zcta | polygon | P | P | P | — | — | — | — | P | — | — | — | — | — | — | — |
+| wildfire-board | point | Y | Y | Y | — | — | Y | Y | Y | — | Y | Y | Y | Y | Y | — |
+| wildfire-ahead | polygon | Y | Y | Y | — | — | Y | Y | Y | — | Y | Y | Y | Y | — | — |
+| fire-history-lines | line | Y | Y | Y | Y | — | Y | Y | — | Y | Y | Y | Y | Y | — | Y |
 
 ## By archetype
 
 | archetype | signature | Y | D | P | R | families that fit |
 |---|---|---|---|---|---|---|
-| composition | C | 20 | 11 | 3 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions |
-| ranking | CR | 20 | 11 | 3 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions |
-| distribution | MT, length / area too | 19 | 11 | 3 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions |
-| timeline | T | 7 | 3 | 0 | 0 | transmission, generators, renewable, land, load, regions |
+| composition | C | 23 | 11 | 3 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions, conditions |
+| ranking | CR | 23 | 11 | 3 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions, conditions |
+| distribution | MT, length / area too | 22 | 11 | 3 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions, conditions |
+| timeline | T | 8 | 3 | 0 | 0 | transmission, generators, renewable, land, load, regions, conditions |
 | buildout-map | T, on point | 4 | 0 | 0 | 0 | generators, load |
-| flow | C + CR | 16 | 11 | 2 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions |
-| hierarchy | CR + C | 16 | 11 | 2 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions |
-| density | —, on point/polygon | 19 | 7 | 2 | 0 | substations, transmission, generators, pipelines, renewable, land, load, regions |
-| lines-by-class | C, on line | 2 | 0 | 5 | 0 | transmission, pipelines, rail |
-| scatter | MT + MT | 12 | 3 | 0 | 0 | substations, transmission, generators, renewable, land, load, regions |
-| compare-regions | R + C | 10 | 8 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load |
-| points-per-polygon | R | 10 | 8 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load |
-| pies-per-region | R + C | 10 | 8 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load |
-| nearest | —, on point, + point layer | 10 | 2 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load |
-| crossings | —, on line, + polygon layer | 2 | 0 | 5 | 0 | transmission, pipelines, rail |
+| flow | C + CR | 19 | 11 | 2 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions, conditions |
+| hierarchy | CR + C | 19 | 11 | 2 | 0 | substations, transmission, generators, pipelines, rail, renewable, land, load, regions, conditions |
+| density | —, on point/polygon | 21 | 7 | 2 | 0 | substations, transmission, generators, pipelines, renewable, land, load, regions, conditions |
+| lines-by-class | C, on line | 3 | 0 | 5 | 0 | transmission, pipelines, rail, conditions |
+| scatter | MT + MT | 15 | 3 | 0 | 0 | substations, transmission, generators, renewable, land, load, regions, conditions |
+| compare-regions | R + C | 13 | 8 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load, conditions |
+| points-per-polygon | R | 13 | 8 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load, conditions |
+| pies-per-region | R + C | 13 | 8 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load, conditions |
+| nearest | —, on point, + point layer | 11 | 2 | 0 | 0 | substations, transmission, generators, pipelines, renewable, load, conditions |
+| crossings | —, on line, + polygon layer | 3 | 0 | 5 | 0 | transmission, pipelines, rail, conditions |

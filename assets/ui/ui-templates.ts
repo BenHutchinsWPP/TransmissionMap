@@ -32,8 +32,10 @@
 // Deps: drawer.ts (panel, openPane, paneOpen, registerSnapshotPart, mapIdle,
 //       drawerChanged), ui-canvas.ts (canvasCard, claimRestoreSlots,
 //       releaseRestoreSlot), services-dom.ts (el),
-//       templates/show-template.ts (showTemplate, validateTemplateArgs,
-//       formChoices, coverageArea, fieldLabel, measureLabel, TOP_*, WITHIN_*), templates/catalogue.ts
+//       templates/show-template.ts (showTemplate, fieldLabel, measureLabel),
+//       templates/template-accepts.ts (validateTemplateArgs, formChoices,
+//       coverageArea, viewOnly),
+//       templates/template-params.ts (TOP_*, WITHIN_*), templates/catalogue.ts
 //       (templatesFor, templateById), registry (LAYERS, layerById),
 //       area-filter.ts (areaCondition), ../area-labels.ts, state.ts, state-bus.ts
 //       (on), visibility.ts (setLayerVisibility), field-schema.ts / field-roles.ts
@@ -44,10 +46,9 @@
 import { panel, openPane, paneOpen, registerSnapshotPart, mapIdle, drawerChanged } from './drawer.js';
 import { canvasCard, claimRestoreSlots, releaseRestoreSlot } from './chat/ui-canvas.js';
 import { el } from './services-dom.js';
-import {
-  showTemplate, validateTemplateArgs, formChoices, coverageArea, viewOnly, fieldLabel, measureLabel,
-  TOP_MIN, TOP_MAX, TOP_DEFAULT, WITHIN_MIN, WITHIN_MAX, WITHIN_DEFAULT, type FormChoices,
-} from '../templates/show-template.js';
+import { showTemplate, fieldLabel, measureLabel } from '../templates/show-template.js';
+import { validateTemplateArgs, formChoices, coverageArea, viewOnly, type FormChoices } from '../templates/template-accepts.js';
+import { TOP_MIN, TOP_MAX, TOP_DEFAULT, WITHIN_MIN, WITHIN_MAX, WITHIN_DEFAULT } from '../templates/template-params.js';
 import { FIELD_SCHEMA, type FieldOp } from '../../src/registry/field-schema.js';
 import { rolesOf } from '../../src/registry/field-roles.js';
 import { getUnits, unitLabel } from '../../src/units.js';

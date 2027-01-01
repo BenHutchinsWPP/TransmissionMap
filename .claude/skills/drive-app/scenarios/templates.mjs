@@ -2,7 +2,7 @@
 // The `templates` scenario of drive.mjs (see SKILL.md); helpers come from ../harness.mjs.
 import path from 'node:path';
 import os from 'node:os';
-import { PREVIEW, OUT, log, check, open, ready, settle, mod, st, shot, hashOf, inked, reset, call, openChat, chatRig, NEAREST_READY, templateKit, snap } from '../harness.mjs';
+import { PREVIEW, OUT, log, check, open, ready, settle, mod, st, shot, hashOf, inked, reset, call, openChat, chatRig, NEAREST_READY, templateKit, snap, hideTab } from '../harness.mjs';
 
   // Page-owned templates (Tools ▸ Visualize…, the chat's showTemplate), in three
   // parts (TM_PARTS=base,spread,flows; default all): the first six templates over
@@ -370,6 +370,7 @@ async function templatesBase(ctx) {
     await cardShot(pps.card, 'templates-9d-per-state-frame');
     // Hover a filled state in the frame: the tooltip names it.
     const blue = await findPixel(pps.frame, '.maplibregl-canvas', (r, g, b) => b > 150 && r < 120);
+    check('per state: a filled state to hover', !!blue);
     if (blue) {
       const [x, y] = await inFrame(pps.card, blue);
       await page.mouse.move(x, y);
@@ -434,11 +435,7 @@ async function templatesBase(ctx) {
   // ── 4 · Reload the tab: Visualize and chat template cards come back ──
   const vizBefore = await page.$$eval('.tv-cards > .chat-canvas', cs => cs.map(c => `${c.dataset.kind}:${c.querySelector('.chat-canvas-title')?.textContent}`));
   const linkBefore = await hashOf(page);
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-  });
+  await hideTab(page);
   const hits1 = rig.hits.length;
   await page.reload();
   await ready(page);
@@ -547,11 +544,7 @@ async function templatesBase(ctx) {
     await p.waitForTimeout(2500);
     const link = await hashOf(p);
     const before = await p.$$eval('#td-ask .chat-canvas[data-template] .chat-canvas-title', ts => ts.map(t => t.textContent));
-    await p.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-    });
+    await hideTab(p);
     const h0 = chat.hits.length;
     await p.reload();
     await ready(p);
@@ -688,10 +681,22 @@ async function templatesSpread(ctx) {
     await mod(page, '/assets/ui/panel-mirror.ts', m => m.commitArea({ kind: 'states', codes: ['TX', 'CA', 'NY'] }));
     await page.waitForTimeout(500);
     const cr3 = await showViz(SUBS2, 'compare-regions');
-    const regions = await cr3.frame.evaluate(() => [...document.querySelectorAll('svg text, text')].length).catch(() => 0);
     cardOk('compare-regions TX/CA/NY', cr3, 'rendered');
-    const panels = await live(`null`);
-    check('compare-regions TX/CA/NY: inked', (await ink(cr3.frame)) > 2000, String(await ink(cr3.frame)) + ' ' + String(regions) + String(panels ?? ''));
+    check('compare-regions TX/CA/NY: inked', (await ink(cr3.frame)) > 2000, String(await ink(cr3.frame)));
+    // The panels' own data: the spec the frame was sent (data.values), one rkey per region.
+    const sent = await cr3.frame.evaluate(() => {
+      const found = [];
+      const walk = o => {
+        if (!o || typeof o !== 'object') return;
+        if (Array.isArray(o)) { o.forEach(walk); return; }
+        if (o.data && Array.isArray(o.data.values)) found.push(o.data.values);
+        for (const x in o) walk(o[x]);
+      };
+      walk(window.__tmIn ?? []);
+      return found.sort((a, b) => b.length - a.length)[0] ?? [];
+    }).catch(() => []);
+    const regionsIn = [...new Set(sent.map(r => r.rkey))].sort();
+    check('compare-regions TX/CA/NY: the panels are those three states', regionsIn.join() === 'CA,NY,TX', JSON.stringify(regionsIn));
     await cardShot(cr3.card, 'templates-s-2-compare-tx-ca-ny');
     await mod(page, '/assets/ui/panel-mirror.ts', m => m.commitArea(null));
     await page.waitForTimeout(500);
@@ -832,11 +837,7 @@ async function templatesSpread(ctx) {
 
   // Reload: Vega cards come back into free frame slots (≤ 3 live), the rest as Re-run.
   const before = await page.$$eval('.tv-cards > .chat-canvas', cs => cs.map(c => c.querySelector('.chat-canvas-title')?.textContent));
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-  });
+  await hideTab(page);
   await page.reload();
   await ready(page);
   await idle();
@@ -1025,11 +1026,7 @@ async function templatesFlows(ctx) {
 
   // ── Reload: every html card comes back as Re-run ──
   const before = await page.$$eval('.tv-cards > .chat-canvas', cs => cs.map(c => c.querySelector('.chat-canvas-title')?.textContent));
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-  });
+  await hideTab(page);
   await page.reload();
   await ready(page);
   await idle();

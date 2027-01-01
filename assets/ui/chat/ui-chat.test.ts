@@ -8,7 +8,7 @@
 // The model picker groups by provider and labels each model with its
 // intelligence index and $ per million tokens once the catalogue lands.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const m = vi.hoisted(() => ({
   view: 'l=a',
@@ -20,6 +20,12 @@ const m = vi.hoisted(() => ({
   /** The next message's model call renders a canvas (DispatchOpts.render) before its chip. */
   render: false,
   rendered: [] as unknown[][],
+  /** The next message comes back as a choice of layers. */
+  choose: false,
+  /** The next message's model answer. */
+  answer: { text: '' } as { text: string; truncated?: true },
+  /** Holds runLocal's outcome, and a model answer, back until a test releases it. */
+  gate: Promise.resolve() as Promise<void>,
 }));
 
 vi.mock('./ui-canvas.js', () => ({
@@ -55,9 +61,21 @@ vi.mock('../../agent/openrouter.js', async (orig) => {
 });
 vi.mock('../../agent/loop.js', () => ({
   newSession: () => ({ messages: [], cost: 0 }),
-  runLocal: async () => ({ kind: 'answer', text: '', runs: [] }),
+  runLocal: async (_s: unknown, _t: string, c: { tool: string; args: unknown }, opts: { signal?: AbortSignal; onRun: (r: unknown) => void;
+    render?: (k: string, t: string, p: unknown, i?: unknown, x?: unknown) => Promise<unknown> }) => {
+    await m.gate;
+    // As showTemplate: the signal reaches the render host only.
+    const outcome = opts.render ? { ok: true, result: await opts.render('vega', 'Chart', {}) } : { ok: false, reason: 'unavailable' };
+    opts.onRun({ name: c.tool, args: c.args, source: 'local', outcome });
+    return { kind: 'answer', source: 'local', text: '', runs: [] };
+  },
   ask: async (_s: unknown, _t: string, opts: { onRun: (r: unknown) => void; onCall: (n: string, a: unknown) => void;
     render: (k: string, t: string, p: unknown, i?: unknown, x?: unknown) => Promise<unknown> }) => {
+    if (m.choose) {
+      const option = (id: string) => ({ label: id, call: { tool: 'showTemplate', args: { template: 'ranking', layer: id } } });
+      return { kind: 'choose', what: 'layer', options: [option('one'), option('two')], more: 0 };
+    }
+    await m.gate;
     if (m.render) {
       opts.onCall('showCanvas', { title: 'A page', html: '<p>x</p><img src=x onerror="window.pwned=1">' });
       const outcome = await opts.render('html', 'A page', '<p>x</p>', { n: 1 }, { partial: ['EIA Power Plants'] });
@@ -72,7 +90,7 @@ vi.mock('../../agent/loop.js', () => ({
       m.view = after;
       opts.onRun({ name, args: {}, source: 'model', outcome: { ok: true, result: null } });
     }
-    return { kind: 'answer', text: '', runs: [] };
+    return { kind: 'answer', ...m.answer, runs: [] };
   },
 }));
 
@@ -212,5 +230,88 @@ describe('canvas render', () => {
     const card = log.findIndex(e => e.matches('.chat-canvas'));
     expect(chip).toBeGreaterThan(code);
     expect(card).toBe(chip + 1);
+  });
+});
+
+describe('an answer that reached the reply length limit', () => {
+  const NOTE = 'This answer reached the reply length limit and may be incomplete. Ask for the rest, or for a shorter answer.';
+  beforeEach(() => {
+    setKey('sk-or-v1-' + 'x'.repeat(40), false);
+    openChat();
+    m.calls = []; m.analysis = null;
+  });
+  afterEach(() => { m.answer = { text: '' }; });
+  const added = async () => {
+    const log = document.querySelector('.chat-log')!;
+    const before = log.children.length;
+    await send('summarise');
+    return [...log.children].slice(before).map(e => e.textContent);
+  };
+
+  it('ends with the text and then the note', async () => {
+    m.answer = { text: 'The largest plants are', truncated: true };
+    expect(await added()).toEqual(['summarise', 'The largest plants are', NOTE]);
+  });
+
+  it('shows the note alone when there is no text', async () => {
+    m.answer = { text: '', truncated: true };
+    expect(await added()).toEqual(['summarise', NOTE]);
+  });
+
+  it('adds no note to a complete answer', async () => {
+    m.answer = { text: 'All of them' };
+    expect(await added()).toEqual(['summarise', 'All of them']);
+  });
+});
+
+describe('a layer picked from the offered ones', () => {
+  beforeEach(() => {
+    openChat();
+    m.calls = [];
+    m.render = false;
+    m.analysis = null;
+    m.choose = true;
+    m.rendered = [];
+    m.gate = Promise.resolve();
+  });
+  afterEach(() => { m.choose = false; });
+  const options = () => [...[...document.querySelectorAll('.chat-choose')].at(-1)!.querySelectorAll('button')];
+
+  it('draws its chart as a card in the conversation', async () => {
+    await send('miles by owner in Arizona');
+    options()[0].click();
+    await vi.waitFor(() => expect(lastChip().getAttribute('data-tool')).toBe('showTemplate'));
+    expect(lastChip().getAttribute('data-ok')).toBe('true');
+    expect(m.rendered).toHaveLength(1);
+  });
+
+  it('does nothing while another message is being answered', async () => {
+    await send('miles by owner in Arizona');
+    const option = options()[0];
+    m.choose = false;
+    let release!: () => void;
+    m.gate = new Promise(r => { release = r; });
+    const chips = document.querySelectorAll('.chat-chip').length;
+    const next = send('something else');
+    option.click();
+    expect(document.querySelectorAll('.chat-chip')).toHaveLength(chips);
+    expect(m.rendered).toHaveLength(0);
+    expect(option.disabled).toBe(false);
+    release();
+    await next;
+    option.click();
+    await vi.waitFor(() => expect(m.rendered).toHaveLength(1));
+  });
+
+  it('stopped before its chart is ready, draws no card and frees Send again', async () => {
+    let release!: () => void;
+    m.gate = new Promise(r => { release = r; });
+    await send('miles by owner in Arizona');
+    options()[0].click();
+    expect(document.querySelector('.chat-stop')!.hasAttribute('hidden')).toBe(false);
+    document.querySelector<HTMLButtonElement>('.chat-stop')!.click();
+    release();
+    await vi.waitFor(() => expect(document.querySelector('.chat-send')!.hasAttribute('hidden')).toBe(false));
+    expect(m.rendered).toHaveLength(0);
   });
 });

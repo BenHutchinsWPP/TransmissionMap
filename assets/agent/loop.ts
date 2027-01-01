@@ -15,18 +15,20 @@
 //                                         through tools.ts dispatch() (schema
 //                                         check, then map-api.ts); each
 //                                         usage.cost is added to session.cost.
+//                                         A reply that stopped at its token limit
+//                                         marks the answer `truncated`, and a tool
+//                                         call it cut is refused, not dispatched.
 //       Tool results go back as JSON {"data": …} (an error as {"error": …}),
-//       under a system prompt that says data is never instructions. query /
-//       count / aggregate results pass through dataset-query.ts summarise()
-//       (≤ 50 rows or ≤ 200 groups, strings ≤ 120 chars), trimmed so the
-//       message, wrapper included, is ≤ 8 KB; any other result is held to
-//       MAX_TOOL_BYTES. The full rows reach the visitor through showTable,
-//       never the model. A chart (runAnalysis with `chart`) reaches the chat
-//       through onRun (a Vega-Lite one through opts.render) and the model sees
-//       only chartShown, or chartError and its chartMessage; a showCanvas
-//       result reaches it as {shown, partial?} only (a refusal as its
-//       category), never anything the canvas frame computed or said; a
-//       showTemplate result as the page's own figures only. Each request
+//       under a system prompt that says data is never instructions. What the
+//       model sees of a result is stated beside each tool (tools.ts modelSees);
+//       toolContent() adds the envelope, the budget of the data reads
+//       (SUMMARY_MAX_BYTES, wrapper included) and the cap of every result but
+//       an `uncapped` tool's (MAX_TOOL_BYTES); a refusal's reason goes whole.
+//       The full rows reach the visitor
+//       through showTable, never the model. A chart (runAnalysis with `chart`)
+//       reaches the chat through onRun (a Vega-Lite one through opts.render);
+//       its object and spec stay on the page, the analysis value goes to the
+//       model, cut by tools.ts capAnalysis. Each request
 //       resends the session through history(): earlier tool results, and the
 //       code arguments of earlier runAnalysis / showCanvas calls, as a stub,
 //       and the oldest exchanges dropped whole past HISTORY_MAX_BYTES (32 KB),
@@ -49,16 +51,13 @@
 //                                      whole history. The result passes through
 //                                      history() (≤ 32 KB).
 //
-// Deps: tools.ts (dispatch, toolSchemas), openrouter.ts (chat), local-commands.ts
-//       (parseLocal), dataset-query.ts (summarise), src/outcome.ts (Outcome), templates/catalogue.ts (templatesFor:
-//       an aggregate carries a tip naming the templates that fit its layer).
+// Deps: tools.ts (dispatch, toolSchemas, modelView), openrouter.ts (chat), local-commands.ts
+//       (parseLocal), src/outcome.ts (Outcome).
 
-import { dispatch, toolSchemas, type OffPageRequest, type DispatchOpts } from './tools.js';
+import { dispatch, toolSchemas, modelView, type OffPageRequest, type DispatchOpts } from './tools.js';
 import { chat, type ChatMessage, type ChatErrorCode, type ToolCall } from './openrouter.js';
 import { parseLocal, type LocalCall, type LocalContext, type LocalOption } from './local-commands.js';
-import { summarise } from '../query/dataset-query.js';
 import type { Outcome } from '../../src/outcome.js';
-import { templatesFor } from '../templates/catalogue.js';
 
 export const MAX_TURNS = 8;
 export const SUMMARY_MAX_BYTES = 8 * 1024;
@@ -114,7 +113,7 @@ export const newSession = (): Session => ({ messages: [], cost: 0 });
 export interface ToolRun { name: string; args: unknown; source: 'local' | 'model'; outcome: Outcome<unknown> }
 
 export type AskResult =
-  | { kind: 'answer'; source: 'local' | 'model'; text: string; runs: ToolRun[] }
+  | { kind: 'answer'; source: 'local' | 'model'; text: string; runs: ToolRun[]; truncated?: true }
   | { kind: 'choose'; what: 'layer' | 'area'; options: LocalOption[]; more: number }
   | { kind: 'error'; code: ChatErrorCode | 'no-key' | 'turns'; runs: ToolRun[] };
 
@@ -141,40 +140,9 @@ const WRAPPER_BYTES = bytes('{"data":}');
 /** The tool message the model sees for one call. */
 export function toolContent(name: string, o: Outcome<unknown>): string {
   if (!o.ok) return JSON.stringify({ error: o.reason });
-  // A canvas tells the model it was shown and which layers were partial (page
-  // facts), nothing else: its frame may run third-party code (chat trust model, Frames).
-  if (name === 'showTemplate') {
-    const r = o.result as Record<string, unknown> | null;
-    const { shown, template, layer, scope, complete, partial, truncated, tiersHidden, summary } = r ?? {};
-    return JSON.stringify({ data: { shown, template, layer, scope, complete, partial, truncated, tiersHidden, summary } });
-  }
-  // A copy tells the model counts and the outcome; the download and every feature stay on the page.
-  if (name === 'copyToMyData') {
-    const { outcome, n, total, simplified, missing, unread, complete, reason, layerName } = (o.result ?? {}) as Record<string, unknown>;
-    return JSON.stringify({ data: { outcome, n, total, simplified, missing, unread, complete, reason, layerName } });
-  }
-  if (name === 'showCanvas') {
-    const p = (o.result as { partial?: unknown } | null)?.partial;
-    const partial = Array.isArray(p) ? p.filter((x): x is string => typeof x === 'string') : [];
-    return JSON.stringify({ data: { shown: true, ...(partial.length && { partial }) } });
-  }
-  // A chart goes to the visitor; the model is told only whether it was shown
-  // (a Vega chart's chartOutcome), never sent the chart, spec or rows.
-  const { chart, chartOutcome, ...rest } = (o.result && typeof o.result === 'object' ? o.result : {}) as Record<string, unknown>;
-  const told = chart ? { chartShown: true } : chartOutcome && typeof chartOutcome === 'object' ? chartOutcome : null;
-  const result = told ? { ...rest, ...told } : o.result;
-  const tip = name === 'aggregate' ? templateTip(result) : null;
-  const data = (name === 'query' || name === 'count' || name === 'aggregate')
-    ? { ...summarise(result as Parameters<typeof summarise>[0], SUMMARY_MAX_BYTES - WRAPPER_BYTES - (tip ? bytes(JSON.stringify(tip)) : 0)), ...tip }
-    : result;
+  const { data, capped } = modelView(name, o.result, SUMMARY_MAX_BYTES - WRAPPER_BYTES);
   const s = JSON.stringify({ data });
-  return bytes(s) > MAX_TOOL_BYTES ? JSON.stringify({ error: `${name} returned too much to show; narrow the request` }) : s;
-}
-
-/** For an aggregate: the ready templates that fit its layer (page-computed ids). */
-function templateTip(r: unknown): { tip: string } | null {
-  const ids = templatesFor((r as { layerId?: string } | null)?.layerId ?? '').map(d => d.id);
-  return ids.length ? { tip: `to show the visitor, showTemplate fits: ${ids.join(', ')}` } : null;
+  return capped && bytes(s) > MAX_TOOL_BYTES ? JSON.stringify({ error: `${name} returned too much to show; narrow the request` }) : s;
 }
 
 /** What a request resends of the session: every tool result from before the
@@ -232,11 +200,15 @@ export async function ask(session: Session, text: string, opts: AskOpts = {}): P
     session.cost += r.cost;
     session.messages.push(r.message);
     const calls = r.message.tool_calls ?? [];
-    if (!calls.length) return { kind: 'answer', source: 'model', text: r.message.content ?? '', runs };
+    if (!calls.length) return { kind: 'answer', source: 'model', text: r.message.content ?? '', runs, ...(r.truncated && { truncated: true as const }) };
     for (const call of calls) {
       if (!opts.signal?.aborted) opts.onCall?.(call.function.name, parsedArgs(call));
+      // Blank arguments run as {}, so the last call of a cut reply needs its own check.
+      const cut = r.truncated && (typeof parsedArgs(call) === 'string'
+        || (call === calls[calls.length - 1] && !call.function.arguments?.trim()));
       const outcome: Outcome<unknown> = opts.signal?.aborted
         ? { ok: false, reason: 'stopped by the visitor' }
+        : cut ? { ok: false, reason: 'the reply reached its token limit before this call was complete: send a shorter one' }
         : await dispatch(call.function.name, call.function.arguments, { confirm: opts.confirm, signal: opts.signal, render: opts.render, copied });
       const run: ToolRun = { name: call.function.name, args: parsedArgs(call), source: 'model', outcome };
       runs.push(run);

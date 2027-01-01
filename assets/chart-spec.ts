@@ -60,7 +60,7 @@ const SHAPE = 'return {title, categories: [...], series: [{name, values: [...]}]
 export function validateChart(v: unknown): Outcome<ChartSpec> {
   if (!isObj(v)) return fail(`a chart must be an object: ${SHAPE}`);
   const extra = Object.keys(v).find(k => !KEYS.has(k));
-  if (extra !== undefined) return fail(`"${extra}" is not a chart key (type, title, categories, series, unit, xLabel, colors)`);
+  if (extra !== undefined) return fail(`"${clip(extra, MAX_LABEL)}" is not a chart key (type, title, categories, series, unit, xLabel, colors)`);
   const { type, title, categories, series, unit, xLabel, colors } = v;
   if (!CHART_TYPES.includes(type as ChartType)) return fail('chart type must be bar, pie or line');
   if (typeof title !== 'string' || !title.trim()) return fail('a chart needs a title');

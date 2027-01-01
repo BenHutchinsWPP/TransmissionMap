@@ -137,6 +137,8 @@ export function safeName(name: string, ext: string): string {
 }
 
 const FORMULA_START = /[=+\-@\t]/;
+// A whole field, quoted or not, that is one plain negative number.
+const NEGATIVE_FIELD = /("?)-\d+(?:\.\d+)?(?:e[+-]?\d+)?\1(?=[,\r\n]|$)/iy;
 
 /** CSV text with a `'` put before every field a spreadsheet would read as a formula (as user-data-export.ts's cells). Quote-aware: a quoted field is guarded inside its quotes. */
 export function guardCsv(text: string): string {
@@ -150,8 +152,10 @@ export function guardCsv(text: string): string {
     }
     if (start) {
       start = false;
-      if (c === '"') { quoted = true; out += c; if (FORMULA_START.test(text[i + 1] ?? '')) out += "'"; continue; }
-      if (FORMULA_START.test(c)) out += "'";
+      NEGATIVE_FIELD.lastIndex = i;
+      const number = NEGATIVE_FIELD.test(text);
+      if (c === '"') { quoted = true; out += c; if (!number && FORMULA_START.test(text[i + 1] ?? '')) out += "'"; continue; }
+      if (!number && FORMULA_START.test(c)) out += "'";
     }
     if (c === ',' || c === '\n' || c === '\r') start = true;
     out += c;

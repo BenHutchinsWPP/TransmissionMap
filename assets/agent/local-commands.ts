@@ -21,13 +21,17 @@
 //       Templates: "fuel mix in Texas", "top 10 owners of transmission lines", "capacity added
 //       by year", "transmission lines by voltage", "density of substations" → one showTemplate
 //       call. The layer comes from a noun table, the field from a word list read against the
-//       layer's roles, the area from a trailing "in <area>"; a layer that lacks the field, the
-//       measure or the area is not an option, several left → ambiguous, none → the model. Tiled
-//       layers take no area. Flow, buildout-map, distribution and compare-regions phrases
-//       match only where the template's signature fits the layer (`fit`); nearest stays the
-//       model's (its second layer and threshold are not in the phrase). A message led by add /
+//       layer's roles, the area from a trailing "in <area>"; a layer the template's signature
+//       does not fit (`fit`), or that lacks the field, the measure or the area, is not an
+//       option, several left → ambiguous, none → the model. With an area, a tiled layer is an
+//       option only when it has a columns file, the template does not need full geometry, and
+//       no GeoJSON layer of the same tier fits. Nearest stays the model's (its second layer
+//       and threshold are not in the phrase). A message led by add /
 //       turn / switch / hide / remove / disable / delete / clear / close / stop is never a
-//       template. A question (a "?", or how/what/which/where/… first) goes to the
+//       template. A phrase with a number (other than a ranking's), a comparison, two fuels, or a
+//       filter, style or save verb the template cannot carry out is the model's, as is one with a word for a
+//       status, a kind, a nearby place, a table or a size ("existing", "battery", "near"), and a lone data
+//       word ("wind", "mines") never names an area by partial match. A question (a "?", or how/what/which/where/… first) goes to the
 //       model, except "where are the <X> clustered" (density).
 //       Phrases: add [layer] <service title|id>, show <service title> service (a library
 //       service by whole-word title, never a guess: several → ambiguous, a layer
@@ -43,7 +47,7 @@
 //
 // Deps: registry (LAYERS), i18n (t), map-api.ts (BASEMAPS),
 //       area-filter.ts (AreaKind, areaCondition), field-roles.ts (rolesOf), field-schema.ts (a year's ops),
-//       template-signatures.ts (slotFields, fit, TEMPLATE_SIGNATURES), colors/fuel.ts (FUEL_LEGEND), area-labels.ts (loadAreaLabels, areaLabel),
+//       template-signatures.ts (slotFields, fit, TEMPLATE_SIGNATURES), templates/catalogue.ts (templateById), templates/template-accepts.ts (viewOnly), templates/template-params.ts (TOP_MIN, TOP_MAX), colors/fuel.ts (FUEL_LEGEND), area-labels.ts (loadAreaLabels, areaLabel),
 //       src/registry/service-library.json (dynamic import, titles only).
 
 import { LAYERS } from '../../src/registry/index.js';
@@ -55,6 +59,9 @@ import { slotFields, fit, TEMPLATE_SIGNATURES } from '../../src/registry/templat
 import { FIELD_SCHEMA } from '../../src/registry/field-schema.js';
 import { layerById } from '../../src/registry/index.js';
 import { FUEL_LEGEND } from '../../src/colors/fuel.js';
+import { templateById } from '../templates/catalogue.js';
+import { viewOnly } from '../templates/template-accepts.js';
+import { TOP_MIN, TOP_MAX } from '../templates/template-params.js';
 import { loadAreaLabels, areaLabel, type AreaLabels } from '../area-labels.js';
 
 export interface LocalCall { tool: string; args: Record<string, unknown> }
@@ -183,6 +190,7 @@ function areaCall(name: string, ctx: LocalContext): LocalMatch {
   // A US state and a country of one name are a tie; otherwise the first kind wins.
   const first = exact.filter(e => e.kind === exact[0]?.kind || (exact[0]?.kind === 'states' && e.kind === 'countries'));
   if (first.length) return pick('area', first.map(e => opt(e.kind, e.code)));
+  if (isDataWord(norm(name).replace(/^the /, ''))) return { kind: 'none' };
   return pick('area', bestOf(q, all, a => [a.name]).map(a => opt(a.kind, a.code)));
 }
 
@@ -231,7 +239,21 @@ const FIELD_WORDS: FieldWord[] = [
 ];
 
 const COMPOSITION = /\b(?:mix|composition|breakdown|makeup|split|kinds? of|types? of)\b/;
-const RANKING = /\b(?:top(?: \d+)?|rank(?:ed|ing)?|largest|biggest|most)\b/;
+const FUEL_WORD = /\b(solar|wind|nuclear|coal|hydro|oil|geothermal|biomass|storage|(?:natural )?gas)\b/;
+const POWER_WORD = /\b(?:water|power|energy|electric(?:ity)?|renewables?)\b/;
+/** The whole text is a word of the data (a fuel, a kind of asset, a field), so a partial area name is no match for it. */
+const isDataWord = (s: string) =>
+  [FUEL_WORD, POWER_WORD, ...NOUNS.map(([re]) => re), ...FIELD_WORDS.map(w => w.re)].some(re => re.exec(s)?.[0] === s);
+/** An ask to filter, style, pick or save: not a chart. "make me a …", "make a …" and "make bar chart …" are charts. */
+const MAP_VERB = /^(?:filter|highlight|(?:re)?colou?r|label|style|set|resize|select|export|download|copy|save|zoom)\b|^make (?!(?:me|an?)\b|(?:the )?(?:\w+ )?(?:chart|graph|plot|histogram|(?:heat|density) ?map)\b)/;
+const COMPARISON = /\b(?:above|below|under|at least|at most|than)\b|\bover\b(?! (?:time|the (?:years|decades))\b)|[<>≤≥]/;
+/** A status, negation, kind, place, table or size no template argument carries. Tested without the layer's noun ("planned lines" is a layer). */
+const UNCARRIED = /\b(?:existing|operating|operational|proposed|planned|renewables?|batter(?:y|ies)|offshore|onshore|hvdc|underground|overhead|excluding|except|without|not|non|never|yet|near|tables?|sort(?:ed)?|bigger|smaller|thicker|thinner|wider|width|size)\b/;
+/** Carried by a timeline (mode net) only. */
+const RETIRE = /\bretire\w*\b/;
+/** The numbers a ranking phrase may carry. */
+const RANK_NUMBER = /\btop[ -]?\d+\b|\b(?:largest|biggest|most) \d+\b|\b\d+ (?:largest|biggest)\b/g;
+const RANKING = /\b(?:top(?:[ -]?\d+)?|rank(?:ed|ing)?|largest|biggest|most)\b/;
 const TIMELINE = /\b(?:by|per|each) year\b|\bover time\b|\btimeline\b|\bbuild[- ]?out\b|\bover the years\b|\bannual(?:ly)?\b/;
 const PER_REGION = /\b(?:by|per|in each|for each|across) (?:the )?(?:nerc|iso|rto|ba|balancing authorit(?:y|ies)|states?|count(?:y|ies)|countr(?:y|ies)|regions?)\b/;
 /** A distance ask: nearest, whose second layer and threshold the model picks. */
@@ -240,8 +262,6 @@ const MODEL_ASK = /\b(?:nearest|closest|distances?|how far)\b/;
 const FLOW = /\b(?:sankey|alluvial|flows?)\b/;
 const FLOW_SIDES = /\b(?:of|from) ([^]+?) (?:to|into) ([^]+)$/;
 const ANIMATE = /\banimat\w*\b/;
-/** The templates a local phrase reaches only when their signature fits the layer. */
-const WAVE2 = new Set(['flow', 'buildout-map', 'distribution', 'compare-regions']);
 const DISTRIBUTION = /\b(?:distribution|histogram|spread) of\b/;
 const DENSITY = /\bdensity\b|\bheat ?map\b|\bhex(?:agon)?-?bin\b|\bclustered\b|\bclusters?\b/;
 const MEASURES: [RegExp, (r: Roles) => string | undefined][] = [
@@ -258,7 +278,7 @@ const BIN_MEASURES: [RegExp, (r: Roles) => string | undefined][] = [
 const LEAD = /^(?:(?:show|chart|plot|draw|make|give|display|visuali[sz]e)(?: me)?)\s+(?:(?:an?|the)\s+)?(?:(?:bar |pie |donut )?(?:chart|graph|plot)\s+(?:of|for|showing)\s+)?/;
 
 const fuelWhere = (s: string, field: string): unknown[] | null => {
-  const word = /\b(solar|wind|nuclear|coal|hydro|oil|geothermal|biomass|storage|(?:natural )?gas)\b/.exec(s)?.[1];
+  const word = FUEL_WORD.exec(s)?.[1];
   if (!word) return null;
   const id = word.endsWith('gas') ? 'gas' : word === 'geothermal' ? 'geo' : word;
   const row = FUEL_LEGEND.find(f => f.id === id);
@@ -275,11 +295,11 @@ function templateArgs(layerId: string, p: {
   const layer = layerById(layerId);
   if (!roles || !layer) return null;
   const sig = TEMPLATE_SIGNATURES.find(x => x.id === p.kind);
-  if (WAVE2.has(p.kind) && (!sig || fit(sig, roles, []) !== 'fits')) return null;
+  if (!sig || fit(sig, roles, []) !== 'fits') return null;
   const args: Record<string, unknown> = { template: p.kind, layer: layerId };
   if (p.area) {
     const c = areaCondition(layer.dataset, p.area);
-    if (layer.data?.kind !== 'geojson' || (typeof c === 'object' && 'unfiltered' in c)) return null;
+    if (viewOnly(layerId, templateById(p.kind)!) || (typeof c === 'object' && 'unfiltered' in c)) return null;
     args.area = p.area;
   }
   const fieldOf = (w: FieldWord, slot: 'C' | 'CR') => {
@@ -325,8 +345,9 @@ function templateArgs(layerId: string, p: {
 }
 
 function templateCall(s: string, ctx: LocalContext): LocalMatch {
-  s = s.replace(LEAD, '');
   const none: LocalMatch = { kind: 'none' };
+  if (MAP_VERB.test(s)) return none;
+  s = s.replace(LEAD, '');
   if (MODEL_ASK.test(s)) return none;
   const view = /\b(?:in|within|across) (?:the )?(?:current )?(?:view|map|viewport)$|\bhere$/;
   s = s.replace(view, '').trim();
@@ -354,14 +375,18 @@ function templateCall(s: string, ctx: LocalContext): LocalMatch {
   if (FLOW.test(s) && !sides) return none;
   const since = Number(/\bsince (\d{4})\b/.exec(s)?.[1]) || undefined;
   if (since) s = s.replace(/ ?\bsince \d{4}\b/, '');
+  if (COMPARISON.test(s) || /\d/.test(s.replace(RANK_NUMBER, ''))) return none;
+  // One fuel is a filter; two are the model's.
+  if (new Set((s.match(new RegExp(FUEL_WORD, 'g')) ?? []).map(w => w.replace('natural ', ''))).size > 1) return none;
 
   const noun = NOUNS.find(([re]) => re.test(s));
   const tiers = noun?.[1] ?? (GEN_IMPLICIT.test(s) ? GEN_TIERS : null);
   if (!tiers) return none;
   const nounless = noun ? s.replace(noun[0], ' ') : s;
+  if (UNCARRIED.test(nounless)) return none;
 
-  const top = RANKING.test(s) ? Number(/\btop (\d+)\b/.exec(s)?.[1]) || undefined : undefined;
-  if (top !== undefined && (top < 3 || top > 30)) return none;
+  const top = Number(/\d+/.exec(s)?.[0]) || undefined;  // the digit test above leaves only a ranking's number
+  if (top !== undefined && (top < TOP_MIN || top > TOP_MAX)) return none;
   const byPart = s.includes(' by ') ? s.slice(s.lastIndexOf(' by ') + 4) : '';
   const binned = !sides && !ANIMATE.test(s) && DISTRIBUTION.test(s);
   const fieldWord = (part: string) => FIELD_WORDS.find(w => w.re.test(part));
@@ -380,7 +405,7 @@ function templateCall(s: string, ctx: LocalContext): LocalMatch {
   else if (isLine && word && ['kv', 'substance', 'type'].includes(word.key) && !RANKING.test(s)) kind = 'lines-by-class';
   else if (RANKING.test(s) || word?.rank) kind = word ? 'ranking' : null;
   else if (word || COMPOSITION.test(s)) kind = 'composition';
-  if (!kind) return none;
+  if (!kind || (kind !== 'timeline' && RETIRE.test(nounless))) return none;
   // A mix per NERC region is a comparison: compare-regions. Any other region kind is the model's call.
   let split: string | undefined;
   if (kind === 'composition' && PER_REGION.test(s)) {
@@ -398,7 +423,7 @@ function templateCall(s: string, ctx: LocalContext): LocalMatch {
   if (sides && !word2) return none;
   const p = {
     kind, text: s, ...(shown && word && { word }), ...(word2 && { word2 }), ...(measure >= 0 && shown && kind !== 'flow' && { measure }),
-    ...(top && { top }), ...(split && { split }), net: /\bretire\w*\b/.test(s), ...(since && { since }), area: null as AreaFilter | null,
+    ...(top && { top }), ...(split && { split }), net: RETIRE.test(s), ...(since && { since }), area: null as AreaFilter | null,
   };
   const titleOf = (id: string) => ctx.layers.find(l => l.id === id)?.title;
   const build = (area: AreaFilter | null) => {
@@ -407,7 +432,9 @@ function templateCall(s: string, ctx: LocalContext): LocalMatch {
         const args = titleOf(id) ? templateArgs(id, { ...p, area }) : null;
         return args ? [{ label: titleOf(id)!, call: { tool: 'showTemplate', args } }] : [];
       });
-      if (out.length) return out;
+      // With an area, a GeoJSON layer answers before the tiled ones of its tier.
+      const whole = area ? out.filter(o => layerById(o.call.args.layer as string)?.data?.kind === 'geojson') : [];
+      if (out.length) return whole.length ? whole : out;
     }
     return [];
   };

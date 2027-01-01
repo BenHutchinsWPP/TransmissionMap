@@ -20,6 +20,14 @@
 //                                A refusal naming an unknown layer, field,
 //                                operator or value gets a "try:" hint (refusalHint)
 //                                so the model's retry has something to go on.
+//         modelView(name, result, maxBytes)  what the model is told of a
+//                                successful result, as that tool's `modelSees`
+//                                states it: wholeResult (listed in
+//                                WHOLE_RESULT_TOOLS), only(…named fields), a
+//                                summary, or that a canvas was shown. loop.ts
+//                                adds the envelope and the byte cap, which an
+//                                `uncapped` tool skips. A join or an analysis is
+//                                cut in its `run`, so the page gets the same cut.
 //       A tool that sends model text off the page (fitTo with a place → the
 //       Esri geocoder) runs only after opts.confirm(request) resolves true;
 //       without a confirm callback it is refused. addService with a `url` is
@@ -28,12 +36,12 @@
 //       session only then; a `libraryId` add is not off-page.
 //       runAnalysis takes `chart` (bar | pie | line, or a Vega-Lite spec without
 //       data): it passes chart-spec.ts validateChart / vega-spec.ts
-//       validateVegaLite, and the model sees only `chartOutcome`
-//       ({chartShown} | {chartError, chartMessage?}), never the spec or rows
-//       (loop.ts toolContent). No render callback → chartError 'unavailable'.
+//       validateVegaLite, and the model is told {chartShown} or {chartError,
+//       chartMessage?}. The chart object and spec stay on the page; the analysis
+//       value goes, cut by capAnalysis. No render callback → chartError 'unavailable'.
 //       copyToMyData copies a queryable layer's features into My Data (map-api
 //       copyToMyData). Not offPage: it asks inside the call above 50 features in
-//       total for each ask (opts.copied); the model sees counts only (chat trust model).
+//       total for each ask (opts.copied); the model sees no feature (chat trust model).
 //       showCanvas shows a model-written page in the canvas frame through
 //       opts.render('html', …) (ui-chat.ts shows its code first). The model gets
 //       {shown, partial?} or a refusal whose reason is a bare category, nothing
@@ -49,14 +57,15 @@
 // Deps: map-api.ts (every call), registry (LAYERS, layerById), field-schema.ts (FieldOp),
 //       area-filter.ts (AREA_KINDS), region-codes.ts (STATE_TO_ADMIN1: the states hint on world layers),
 //       condition-compile.ts (MAX_LIST_VALUES),
-//       view-validate.ts (MAX_SELECTION_IDS), dataset-query.ts (QUERY_MAX_ROWS, capRows),
+//       view-validate.ts (MAX_SELECTION_IDS), dataset-query.ts (QUERY_MAX_ROWS, capRows, summarise),
 //       spatial-join.ts (limits), runAnalysis / layerRows (map-api.ts: registry layers only, allowed
 //       fields, capped result; its code is shown to the visitor by ui-chat.ts first), services/service-spec.ts + service-hosts.ts (addService's schema and
 //       its confirm card), chart-spec.ts (CHART_TYPES, validateChart),
 //       vega-spec.ts (validateVegaLite, row injection, rowsCsv), i18n (t: layer titles),
 //       sandbox/canvas-host.ts (types only: DispatchOpts.render, which ui-chat.ts supplies),
 //       sandbox/sandbox-host.ts (MAX_INPUT_CHARS, MAX_INPUT_FEATURES), map-api.ts layerRows (showCanvas layers),
-//       templates/catalogue.ts (ready ids), templates/show-template.ts (showTemplate).
+//       templates/catalogue.ts (ready ids; templatesFor: an aggregate's tip), templates/show-template.ts (showTemplate),
+//       templates/template-params.ts (the showTemplate schema's limits, modes, names).
 
 import * as api from '../map-api.js';
 import { LAYERS, layerById } from '../../src/registry/index.js';
@@ -65,7 +74,7 @@ import { AREA_KINDS } from '../../src/registry/area-filter.js';
 import { STATE_TO_ADMIN1 } from '../../src/registry/region-codes.js';
 import { MAX_LIST_VALUES } from '../../src/registry/condition-compile.js';
 import { MAX_SELECTION_IDS } from '../../src/registry/view-validate.js';
-import { QUERY_MAX_ROWS, capRows } from '../query/dataset-query.js';
+import { QUERY_MAX_ROWS, capRows, summarise } from '../query/dataset-query.js';
 import { SERVICE_KINDS, MAX_SERVICE_URL, normaliseServiceUrl } from '../services/service-spec.js';
 import { isVetted } from '../services/service-hosts.js';
 import { MAX_LINE_VERTICES, MAX_CROSSING_LAYERS } from '../query/spatial-join.js';
@@ -74,8 +83,9 @@ import { validateVegaLite, rowsFromValue, vegaWithData, vegaTitle, rowsCsv, type
 import type { CanvasKind, CanvasOutcome, SignalAction, TemplateAction } from '../sandbox/canvas-host.js';
 import { MAX_INPUT_CHARS, MAX_INPUT_FEATURES } from '../sandbox/sandbox-host.js';
 import { t } from '../../src/i18n/index.js';
-import { CATALOGUE } from '../templates/catalogue.js';
+import { CATALOGUE, templatesFor } from '../templates/catalogue.js';
 import { showTemplate } from '../templates/show-template.js';
+import { BUCKETS_MIN, BUCKETS_MAX, TOP_MIN, TOP_MAX, MAX_TITLE, MODES, type TemplateArg } from '../templates/template-params.js';
 import { planRouteFromChat, type ChatRouteRequest } from '../ui/route-panel-open.js';
 
 // ─── A JSON-schema subset: what the tool schemas below use, and no more ──────
@@ -166,6 +176,10 @@ interface ToolDef {
   description: string;
   parameters: () => Schema;
   run: (a: Record<string, unknown>, o: DispatchOpts) => api.Outcome<unknown> | Promise<api.Outcome<unknown>>;
+  /** What the model is told of a successful result. */
+  modelSees: ModelSees;
+  /** Skips the loop's cap on a tool message: the call has acted by then, and an error would invite a second one. */
+  uncapped?: true;
   /** What this call would send off the page, and to whom — asked of the visitor first. */
   offPage?: (a: Record<string, unknown>) => OffPageRequest | null;
 }
@@ -209,7 +223,7 @@ function chartArg(v: unknown): api.Outcome<ChartArg> {
   return s.ok ? { ok: true, result: { vega: s.result } } : { ok: false, reason: `the chart was not shown: ${s.reason}` };
 }
 
-/** What a model is told of a Vega chart: shown, or why not — never the spec or rows. */
+/** What a model is told of a Vega chart: shown, or why not — never the spec. */
 export type ChartOutcome = { chartShown: true } | { chartError: 'invalid-spec' | 'unavailable' | 'timeout'; chartMessage?: string };
 const MAX_CHART_MESSAGE = 300;
 
@@ -252,21 +266,66 @@ async function showCanvas(a: Record<string, unknown>, o: DispatchOpts): Promise<
   return { ok: false, reason: (CANVAS_TOLD as readonly string[]).includes(r.error) ? r.error : 'runtime' };
 }
 
+// ─── What the model sees ─────────────────────────────────────────────────────
+
+/** The model-visible value of a tool's result. `maxBytes` is the budget of
+ *  the forms that trim to fit; the others ignore it. */
+type ModelSees = (result: unknown, maxBytes: number) => unknown;
+
+/** Everything, up to the loop's cap. A chart goes to the visitor: the model is
+ *  told whether it was shown, never sent the chart object or its spec. */
+function wholeResult(result: unknown): unknown {
+  const { chart, chartOutcome, ...rest } = (result && typeof result === 'object' ? result : {}) as Record<string, unknown>;
+  const told = chart ? { chartShown: true } : chartOutcome && typeof chartOutcome === 'object' ? chartOutcome : null;
+  return told ? { ...rest, ...told } : result;
+}
+
+/** These fields, in this order; the rest stays on the page. */
+function only(...keys: string[]): ModelSees {
+  return result => {
+    const r = (result ?? {}) as Record<string, unknown>;
+    return Object.fromEntries(keys.map(k => [k, r[k]]));
+  };
+}
+
+/** Rows, groups or a total as dataset-query.ts summarise() cuts them. */
+function dataSummary(result: unknown, maxBytes: number): Record<string, unknown> {
+  return summarise(result as Parameters<typeof summarise>[0], maxBytes);
+}
+
+/** dataSummary and, last, the ready templates that fit the layer (page-computed ids). */
+function dataSummaryWithTip(result: unknown, maxBytes: number): unknown {
+  const ids = templatesFor((result as { layerId?: string } | null)?.layerId ?? '').map(d => d.id);
+  if (!ids.length) return dataSummary(result, maxBytes);
+  const tip = { tip: `to show the visitor, showTemplate fits: ${ids.join(', ')}` };
+  return { ...dataSummary(result, maxBytes - new TextEncoder().encode(JSON.stringify(tip)).length), ...tip };
+}
+
+/** That it was shown and which layers were partial (page facts), nothing else:
+ *  the frame may run third-party code (chat trust model, Frames). */
+function canvasShown(result: unknown): unknown {
+  const p = (result as { partial?: unknown } | null)?.partial;
+  const partial = Array.isArray(p) ? p.filter((x): x is string => typeof x === 'string') : [];
+  return { shown: true, ...(partial.length && { partial }) };
+}
+
 const READY_TEMPLATES = CATALOGUE.filter(d => d.ready).map(d => d.id);
 
 const TOOLS: ToolDef[] = [
   {
     name: 'listLayers', description: 'Every map layer: id, title, group, on, queryable.',
-    parameters: () => obj({}), run: () => api.listLayers(),
+    parameters: () => obj({}), modelSees: wholeResult, run: () => api.listLayers(),
   },
   {
     name: 'setLayerVisible', description: 'Switch a map layer on or off.',
     parameters: () => obj({ layerId: enums().layer, on: { type: 'boolean' } }, ['layerId', 'on']),
+    modelSees: wholeResult,
     run: a => api.setLayerVisible(a.layerId as string, a.on as boolean),
   },
   {
     name: 'setWhere', description: "Filter a layer by field conditions (replaces them; [] clears).",
     parameters: () => obj({ layerId: enums().datasetRef, conditions: enums().where }, ['layerId', 'conditions']),
+    modelSees: wholeResult,
     run: a => api.setWhere(a.layerId as string, a.conditions as never),
   },
   {
@@ -274,6 +333,7 @@ const TOOLS: ToolDef[] = [
     parameters: () => obj({
       area: { ...enums().area, description: 'codes: USPS states (TX), 5-digit county GEOIDs, EIA BA codes, NERC regions, ISO3 countries' },
     }, ['area']),
+    modelSees: wholeResult,
     run: a => api.setArea(a.area as never),
   },
   {
@@ -284,16 +344,19 @@ const TOOLS: ToolDef[] = [
       size: { type: 'number', minimum: 0.25, maximum: 4 },
       color: { type: 'string', maxLength: 32 },
     }, ['layerId']),
+    modelSees: wholeResult,
     run: ({ layerId, ...style }) => api.setStyle(layerId as string, style),
   },
   {
     name: 'clearStyle', description: "Remove a layer's style changes (every layer's without layerId).",
     parameters: () => obj({ layerId: enums().layerRef }),
+    modelSees: wholeResult,
     run: a => api.clearStyle(a.layerId as string | undefined),
   },
   {
     name: 'setBasemap', description: 'Change the basemap.',
     parameters: () => obj({ basemap: { enum: api.BASEMAPS } }, ['basemap']),
+    modelSees: wholeResult,
     run: a => api.setBasemap(a.basemap as string),
   },
   {
@@ -304,6 +367,7 @@ const TOOLS: ToolDef[] = [
       bearing: { type: 'number', minimum: -360, maximum: 360 },
       pitch: { type: 'number', minimum: 0, maximum: 85 },
     }),
+    modelSees: wholeResult,
     run: a => api.setCamera(a),
   },
   {
@@ -312,12 +376,14 @@ const TOOLS: ToolDef[] = [
       bbox: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 },
       place: { type: 'string', minLength: 2, maxLength: 120 },
     }),
+    modelSees: wholeResult,
     run: a => api.fitTo(a),
     offPage: a => (typeof a.place === 'string' ? { tool: 'fitTo', host: 'geocode-api.arcgis.com', text: a.place } : null),
   },
   {
     name: 'describe', description: "A queryable layer's fields, operators, domains, row count, credit. Call before filtering.",
     parameters: () => obj({ layerId: enums().datasetRef }, ['layerId']),
+    modelSees: wholeResult,
     run: a => api.describe(a.layerId as string),
   },
   {
@@ -328,11 +394,13 @@ const TOOLS: ToolDef[] = [
       orderBy: obj({ field: { type: 'string' }, desc: { type: 'boolean' } }, ['field']),
       limit: { type: 'integer', minimum: 1, maximum: QUERY_MAX_ROWS },
     }, ['layerId']),
+    modelSees: dataSummary,
     run: ({ layerId, ...opts }) => api.query(layerId as string, opts),
   },
   {
     name: 'count', description: 'How many features of a queryable layer match.',
     parameters: () => obj({ layerId: enums().datasetRef, ...enums().filters }, ['layerId']),
+    modelSees: dataSummary,
     run: ({ layerId, ...opts }) => api.count(layerId as string, opts),
   },
   {
@@ -342,6 +410,7 @@ const TOOLS: ToolDef[] = [
       groupBy: { type: 'string' },
       sum: { type: 'array', items: { type: 'string' }, maxItems: 5 },
     }, ['layerId', 'groupBy']),
+    modelSees: dataSummaryWithTip,
     run: ({ layerId, ...opts }) => api.aggregate(layerId as string, opts as never),
   },
   {
@@ -356,6 +425,7 @@ const TOOLS: ToolDef[] = [
         description: 'ids: layer id → feature ids',
       },
     }, ['selection']),
+    modelSees: wholeResult,
     run: a => api.setSelection(a.selection as never),
   },
   {
@@ -364,6 +434,7 @@ const TOOLS: ToolDef[] = [
       layerId: enums().datasetRef, ...enums().filters,
       ids: { type: 'array', items: { type: ['string', 'integer'] }, maxItems: MAX_SELECTION_IDS },
     }, ['layerId']),
+    modelSees: wholeResult,
     run: a => api.showTable(a as never),
   },
   {
@@ -374,6 +445,7 @@ const TOOLS: ToolDef[] = [
       where: { type: 'array', items: { type: 'object' }, maxItems: 20 },
       area: { type: ['object', 'null'] },
     }, ['layerId']),
+    modelSees: only('outcome', 'n', 'total', 'simplified', 'missing', 'unread', 'complete', 'reason', 'layerName'), uncapped: true,
     run: async (a, o) => {
       const r = await api.copyToMyData(a as never, {
         confirmAbove: Math.max(0, COPY_CONFIRM_ABOVE - (o.copied?.n ?? 0)),
@@ -389,6 +461,7 @@ const TOOLS: ToolDef[] = [
       points: enums().datasetRef, polygons: enums().datasetRef,
       where: { type: 'array', items: { type: 'object' }, maxItems: 20, description: 'conditions on points, as in query' },
     }, ['points', 'polygons']),
+    modelSees: wholeResult, // whole, as capJoin cut it in run
     run: async a => capJoin(await api.joinPoints(a as never)),
   },
   {
@@ -400,6 +473,7 @@ const TOOLS: ToolDef[] = [
       }, ['type', 'coordinates']),
       polygons: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: MAX_CROSSING_LAYERS },
     }, ['geometry', 'polygons']),
+    modelSees: wholeResult, // whole, as capJoin cut it in run
     run: async a => capJoin(await api.crossings(a as never)),
   },
   {
@@ -417,6 +491,7 @@ const TOOLS: ToolDef[] = [
       },
       chart: CHART,
     }, ['code', 'inputs']),
+    modelSees: wholeResult, // whole, as capAnalysis cut it in run
     run: async (a, o) => {
       const want = chartArg(a.chart);
       if (!want.ok) return want;
@@ -452,6 +527,7 @@ const TOOLS: ToolDef[] = [
         }, ['layer']),
       },
     }, ['title', 'html']),
+    modelSees: canvasShown, uncapped: true,
     run: showCanvas,
   },
   {
@@ -467,15 +543,16 @@ const TOOLS: ToolDef[] = [
         split: { type: 'string', description: 'second field' },
         measure: { type: 'string' },
         time: { type: 'string' },
-        top: { type: 'integer', minimum: 3, maximum: 30 },
-        buckets: { type: 'integer', minimum: 5, maximum: 40, description: 'distribution: about this many bins' },
-        mode: { enum: ['additions', 'net'], description: 'timeline: net adds retirements' },
-        title: { type: 'string', maxLength: 120 },
+        top: { type: 'integer', minimum: TOP_MIN, maximum: TOP_MAX },
+        buckets: { type: 'integer', minimum: BUCKETS_MIN, maximum: BUCKETS_MAX, description: 'distribution: about this many bins' },
+        mode: { enum: MODES, description: 'timeline: net adds retirements' },
+        title: { type: 'string', maxLength: MAX_TITLE },
         layer2: { type: 'string', description: 'nearest: a GeoJSON point layer' },
         where2: { type: 'array', items: { type: 'object' } },
         within: { type: 'number', description: 'km' },
-      }, ['template', 'layer']);
+      } satisfies Record<TemplateArg, Schema>, ['template', 'layer']);
     },
+    modelSees: only('shown', 'template', 'layer', 'scope', 'complete', 'partial', 'truncated', 'tiersHidden', 'summary'), uncapped: true,
     run: async (a, o) => (o.render ? showTemplate(a, { render: o.render }) : { ok: false, reason: 'unavailable' }),
   },
   {
@@ -490,6 +567,7 @@ const TOOLS: ToolDef[] = [
       opacity: { type: 'number', minimum: 0, maximum: 1 },
       draw: { enum: ['fill', 'line', 'circle'] },
     }),
+    modelSees: wholeResult,
     run: a => api.addService(a, { confirmed: typeof a.url === 'string' }),
     offPage: a => {
       if (typeof a.url !== 'string') return null;
@@ -502,24 +580,25 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'removeService', description: 'Remove a linked service by id (from listServices).',
-    parameters: () => obj({ id: { type: 'string', maxLength: 32 } }, ['id']), run: a => api.removeService(a.id as string),
+    parameters: () => obj({ id: { type: 'string', maxLength: 32 } }, ['id']), modelSees: wholeResult, run: a => api.removeService(a.id as string),
   },
-  { name: 'listServices', description: 'Linked services.', parameters: () => obj({}), run: () => api.listServices() },
-  { name: 'undo', description: 'Undo the last change to the view.', parameters: () => obj({}), run: () => api.undo() },
-  { name: 'redo', description: 'Redo the last undone change.', parameters: () => obj({}), run: () => api.redo() },
-  { name: 'reset', description: 'Reset layers, filters and basemap (undoable).', parameters: () => obj({}), run: () => api.reset() },
+  { name: 'listServices', description: 'Linked services.', parameters: () => obj({}), modelSees: wholeResult, run: () => api.listServices() },
+  { name: 'undo', description: 'Undo the last change to the view.', parameters: () => obj({}), modelSees: wholeResult, run: () => api.undo() },
+  { name: 'redo', description: 'Redo the last undone change.', parameters: () => obj({}), modelSees: wholeResult, run: () => api.redo() },
+  { name: 'reset', description: 'Reset layers, filters and basemap (undoable).', parameters: () => obj({}), modelSees: wholeResult, run: () => api.reset() },
   {
     name: 'planRoute', description: 'Plan a line route; ends: substation name or [lng, lat]; none = current.',
     parameters: () => {
       const end: Schema = { type: ['string', 'array'], items: { type: 'number' }, minItems: 2, maxItems: 2 };
       return obj({ from: end, to: end, lineType: { type: 'string' }, alternatives: { type: 'integer', minimum: 0, maximum: 2 } });
     },
+    modelSees: wholeResult,
     run: (a, o) => {
       if ((a.from === undefined) !== (a.to === undefined)) return { ok: false, reason: 'give both from and to, or neither' };
       return planRouteFromChat(a as ChatRouteRequest, o.signal);
     },
   },
-  { name: 'shareLink', description: 'The link to the current view.', parameters: () => obj({}), run: () => api.shareLink() },
+  { name: 'shareLink', description: 'The link to the current view.', parameters: () => obj({}), modelSees: wholeResult, run: () => api.shareLink() },
 ];
 
 /** A join result cut to what a model may see (the rows are all it can lose). */
@@ -547,6 +626,15 @@ function capAnalysis(o: api.Outcome<api.AnalysisResult>): api.Outcome<unknown> {
 
 const BY_NAME = new Map(TOOLS.map(t => [t.name, t]));
 export const TOOL_NAMES: readonly string[] = TOOLS.map(t => t.name);
+/** The tools whose whole result reaches the model. */
+export const WHOLE_RESULT_TOOLS: readonly string[] = TOOLS.filter(t => t.modelSees === wholeResult).map(t => t.name);
+
+/** What the model is told of tool `name`'s successful result, and whether the
+ *  loop's cap on a tool message applies. A name with no entry sends it whole. */
+export function modelView(name: string, result: unknown, maxBytes: number): { data: unknown; capped: boolean } {
+  const tool = BY_NAME.get(name);
+  return tool ? { data: tool.modelSees(result, maxBytes), capped: !tool.uncapped } : { data: wholeResult(result), capped: true };
+}
 
 export function toolSchemas() {
   return TOOLS.map(t => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.parameters() } }));

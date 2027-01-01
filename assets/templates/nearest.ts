@@ -1,5 +1,5 @@
 // ─── Nearest: each point's great-circle distance to the nearest target ──────
-// Role: the page half of the `nearest` template (show-template.ts): for every
+// Role: the arithmetic of the `nearest` template (page/nearest.ts): for every
 //       point of the card's layer, the nearest feature of its second layer and
 //       the haversine distance to it, exact (the same answer as a brute-force
 //       scan, which the tests hold it to), over a grid index of the targets.
@@ -21,7 +21,7 @@
 //                    until a cell's bound passes its best.
 //       Pure: no DOM, no map.
 //
-// Deps: sandbox/geo-kit.ts (haversineKm). Used by show-template.ts (nearest payload), proximity/methods/common.ts (EARTH_KM), nearest.test.ts.
+// Deps: sandbox/geo-kit.ts (haversineKm). Used by page/nearest.ts, proximity/methods/common.ts (EARTH_KM), nearest.test.ts.
 
 import { haversineKm } from '../sandbox/geo-kit.js';
 

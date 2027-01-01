@@ -3,7 +3,7 @@
 //       with its data inline. The rows are grouped by roles.by[0] (the
 //       category, its top `params.top` groups and the rest folded into
 //       "Other", colours the map legend's) and roles.by[1] (the split region
-//       field); show-template.ts has already cut them to the panels' regions
+//       field); page/compare-regions.ts has cut them to the panels' regions
 //       (the Area's codes, a `where` on the split field, else the largest,
 //       ≤ 6) and named each region (labels `value.<split>.<code>`).
 //         regions    a bar per region (its total), largest first; a click

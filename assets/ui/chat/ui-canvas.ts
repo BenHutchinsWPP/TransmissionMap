@@ -29,6 +29,8 @@
 //         claimRestoreSlots(n) / releaseRestoreSlot()   the free frame slots a
 //                    restore may redraw into (chat and Visualize share them; ≤
 //                    MAX_LIVE less the live frames, so a restore never evicts).
+//         frameFree()   a frame can be drawn without closing one (a restored
+//                    chat card asks again when it draws).
 //       Everything is built with services-dom.ts el() as text; eslint holds
 //       this file to the chat's text-only rule. Strings carry data-chat-key, so
 //       ui-chat.ts's lang:changed handler re-translates them.
@@ -122,6 +124,8 @@ export function claimRestoreSlots(n: number): number {
   return k;
 }
 export function releaseRestoreSlot(): void { if (claimed > 0) claimed--; }
+/** A frame can be drawn now without closing a live one. */
+export const frameFree = (): boolean => liveCanvases() < MAX_LIVE;
 
 export function canvasCard(title: string, original: CanvasRequest, opts: CanvasCardOptions = {}): { el: HTMLElement; done: Promise<CanvasOutcome> } {
   // What the card holds to run its frame again; a template card with `rerun` lets go of it when the frame closes.

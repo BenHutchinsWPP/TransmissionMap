@@ -31,15 +31,17 @@
 //       redrawn here on lang:changed. Esc closes the chat (drawer.ts) and
 //       stops a request in flight; focus returns to what opened it.
 //
-// Deps: utils/utils-dom.ts (hx), drawer.ts (panel, openPane), ui-chart.ts (chartCard), ui-canvas.ts
+// Deps: utils/utils-dom.ts (hx), drawer.ts (panel, openPane, mapIdle), ui-chart.ts (chartCard), ui-canvas.ts
 //       (canvasCard, closeAllCanvases; dynamic import), agent/loop.ts (ask, runLocal,
 //       newSession, history, validateHistory), agent/local-commands.ts (localContext,
 //       LOCAL_EXAMPLES), agent/openrouter.ts (models), agent/key-store.ts,
 //       agent/tools.ts (dispatch: a restored canvas's Re-run), chart-spec.ts
 //       (validateChart) + vega-spec.ts (validateVegaLite, vegaWithData,
 //       rowsFromValue) + registry (layerById): a restored card's checks,
-//       templates/show-template.ts (showTemplate, validateTemplateArgs) +
-//       templates/catalogue.ts (templateById): template cards,
+//       templates/show-template.ts (showTemplate) +
+//       templates/template-accepts.ts (validateTemplateArgs, viewOnly) +
+//       templates/catalogue.ts (templateById) + templates/template-params.ts
+//       (KEPT_PARAMS): template cards,
 //       session-snapshot.ts (saveSnapshot, readSnapshot, clearSnapshot, onHidden), undo.ts (undo),
 //       notice-gate.ts (noticeAccepted) + notice-dialog.ts (showNotice): the usage notice,
 //       view-state.ts (currentView) + url-state-codec.ts (formatUrlState): the
@@ -47,7 +49,7 @@
 // Loaded by: ui-menubar.ts (dynamic import: File ▸ Ask the map…, or its boot
 //       hook when a restorable tm-drawer snapshot had Ask open — resumeChat).
 
-import { panel, openPane } from '../drawer.js';
+import { panel, openPane, mapIdle } from '../drawer.js';
 import { chartCard } from './ui-chart.js';
 import { renderMarkdown } from './chat-markdown.js';
 import { validateChart, type Chart } from '../../chart-spec.js';
@@ -59,7 +61,9 @@ import { getKey, setKey, forgetKey, isRemembered } from '../../agent/key-store.j
 import { dispatch, type OffPageRequest, type RenderExtra } from '../../agent/tools.js';
 import type { CopyDownload } from '../../user-data/copy-fit.js';
 import { layerById } from '../../../src/registry/index.js';
-import { showTemplate, validateTemplateArgs, TEMPLATE_ARGS } from '../../templates/show-template.js';
+import { showTemplate } from '../../templates/show-template.js';
+import { validateTemplateArgs, viewOnly } from '../../templates/template-accepts.js';
+import { KEPT_PARAMS } from '../../templates/template-params.js';
 import { templateById } from '../../templates/catalogue.js';
 import { saveSnapshot, readSnapshot, clearSnapshot, claimSnapshot, onHidden } from '../../session-snapshot.js';
 import type { CanvasKind, CanvasOutcome } from '../../sandbox/canvas-host.js';
@@ -455,9 +459,18 @@ function addCode(name: string, args: unknown) {
 function addChoose(r: Extract<AskResult, { kind: 'choose' }>, text: string) {
   const box = track(hx('div', { class: 'chat-choose', role: 'group' }), { t: 'choose', labels: r.options.map(o => o.label) });
   const pick = async (o: LocalOption) => {
+    if (busy) return;
     box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const ctl = new AbortController();
+    busy = ctl;
+    setBusy(true);
     lastView = viewKey();
-    await runLocal(session, text, o.call, { onRun: addChip });
+    try {
+      await runLocal(session, text, o.call, { signal: ctl.signal, onRun: addChip,
+        render: (kind, title, payload, inputs, extra) => showCanvas(kind, title, payload, inputs, extra, ctl.signal) });
+    } catch { addNote('chat.error.server', undefined, 'chat-err'); }
+    busy = null;
+    setBusy(false);
     syncUndo();
     touched();
   };
@@ -496,6 +509,7 @@ function cardEntry(kind: CanvasKind, title: string, payload: unknown, extra: Ren
 async function showCanvas(kind: CanvasKind, title: string, payload: unknown, inputs: unknown, extra: RenderExtra | undefined, signal: AbortSignal): Promise<CanvasOutcome> {
   const e = cardEntry(kind, title, payload, extra);
   try { canvasMod ??= await import('./ui-canvas.js'); } catch { return { error: 'unavailable' }; }
+  if (signal.aborted) return { error: 'unavailable' };
   const card = canvasMod.canvasCard(title, { kind, payload, inputs }, { signal, ...cardOpts(extra, e) });
   unchipped.push(append(e ? track(card.el, e) : card.el));
   return card.done;
@@ -569,8 +583,10 @@ async function submit(text: string) {
   working.remove();
   busy = null;
   setBusy(false);
-  if (r.kind === 'answer') { if (r.text) append(renderEntry({ t: 'bot', text: r.text })); }
-  else if (r.kind === 'choose') addChoose(r, text);
+  if (r.kind === 'answer') {
+    if (r.text) append(renderEntry({ t: 'bot', text: r.text }));
+    if (r.truncated) addNote('chat.truncated', undefined, 'chat-err');
+  } else if (r.kind === 'choose') addChoose(r, text);
   else if (r.code === 'no-key') {
     addNote('chat.error.no-key', undefined, 'chat-err');
     showKeyForm(true);
@@ -652,15 +668,15 @@ function templatePlaceholder(e: TemplateEntry): HTMLElement {
   const card = hx('figure', { class: 'chat-canvas chat-canvas-restored', 'data-kind': e.kind, 'data-template': '' },
     hx('figcaption', { class: 'chat-canvas-title' }, e.title),
     hx('p', { class: 'chat-canvas-closed' }, tx('span', 'chat.restore.canvas'), ' ', again), why);
-  const run = async () => {
+  const run = async (auto = false) => {
     if (!card.isConnected) return;
     again.disabled = true;
     why.replaceChildren();
-    const reason = await rerunTemplate(e, card);
+    const reason = await rerunTemplate(e, card, auto);
     if (reason !== null && card.isConnected) { why.textContent = reason; again.disabled = false; }
   };
   again.addEventListener('click', () => { void run(); });
-  if (e.kind === 'vega' && restoring) redraws.push(run);
+  if (e.kind === 'vega' && restoring) redraws.push(() => run(true));
   return card;
 }
 
@@ -677,13 +693,22 @@ async function redrawRestored(runs: (() => Promise<void>)[]): Promise<void> {
 }
 
 /** Show a template card again through showTemplate with its params, in place of
- *  `card`; null when shown, else the reason for the visitor. */
-async function rerunTemplate(e: TemplateEntry, card: HTMLElement): Promise<string | null> {
+ *  `card`; null when shown or when the card has left the page, else the reason for
+ *  the visitor. A template that reads the current view waits for the map's tiles. An
+ *  `auto` redraw never closes a live frame: with none free when it draws, it gives ''. */
+async function rerunTemplate(e: TemplateEntry, card: HTMLElement, auto = false): Promise<string | null> {
   if (!card.isConnected) return null;
+  const def = templateById(e.templateId);
+  if (def && viewOnly(e.layer, def)) {
+    await mapIdle();
+    if (!card.isConnected) return null;
+  }
   try { canvasMod ??= await import('./ui-canvas.js'); } catch { return t('canvas.error.unavailable'); }
   const mod = canvasMod;
+  let full = false;
   const render = (kind: CanvasKind, title: string, payload: unknown, inputs?: unknown, extra?: RenderExtra): Promise<CanvasOutcome> => {
-    if (!card.isConnected) return Promise.resolve({ error: 'unavailable' });
+    full = auto && !mod.frameFree();
+    if (full || !card.isConnected) return Promise.resolve({ error: 'unavailable' });
     // The live card keeps the entry (with the params it was drawn from), so a later save stores it again.
     const next = extra?.template ? { ...e, title, params: extra.template.params } : e;
     const c = mod.canvasCard(title, { kind, payload, inputs }, cardOpts(extra, next));
@@ -692,7 +717,7 @@ async function rerunTemplate(e: TemplateEntry, card: HTMLElement): Promise<strin
     return c.done;
   };
   const r = await showTemplate({ ...e.params, template: e.templateId, layer: e.layer }, { render });
-  return r.ok ? null : r.reason;
+  return r.ok ? null : full ? '' : r.reason;
 }
 
 // ─── Save and restore (this tab's sessionStorage) ────────────────────────────
@@ -842,7 +867,7 @@ function validEntry(v: unknown, codes: Map<number, string>): Entry | null {
       const params = v.params;
       if (!str(v.title, 200) || (v.kind !== 'vega' && v.kind !== 'html') || !str(v.templateId, 64) || !str(v.layer, 100)
         || !isObj(params) || templateById(v.templateId)?.kind !== v.kind
-        || !Object.keys(params).every(k => k !== 'template' && k !== 'layer' && (TEMPLATE_ARGS as readonly string[]).includes(k))
+        || !Object.keys(params).every(k => KEPT_PARAMS.includes(k))
         || !validateTemplateArgs({ ...params, template: v.templateId, layer: v.layer }).ok) return null;
       return { t: 'template', kind: v.kind, title: v.title, templateId: v.templateId, layer: v.layer, params };
     }
