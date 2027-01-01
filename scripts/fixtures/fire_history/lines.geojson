@@ -1,0 +1,13 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"fid":11,"nominal_kv":500,"name":"Invented North","operator":"Invented Power","is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.5,40.1],[-119.5,40.9]]}},
+{"type":"Feature","properties":{"fid":12,"nominal_kv":230,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.2,40.75],[-118.8,40.75]]}},
+{"type":"Feature","properties":{"fid":13,"nominal_kv":69,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.52,40.1],[-119.52,40.9]]}},
+{"type":"Feature","properties":{"fid":14,"nominal_kv":-1,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.45,40.1],[-119.45,40.9]]}},
+{"type":"Feature","properties":{"fid":15,"nominal_kv":230,"name":null,"operator":null,"is_undergrnd":1,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.55,40.1],[-119.55,40.9]]}},
+{"type":"Feature","properties":{"fid":16,"nominal_kv":115,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"MultiLineString","coordinates":[[[-119.8,40.05],[-119.8,40.15]],[[-119.75,40.15],[-119.75,40.25]]]}},
+{"type":"Feature","properties":{"fid":17,"nominal_kv":230,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.85,40.05],[-119.85,40.3],[-119.85,40.55]]}},
+{"type":"Feature","properties":{"fid":18,"nominal_kv":230,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.0,40.1],[-119.0,40.3]]}},
+{"type":"Feature","properties":{"fid":19,"nominal_kv":230,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-119.5,40.95],[-119.5,41.05]]}},
+{"type":"Feature","properties":{"fid":20,"nominal_kv":115,"name":null,"operator":null,"is_undergrnd":0,"countries":"|USA|"},"geometry":{"type":"LineString","coordinates":[[-118.55,40.25],[-118.25,40.25]]}},
+{"type":"Feature","properties":{"fid":21,"nominal_kv":500,"name":null,"operator":null,"is_undergrnd":0,"countries":"|CAN|"},"geometry":{"type":"LineString","coordinates":[[-119.48,40.1],[-119.48,40.9]]}}
+]}

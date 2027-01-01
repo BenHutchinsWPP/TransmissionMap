@@ -1,0 +1,96 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.de559ef3ecccccc11bac758c395b7b8da74e02f6.002.1",
+   "type": "Feature",
+   "geometry": null,
+   "properties": {
+    "id": "urn:oid:2.49.0.1.840.0.de559ef3ecccccc11bac758c395b7b8da74e02f6.002.1",
+    "areaDesc": "McMullen; Duval",
+    "geocode": {
+     "SAME": [
+      "048311",
+      "048131"
+     ],
+     "UGC": [
+      "TXZ230",
+      "TXZ240"
+     ]
+    },
+    "affectedZones": [
+     "https://api.weather.gov/zones/fire/TXZ230",
+     "https://api.weather.gov/zones/fire/TXZ240"
+    ],
+    "references": [
+     {
+      "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.6ef5aabc96c31790e61041a77783629859a4e0a0.001.1",
+      "identifier": "urn:oid:2.49.0.1.840.0.6ef5aabc96c31790e61041a77783629859a4e0a0.001.1",
+      "sender": "w-nws.webmaster@noaa.gov",
+      "sent": "2026-12-22T00:11:00-06:00"
+     }
+    ],
+    "sent": "2026-12-22T12:48:00-06:00",
+    "onset": "2026-12-23T06:00:00-06:00",
+    "expires": "2026-12-22T21:00:00-06:00",
+    "ends": "2026-12-23T18:00:00-06:00",
+    "severity": "Severe",
+    "certainty": "Possible",
+    "urgency": "Future",
+    "event": "Fire Weather Watch",
+    "senderName": "NWS Corpus Christi TX",
+    "headline": "Fire Weather Watch issued December 22 at 12:48PM CST until December 23 at 6:00PM CST by NWS Corpus Christi TX",
+    "eventCode": {
+     "SAME": [
+      "NWS"
+     ],
+     "NationalWeatherService": [
+      "FWA"
+     ]
+    }
+   }
+  },
+  {
+   "id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.de559ef3ecccccc11bac758c395b7b8da74e02f6.001.2",
+   "type": "Feature",
+   "geometry": null,
+   "properties": {
+    "id": "urn:oid:2.49.0.1.840.0.de559ef3ecccccc11bac758c395b7b8da74e02f6.001.2",
+    "areaDesc": "La Salle; Webb",
+    "geocode": {
+     "SAME": [
+      "048283",
+      "048479"
+     ],
+     "UGC": [
+      "TXZ229",
+      "TXZ239"
+     ]
+    },
+    "affectedZones": [
+     "https://api.weather.gov/zones/fire/TXZ229",
+     "https://api.weather.gov/zones/fire/TXZ239"
+    ],
+    "references": [],
+    "sent": "2026-12-22T12:48:00-06:00",
+    "onset": "2026-12-23T06:00:00-06:00",
+    "expires": "2026-12-22T21:00:00-06:00",
+    "ends": "2026-12-23T18:00:00-06:00",
+    "severity": "Severe",
+    "certainty": "Likely",
+    "urgency": "Expected",
+    "event": "Red Flag Warning",
+    "senderName": "NWS Corpus Christi TX",
+    "headline": "Red Flag Warning issued December 22 at 12:48PM CST until December 23 at 6:00PM CST by NWS Corpus Christi TX",
+    "eventCode": {
+     "SAME": [
+      "NWS"
+     ],
+     "NationalWeatherService": [
+      "FWW"
+     ]
+    }
+   }
+  }
+ ]
+}

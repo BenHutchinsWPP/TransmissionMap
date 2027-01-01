@@ -7,6 +7,16 @@ All four feature types share one output file; _type distinguishes them:
   incident  — WFIGS named dispatch record (Point)
   smoke     — NOAA HMS smoke detection polygon (Polygon)
 
+Hotspots are the core feed: when they fail, the run fails and the old file stays. Each other feed keeps
+its last good features on a bad pull (geo_common.run_sub_feed), and feed_status says so. A WFIGS reply with
+fewer rows than the service counts is a bad pull.
+Perimeters, incidents and smoke carry fetched_utc, the time of the pull they came from; the top-level
+satellites key counts the hotspots of each VIIRS file, and replies the perimeter and incident rows received.
+
+Last, perimeters and incidents get the mapped power line nearest them, from the index file named by
+WILDFIRE_LINE_INDEX. The step needs shapely, and wildfire_near.py, wildfire_near_fields.py and wildfire_fires.py
+beside this script. When it cannot run, the fires are published with near_result "failed".
+
 Usage (dev + GH Actions — fetches everything live, including VIIRS CSVs):
   python3 scripts/fetch_wildfire_live.py -o data/layers/wildfire_live.geojson
 
@@ -23,12 +33,13 @@ import os
 import socket
 import struct
 import sys
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from geo_common import read_prev_feed_last_ok, write_json_atomic
+from geo_common import read_prev_feed_last_ok, run_sub_feed, write_live_feed
 
 # GitHub-hosted runners sometimes have a broken/unreachable IPv6 route while
 # IPv4 works fine; urllib picks whichever getaddrinfo() returns first, which
@@ -51,7 +62,8 @@ NIFC_PERIMETERS_URL = (
     "&outFields=attr_IncidentName,attr_FireCause,attr_FireDiscoveryDateTime"
     ",attr_POOState,attr_IncidentSize,attr_PercentContained"
     ",poly_GISAcres,poly_PolygonDateTime,attr_IrwinID"
-    "&f=geojson&outSR=4326&resultRecordCount=2000"
+    ",attr_UniqueFireIdentifier,attr_IncidentTypeCategory,attr_CpxID,attr_CpxName"
+    "&f=geojson&outSR=4326&orderByFields=OBJECTID&resultRecordCount=2000"
 )
 
 NIFC_INCIDENTS_URL = (
@@ -60,7 +72,8 @@ NIFC_INCIDENTS_URL = (
     "?where=1%3D1"
     "&outFields=UniqueFireIdentifier,IncidentName,IncidentTypeCategory"
     ",FireDiscoveryDateTime,PercentContained,IncidentSize,POOState,ModifiedOnDateTime_dt"
-    "&f=geojson&outSR=4326&resultRecordCount=2000"
+    ",IrwinID,CpxID,CpxName"
+    "&f=geojson&outSR=4326&orderByFields=OBJECTID&resultRecordCount=2000"
 )
 
 # ── CWFIS (Canada) perimeter-estimate URL ─────────────────────────────────────
@@ -82,21 +95,24 @@ CWFIS_PERIMETERS_URL = (
 # The API's day-range param is UTC-calendar-day granular, so we ask for 2 days
 # and let read_viirs_csvs trim to a rolling 24 h.
 FIRMS_API_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{sensor}/world/2"
-FIRMS_API_SENSORS = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT"]
 
 # Fallback: anonymous flat files (rate-limited for runner IPs under load —
 # see docs/layers/wildfire-live.md). Global 24h CSV feeds for S-NPP and NOAA-20.
 FIRMS_BASE = "https://firms.modaps.eosdis.nasa.gov/data/active_fire"
-VIIRS_URLS = [
-    f"{FIRMS_BASE}/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv",
-    f"{FIRMS_BASE}/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv",
-]
+# Keyed by the sensor id the API uses for the same satellite.
+VIIRS_URLS = {
+    "VIIRS_SNPP_NRT": f"{FIRMS_BASE}/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv",
+    "VIIRS_NOAA20_NRT": f"{FIRMS_BASE}/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv",
+}
 
 # ── NOAA HMS smoke URL ────────────────────────────────────────────────────────
 HMS_BASE_URL = (
     "https://satepsanone.nesdis.noaa.gov/pub/FIRE/web/HMS"
     "/Smoke_Polygons/Shapefile/{year}/{month}/hms_smoke{date}.zip"
 )
+
+# The file build_wildfire_line_index.py writes, when WILDFIRE_LINE_INDEX names no other.
+LINE_INDEX = "/tmp/wildfire_line_index.json.gz"
 
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
@@ -111,6 +127,8 @@ def load_previous_features(filepath: str, feature_type: str, country: str | None
         else:
             with open(filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
+        if data.get("sample"):  # invented fires, written by wildfire_samples.py
+            return []
         res = []
         for feat in data.get("features", []):
             p = feat.get("properties", {})
@@ -131,6 +149,11 @@ def _epoch_ms_to_iso(ms: int | None) -> str | None:
         return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     except Exception:
         return None
+
+
+def _guid(value: str | None) -> str | None:
+    """IRWIN id in the stored form (no braces, lower case), so records join on it."""
+    return str(value or "").strip().strip("{}").lower() or None
 
 
 def _parse_julian_dt(s: str) -> str | None:
@@ -186,12 +209,15 @@ def _float_or_none(v) -> float | None:
         return None
 
 
-def read_viirs_csvs(csv_texts: list[str], now: datetime) -> list[dict]:
+def read_viirs_csvs(csv_texts: dict[str, str], now: datetime) -> tuple[list[dict], dict[str, dict]]:
+    """(hotspot features, per satellite file: rows kept and newest acquisition) from name -> CSV text."""
     seen: set[str] = set()
     features = []
-    for text in csv_texts:
+    satellites = {}
+    for name, text in csv_texts.items():
+        first, newest = len(features), None
         for row in csv.DictReader(io.StringIO(text)):
-            if (row.get("confidence") or "").lower() == "l":
+            if (row.get("confidence") or "").lower() in ("l", "low"):
                 continue
             # Skip rows with missing/junk coordinates instead of crashing the feed.
             try:
@@ -207,6 +233,8 @@ def read_viirs_csvs(csv_texts: list[str], now: datetime) -> list[dict]:
             # Rolling 24 h window: the API path over-fetches (2 UTC days).
             if age_hours is not None and age_hours > 24:
                 continue
+            if acq_dt and (newest is None or acq_dt > newest):
+                newest = acq_dt
             features.append({
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [lon, lat]},
@@ -220,23 +248,68 @@ def read_viirs_csvs(csv_texts: list[str], now: datetime) -> list[dict]:
                     "age_hours": age_hours,
                 },
             })
-    return features
+        satellites[name] = {
+            "rows": len(features) - first,
+            "newest_utc": newest.strftime("%Y-%m-%dT%H:%MZ") if newest else None,
+        }
+    return features, satellites
 
 
 # ── WFIGS perimeters ──────────────────────────────────────────────────────────
 
 def _fetch_paginated(url: str) -> list[dict]:
+    """All features of an ArcGIS query, page by page. ArcGIS reports errors as HTTP-200 JSON; one on any
+    page raises, and the pages before it are dropped."""
     all_features: list[dict] = []
     offset = 0
     while True:
         with urllib.request.urlopen(url + f"&resultOffset={offset}", timeout=60) as r:
             data = json.load(r)
-        feats = data.get("features", [])
+        feats = data.get("features")
+        if "error" in data or feats is None:
+            raise ValueError(f"no features in the reply at offset {offset}: {str(data.get('error', data))[:200]}")
         all_features.extend(feats)
-        if not data.get("properties", {}).get("exceededTransferLimit") or not feats:
+        # The flag's place depends on the server: under "properties" or at the top level.
+        more = data.get("exceededTransferLimit") or data.get("properties", {}).get("exceededTransferLimit")
+        if not more:
             break
-        offset += 2000
+        if not feats:
+            raise ValueError(f"empty page at offset {offset}, with more rows announced")
+        offset += len(feats)  # a page may hold fewer than resultRecordCount
     return all_features
+
+
+def _fetch_count(url: str) -> int | None:
+    """The service's own row count for an ArcGIS query, or None when it gives none."""
+    try:
+        with urllib.request.urlopen(url.partition("&")[0] + "&returnCountOnly=true&f=json", timeout=60) as r:
+            count = json.load(r).get("count")
+        if type(count) is int:
+            return count
+        print("  no row count in the reply", file=sys.stderr)
+    except Exception as e:
+        print(f"  no row count: {e}", file=sys.stderr)
+    return None
+
+
+def _is_short(received: int, count: int | None) -> bool:
+    """True when rows are missing: more than 2 and more than 1 % of the count, or all of them."""
+    if not count:
+        return False
+    return not received or count - received > max(2, count / 100)
+
+
+def _fetch_counted(url: str) -> tuple[list[dict], int | None]:
+    """(rows, the service's count) of an ArcGIS query, asked for a second time when the rows are short."""
+    count = None
+    for _ in range(2):
+        rows, latest = _fetch_paginated(url), _fetch_count(url)
+        if latest is not None:  # else the first count still judges the second reply
+            count = latest
+        if not _is_short(len(rows), count):
+            break
+        print(f"  {len(rows)} rows received, count {count}", file=sys.stderr)
+    return rows, count
 
 
 def normalize_perimeter(f: dict) -> dict:
@@ -255,7 +328,11 @@ def normalize_perimeter(f: dict) -> dict:
             "acres": p.get("attr_IncidentSize"),
             "gis_acres": p.get("poly_GISAcres"),
             "updated_dt": _epoch_ms_to_iso(p.get("poly_PolygonDateTime")),
-            "irwin_id": p.get("attr_IrwinID"),
+            "irwin_id": _guid(p.get("attr_IrwinID")),
+            "fire_id": p.get("attr_UniqueFireIdentifier"),
+            "type_cat": p.get("attr_IncidentTypeCategory"),
+            "cpx_id": _guid(p.get("attr_CpxID")),
+            "cpx_name": p.get("attr_CpxName"),
         },
     }
 
@@ -321,6 +398,9 @@ def normalize_incident(f: dict) -> dict:
             "modified_dt": _epoch_ms_to_iso(p.get("ModifiedOnDateTime_dt")),
             "pct_contained": p.get("PercentContained"),
             "acres": p.get("IncidentSize"),
+            "irwin_id": _guid(p.get("IrwinID")),
+            "cpx_id": _guid(p.get("CpxID")),
+            "cpx_name": p.get("CpxName"),
         },
     }
 
@@ -429,6 +509,33 @@ def fetch_hms_smoke() -> tuple[list[dict], str]:
     return [], "failed"
 
 
+# ── Nearest power line ────────────────────────────────────────────────────────
+
+def add_line_distances(features: list[dict]) -> tuple[str, str | None]:
+    """Gives every perimeter and incident its near fields. Returns (feed_status of the step, date of the line data).
+
+    Any failure of the step as a whole leaves each of them with near_result "failed" and without the near fields a
+    carried feature brought along."""
+    start = time.monotonic()
+    try:
+        # Imported here: these modules, shapely or the index may be missing where the feed itself can run.
+        from wildfire_near import load_index, nearest
+        from wildfire_near_fields import add_near
+        index = load_index(os.environ.get("WILDFIRE_LINE_INDEX") or LINE_INDEX)
+        status, lines_date = add_near(features, index, nearest), index.get("osm_date")
+    except Exception as e:
+        print(f"  WARNING: no distances to power lines ({type(e).__name__}: {e})", file=sys.stderr)
+        status, lines_date = "failed", None
+        for feat in features:
+            p = feat["properties"]
+            if p["_type"] in ("perimeter", "incident"):
+                for name in [n for n in p if n.startswith("near_") or n == "heat_outside_utc"]:
+                    del p[name]
+                p["near_result"] = "failed"
+    print(f"  lines: {status}, {time.monotonic() - start:.1f} s", file=sys.stderr)
+    return status, lines_date
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -441,24 +548,26 @@ def main():
     now = datetime.now(timezone.utc)
     generated_utc = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def fetch_viirs_texts() -> list[str]:
+    def fetch_viirs_texts() -> dict[str, str]:
         if args.viirs_csvs:
             print("Reading local VIIRS CSVs…", file=sys.stderr)
-            return [open(p, newline="").read() for p in args.viirs_csvs]
+            bases = [os.path.basename(p) for p in args.viirs_csvs]
+            return {base if bases.count(base) == 1 else p: open(p, newline="").read()
+                    for base, p in zip(bases, args.viirs_csvs)}
         key = os.environ.get("FIRMS_MAP_KEY")
         if key:
             print("Fetching FIRMS VIIRS CSVs (API)…", file=sys.stderr)
             try:
-                with ThreadPoolExecutor(len(FIRMS_API_SENSORS)) as ex:
-                    return list(ex.map(
+                with ThreadPoolExecutor(len(VIIRS_URLS)) as ex:
+                    return dict(zip(VIIRS_URLS, ex.map(
                         lambda s: _fetch_viirs_csv(FIRMS_API_URL.format(key=key, sensor=s)),
-                        FIRMS_API_SENSORS))
+                        VIIRS_URLS)))
             except Exception as e:
                 # Bad/expired key or API outage — the flat files may still work.
                 print(f"  WARNING: API failed ({e}); falling back to flat files", file=sys.stderr)
         print("Fetching FIRMS VIIRS CSVs (anonymous flat files)…", file=sys.stderr)
         with ThreadPoolExecutor(len(VIIRS_URLS)) as ex:
-            return list(ex.map(_fetch_viirs_csv, VIIRS_URLS))
+            return dict(zip(VIIRS_URLS, ex.map(_fetch_viirs_csv, VIIRS_URLS.values())))
 
     # The five feeds are independent I/O — fetch them concurrently; run time is
     # the slowest feed instead of the sum. Exceptions surface at .result(), so
@@ -466,94 +575,75 @@ def main():
     print("Fetching all feeds in parallel…", file=sys.stderr)
     with ThreadPoolExecutor(max_workers=5) as pool:
         f_viirs = pool.submit(fetch_viirs_texts)
-        f_us_perims = pool.submit(_fetch_paginated, NIFC_PERIMETERS_URL)
-        f_ca_perims = pool.submit(_fetch_wfs_paginated, CWFIS_PERIMETERS_URL)
-        f_incidents = pool.submit(_fetch_paginated, NIFC_INCIDENTS_URL)
+        f_us_perims = pool.submit(_fetch_counted, NIFC_PERIMETERS_URL)
+        f_ca_perims = pool.submit(lambda: (_fetch_wfs_paginated(CWFIS_PERIMETERS_URL), None))
+        f_incidents = pool.submit(_fetch_counted, NIFC_INCIDENTS_URL)
         f_smoke = pool.submit(fetch_hms_smoke)
 
         # VIIRS hotspots are the core feed — a failure here fails the run
         # (workflow retries), same as before.
-        hotspots = read_viirs_csvs(f_viirs.result(), now)
+        hotspots, satellites = read_viirs_csvs(f_viirs.result(), now)
         print(f"  {len(hotspots)} hotspots", file=sys.stderr)
 
-        # Perimeters/incidents/smoke each degrade to [] on upstream failure so one
-        # unavailable source doesn't blank the whole hourly update.
-        # feed_status records those degradations for the frontend (legend chips) —
-        # a fresh generated_utc must not mask a silently-missing feed.
-        feed_status = {"perimeters_us": "ok", "perimeters_ca": "ok", "incidents": "ok"}
+        # The other feeds keep their last good features on a bad pull, so one unavailable
+        # source doesn't blank the whole hourly update.
+        feed_status: dict[str, str] = {}
+        prev_last_ok = read_prev_feed_last_ok(args.output)
 
-        try:
-            perimeters = [normalize_perimeter(f) for f in f_us_perims.result() if f.get("geometry")]
-            print(f"  {len(perimeters)} perimeters", file=sys.stderr)
-            if not perimeters:
-                # NIFC never legitimately has zero US wildfire perimeters — an
-                # empty result here means the ArcGIS feed hiccuped, not that
-                # fires stopped existing. Flag it instead of reporting "ok".
-                feed_status["perimeters_us"] = "degraded"
-                print("  WARNING: perimeters_us returned 0 features; keeping previous", file=sys.stderr)
-                perimeters = load_previous_features(args.output, "perimeter", country="US")
-        except Exception as e:
-            feed_status["perimeters_us"] = "failed"
-            print(f"  WARNING: perimeters unavailable: {e}; keeping previous", file=sys.stderr)
-            perimeters = load_previous_features(args.output, "perimeter", country="US")
+        def carried(sub_feed: str, feature_type: str, country: str | None = None) -> list[dict]:
+            features = load_previous_features(args.output, feature_type, country)
+            for feat in features:
+                p = feat["properties"]
+                p.setdefault("fetched_utc", prev_last_ok.get(sub_feed))
+                if "irwin_id" in p:  # a file from before the stored form holds it in braces
+                    p["irwin_id"] = _guid(p["irwin_id"])
+            return features
 
-        try:
-            ca_perimeters = [normalize_cwfis_perimeter(f)
-                             for f in f_ca_perims.result() if f.get("geometry")]
-            perimeters += ca_perimeters
-            print(f"  {len(ca_perimeters)} CA perimeter estimates", file=sys.stderr)
-            if not ca_perimeters:
-                feed_status["perimeters_ca"] = "degraded"
-                print("  WARNING: perimeters_ca returned 0 features; keeping previous", file=sys.stderr)
-                perimeters += load_previous_features(args.output, "perimeter", country="CA")
-        except Exception as e:
-            feed_status["perimeters_ca"] = "failed"
-            print(f"  WARNING: CWFIS perimeters unavailable: {e}; keeping previous", file=sys.stderr)
-            perimeters += load_previous_features(args.output, "perimeter", country="CA")
+        replies: dict[str, dict] = {}
 
-        try:
-            incidents = [normalize_incident(f) for f in f_incidents.result() if f.get("geometry")]
-            print(f"  {len(incidents)} incidents", file=sys.stderr)
-            if not incidents:
-                feed_status["incidents"] = "degraded"
-                print("  WARNING: incidents returned 0 features; keeping previous", file=sys.stderr)
-                incidents = load_previous_features(args.output, "incident")
-        except Exception as e:
-            feed_status["incidents"] = "failed"
-            print(f"  WARNING: incidents unavailable: {e}; keeping previous", file=sys.stderr)
-            incidents = load_previous_features(args.output, "incident")
+        def fires(sub_feed: str, future, normalize, feature_type: str, country: str | None = None) -> list[dict]:
+            """A counted sub-feed's features. A short reply gives way to the previous features, and is
+            used only when there are none."""
+            replies[sub_feed] = {"rows": None, "count": None}
+            short: list[dict] = []
 
-        # fetch_hms_smoke handles its own errors and returns ([], "failed").
-        smoke, feed_status["smoke"] = f_smoke.result()
-        if not smoke and feed_status["smoke"] == "failed":
-            print("  WARNING: smoke failed; keeping previous", file=sys.stderr)
-            smoke = load_previous_features(args.output, "smoke")
+            def fetch() -> tuple[list[dict], str]:
+                rows, count = future.result()
+                replies[sub_feed] = {"rows": len(rows), "count": count}
+                features = [normalize(f) for f in rows if f.get("geometry")]
+                unplaced = [normalize(f)["properties"] for f in rows if not f.get("geometry")]
+                ids = [p.get(k) for p in unplaced for k in ("irwin_id", "fire_id")]
+                ids = sorted({i for i in ids if isinstance(i, (str, int)) and str(i).strip()}, key=str)
+                if ids:
+                    replies[sub_feed]["without_geometry"] = ids
+                if _is_short(len(rows), count):
+                    short.extend(features)
+                    return [], "degraded"
+                # No features is a real answer only when the service counts none.
+                return features, "ok" if features or count == 0 else "degraded"
+
+            features = run_sub_feed(
+                sub_feed, fetch, lambda: carried(sub_feed, feature_type, country) or short, feed_status)
+            print(f"  {sub_feed}: rows {replies[sub_feed]['rows']}, count {replies[sub_feed]['count']}",
+                  file=sys.stderr)
+            return features
+
+        perimeters = fires("perimeters_us", f_us_perims, normalize_perimeter, "perimeter", "US")
+        perimeters += fires("perimeters_ca", f_ca_perims, normalize_cwfis_perimeter, "perimeter", "CA")
+        incidents = fires("incidents", f_incidents, normalize_incident, "incident")
+        smoke = run_sub_feed(
+            "smoke", f_smoke.result,
+            lambda: carried("smoke", "smoke"), feed_status)
 
     all_features = hotspots + perimeters + incidents + smoke
     for feat in all_features:
         feat["properties"]["generated_utc"] = generated_utc
-    # Stamped on the first feature only (the same carrier the frontend reads
-    # generated_utc from) — stamping all ~40k features would bloat the file.
-    if all_features:
-        all_features[0]["properties"]["feed_status"] = feed_status
-
-    fc = {"type": "FeatureCollection", "features": all_features}
-    # Top-level mirrors of generated_utc/feed_status — always present, even
-    # when all_features is empty, so the frontend staleness kill-switch
-    # (which reads root metadata) fires instead of silently going stale.
-    fc["generated_utc"] = generated_utc
-    fc["feed_status"] = feed_status
-    # Per-subfeed last-successful-pull stamps: fresh on "ok" (and smoke's
-    # "fallback-Nd", which is a successful pull of an older product day),
-    # carried from the previous output on degraded/failed — lets the frontend
-    # chip show how old the carried data is.
-    last_ok_prev = read_prev_feed_last_ok(args.output)
-    fc["feed_last_ok"] = {
-        feed: generated_utc if status == "ok" or status.startswith("fallback-")
-        else last_ok_prev.get(feed)
-        for feed, status in feed_status.items()
-    }
-    write_json_atomic(fc, args.output, separators=(",", ":"))
+    # Carried features already hold their own time; hotspots are never carried.
+    for feat in perimeters + incidents + smoke:
+        feat["properties"].setdefault("fetched_utc", generated_utc)
+    feed_status["lines"], lines_date = add_line_distances(all_features)
+    write_live_feed(args.output, {"type": "FeatureCollection", "features": all_features},
+                    feed_status, generated_utc, satellites=satellites, replies=replies, lines_date=lines_date)
     print(
         f"Wrote {len(all_features)} features "
         f"({len(hotspots)} hotspots, {len(perimeters)} perimeters, "

@@ -1,0 +1,205 @@
+{
+ "note": "Sample feed. The first two zone_alerts are curate() of nws-fire-alerts.json. Hand-written: hand-polygon-warning, hand-canada-wind and hand-winter-storm.",
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -104.5,
+       39.0
+      ],
+      [
+       -104.0,
+       39.0
+      ],
+      [
+       -104.0,
+       39.5
+      ],
+      [
+       -104.5,
+       39.5
+      ],
+      [
+       -104.5,
+       39.0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "event": "Red Flag Warning",
+    "severity": "Severe",
+    "certainty": "Likely",
+    "urgency": "Expected",
+    "headline": "Red Flag Warning, invented",
+    "onset": "2026-12-22T12:00:00-07:00",
+    "ends": "2026-12-22T20:00:00-07:00",
+    "expires": "2026-12-22T20:00:00-07:00",
+    "areaDesc": "Invented area",
+    "senderName": "NWS Boulder CO",
+    "id": "hand-polygon-warning",
+    "sent": "2026-12-22T09:00:00-07:00",
+    "references": [],
+    "eventCode": "FWW",
+    "_group": "fire",
+    "country": "US",
+    "generated_utc": "2026-12-22T23:20:00Z",
+    "feed_status": {
+     "eccc": "ok"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -114.0,
+       51.0
+      ],
+      [
+       -113.5,
+       51.0
+      ],
+      [
+       -113.5,
+       51.5
+      ],
+      [
+       -114.0,
+       51.5
+      ],
+      [
+       -114.0,
+       51.0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "event": "Wind Warning",
+    "severity": "Severe",
+    "certainty": null,
+    "urgency": null,
+    "headline": "wind warning, Invented area",
+    "onset": "2026-12-22T18:00:00Z",
+    "ends": "2026-12-23T06:00:00Z",
+    "expires": "2026-12-23T06:00:00Z",
+    "areaDesc": "Invented area",
+    "senderName": "Environment and Climate Change Canada",
+    "id": "hand-canada-wind",
+    "_group": "wind",
+    "country": "CA",
+    "generated_utc": "2026-12-22T23:20:00Z"
+   }
+  }
+ ],
+ "zone_alerts": [
+  {
+   "event": "Fire Weather Watch",
+   "severity": "Severe",
+   "certainty": "Possible",
+   "urgency": "Future",
+   "headline": "Fire Weather Watch issued December 22 at 12:48PM CST until December 23 at 6:00PM CST by NWS Corpus Christi TX",
+   "onset": "2026-12-23T06:00:00-06:00",
+   "ends": "2026-12-23T18:00:00-06:00",
+   "expires": "2026-12-22T21:00:00-06:00",
+   "areaDesc": "McMullen; Duval",
+   "senderName": "NWS Corpus Christi TX",
+   "id": "urn:oid:2.49.0.1.840.0.de559ef3ecccccc11bac758c395b7b8da74e02f6.002.1",
+   "sent": "2026-12-22T12:48:00-06:00",
+   "references": [
+    "urn:oid:2.49.0.1.840.0.6ef5aabc96c31790e61041a77783629859a4e0a0.001.1"
+   ],
+   "eventCode": "FWA",
+   "_group": "fire",
+   "zones": [
+    [
+     "fire",
+     "TXZ230"
+    ],
+    [
+     "fire",
+     "TXZ240"
+    ]
+   ],
+   "fips": [
+    "48311",
+    "48131"
+   ]
+  },
+  {
+   "event": "Red Flag Warning",
+   "severity": "Severe",
+   "certainty": "Likely",
+   "urgency": "Expected",
+   "headline": "Red Flag Warning issued December 22 at 12:48PM CST until December 23 at 6:00PM CST by NWS Corpus Christi TX",
+   "onset": "2026-12-23T06:00:00-06:00",
+   "ends": "2026-12-23T18:00:00-06:00",
+   "expires": "2026-12-22T21:00:00-06:00",
+   "areaDesc": "La Salle; Webb",
+   "senderName": "NWS Corpus Christi TX",
+   "id": "urn:oid:2.49.0.1.840.0.de559ef3ecccccc11bac758c395b7b8da74e02f6.001.2",
+   "sent": "2026-12-22T12:48:00-06:00",
+   "references": [],
+   "eventCode": "FWW",
+   "_group": "fire",
+   "zones": [
+    [
+     "fire",
+     "TXZ229"
+    ],
+    [
+     "fire",
+     "TXZ239"
+    ]
+   ],
+   "fips": [
+    "48283",
+    "48479"
+   ]
+  },
+  {
+   "event": "Winter Storm Warning",
+   "severity": "Severe",
+   "certainty": "Likely",
+   "urgency": "Expected",
+   "headline": "Winter Storm Warning, invented",
+   "onset": "2026-12-23T00:00:00-07:00",
+   "ends": "2026-12-24T00:00:00-07:00",
+   "expires": "2026-12-23T12:00:00-07:00",
+   "areaDesc": "Invented area",
+   "senderName": "NWS Boulder CO",
+   "id": "hand-winter-storm",
+   "sent": "2026-12-22T09:00:00-07:00",
+   "references": [],
+   "eventCode": "WSW",
+   "_group": "winter",
+   "zones": [
+    [
+     "forecast",
+     "COZ033"
+    ],
+    [
+     "forecast",
+     "COZ034"
+    ]
+   ],
+   "fips": []
+  }
+ ],
+ "generated_utc": "2026-12-22T23:20:00Z",
+ "feed_status": {
+  "eccc": "ok"
+ },
+ "feed_last_ok": {
+  "eccc": "2026-12-22T23:20:00Z"
+ }
+}

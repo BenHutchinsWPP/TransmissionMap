@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"abbrev":"BA1"},"geometry":{"type":"Polygon","coordinates":[[[-120,40],[-119,40],[-119,41],[-120,41],[-120,40]]]}},
+{"type":"Feature","properties":{"abbrev":"BA2"},"geometry":{"type":"Polygon","coordinates":[[[-119,40],[-118,40],[-118,41],[-119,41],[-119,40]]]}}
+]}
