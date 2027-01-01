@@ -3,7 +3,8 @@
 //       (route/batch-csv.ts checks it; a refused file or skipped row is said in words), options (alternatives per
 //       route, "use the exact points"), Run → route-batch-run.ts `runBatch` under the solver lock with the worker
 //       solver, the hidden-map capture, the dynamically imported PDF renderer and a ZIP sink; a progress bar and a
-//       table row per finished row (reason codes worded through `reasonText`); Cancel keeps the finished rows;
+//       table row per finished row (reason codes worded through `reasonText`); Cancel keeps the finished rows and
+//       also ends a run that is still starting;
 //       Download ZIP builds the archive on click. A second batch, or any other holder of the lock, is refused with
 //       the `busy` wording. Ends snap as a map click (substation-index.ts `snapEnd`: the HIFLD index, else OpenStreetMap
 //       substations; the pane's snap radius) unless "Use the exact points" is on; the cube version and sha256 come from grid.json (fetched
@@ -65,6 +66,7 @@ export function mountBatch(root: HTMLElement, host: BatchHost): { dispose(): voi
   let zip: ReturnType<typeof createZipSink> | null = null;
   let running = false;
   let gone = false;
+  let start = 0;
 
   const back = h('button', 'rp-btn rb-back', t('route.batch.back'));
   back.type = 'button';
@@ -141,6 +143,13 @@ export function mountBatch(root: HTMLElement, host: BatchHost): { dispose(): voi
     keep.hidden = !on;
   }
 
+  function endRun(text: string): void {
+    handle = null;
+    setRunning(false);
+    progress.textContent = '';
+    say(text, true);
+  }
+
   function detailOf(r: RowReport): string {
     const notes = (r.pictures ?? []).filter((p) => p.note).map((p) => `${t(`route.batch.pic.${p.picture}`)}: ${p.note}`);
     return [...(r.reason ? [reasonText(r.reason, r.params)] : []), ...notes].join('; ');
@@ -175,52 +184,65 @@ export function mountBatch(root: HTMLElement, host: BatchHost): { dispose(): voi
     run.hidden = false;
   });
 
-  cancel.addEventListener('click', () => { cancel.disabled = true; handle?.cancel(); });
+  cancel.addEventListener('click', () => {
+    if (handle) { cancel.disabled = true; handle.cancel(); return; }
+    start++;
+    tableWrap.hidden = true;
+    endRun(t('route.batch.cancelledDone', { ok: 0, total: bar.max }));
+  });
 
   run.addEventListener('click', async () => {
     if (!parsed || running) return;
     const { rows, skipped } = parsed;
-    setRunning(true);
-    tbody.replaceChildren();
-    tableWrap.hidden = false;
-    download.hidden = true;
-    cancel.disabled = false;
-    bar.max = rows.length;
-    bar.value = 0;
-    progress.textContent = t('route.batch.progress', { done: 0, total: rows.length });
-    let index: SubstationIndex | null = null;
-    if (!exact.checked) {
-      const r = await ensureSubstationIndex();
+    const my = ++start, stale = () => gone || my !== start;
+    try {
+      setRunning(true);
+      tbody.replaceChildren();
+      tableWrap.hidden = false;
+      download.hidden = true;
+      cancel.disabled = false;
+      bar.max = rows.length;
+      bar.value = 0;
+      progress.textContent = t('route.batch.progress', { done: 0, total: rows.length });
+      let index: SubstationIndex | null = null;
+      if (!exact.checked) {
+        const r = await ensureSubstationIndex();
+        if (stale()) return;
+        if (!r.ok) { setRunning(false); say(t('route.batch.noIndex'), true); progress.textContent = ''; return; }
+        index = r.result;
+      }
+      const cube = await cubeInfo();
+      if (stale()) return;
+      const { renderPdf } = await import('./route-batch-pdf.js');
+      if (stale()) return;
+      const sink = createZipSink();
+      zip = sink;
+      const capture = createBatchCapture();
+      handle = runBatch({
+        rows, skipped, presetId: host.presetId, patch: host.patch, lineType: host.lineType,
+        snapKm: exact.checked ? null : host.snapKm, index, snap: snapEnd, alternatives: Number(altsSel.value), saved: host.saved, cube,
+      }, {
+        solver: workerSolver(), capture, renderPdf, zip: sink,
+        onRow(r, done, total) { if (gone) return; addRow(r); bar.value = done; progress.textContent = t('route.batch.progress', { done, total }); },
+      });
+      const out = await handle.done;
+      handle = null;
       if (gone) return;
-      if (!r.ok) { setRunning(false); say(t('route.batch.noIndex'), true); progress.textContent = ''; return; }
-      index = r.result;
+      setRunning(false);
+      const ok = out.rows.filter((r) => r.status === 'ok').length;
+      progress.textContent = '';
+      if (out.status === 'busy') { say(t('route.batch.why.busy'), true); tableWrap.hidden = true; return; }
+      const total = rows.length;
+      say(out.status === 'cancelled' ? t('route.batch.cancelledDone', { ok, total })
+        : out.status === 'stopped' ? t('route.batch.stopped', { ok, total, why: out.reason ? reasonText(out.reason) : '' })
+          : t('route.batch.done', { ok, total }), out.status !== 'done');
+      download.hidden = ok === 0;
+    } catch {
+      if (stale()) return;
+      const ok = tbody.querySelectorAll('.rb-st--ok').length;
+      endRun(t('route.batch.stopped', { ok, total: rows.length, why: '' }));
+      download.hidden = ok === 0;
     }
-    const cube = await cubeInfo();
-    if (gone) return;
-    const sink = createZipSink();
-    zip = sink;
-    const capture = createBatchCapture();
-    const { renderPdf } = await import('./route-batch-pdf.js');
-    if (gone) { capture.close(); return; }
-    handle = runBatch({
-      rows, skipped, presetId: host.presetId, patch: host.patch, lineType: host.lineType,
-      snapKm: exact.checked ? null : host.snapKm, index, snap: snapEnd, alternatives: Number(altsSel.value), saved: host.saved, cube,
-    }, {
-      solver: workerSolver(), capture, renderPdf, zip: sink,
-      onRow(r, done, total) { if (gone) return; addRow(r); bar.value = done; progress.textContent = t('route.batch.progress', { done, total }); },
-    });
-    const out = await handle.done;
-    handle = null;
-    if (gone) return;
-    setRunning(false);
-    const ok = out.rows.filter((r) => r.status === 'ok').length;
-    progress.textContent = '';
-    if (out.status === 'busy') { say(t('route.batch.why.busy'), true); tableWrap.hidden = true; return; }
-    const total = rows.length;
-    say(out.status === 'cancelled' ? t('route.batch.cancelledDone', { ok, total })
-      : out.status === 'stopped' ? t('route.batch.stopped', { ok, total, why: out.reason ? reasonText(out.reason) : '' })
-        : t('route.batch.done', { ok, total }), out.status !== 'done');
-    download.hidden = ok === 0;
   });
 
   download.addEventListener('click', async () => {

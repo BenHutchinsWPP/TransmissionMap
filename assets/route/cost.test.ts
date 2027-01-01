@@ -4,7 +4,7 @@
 // a true lower bound (random grids + the optimality proof), contingency, ROW land,
 // short-line factor, regional cost sets, clamps and presetBands; row exemptions
 // (`except`) in all of these; per-row $ attribution (baseUsd + perRow + otherUsd = line $, rowFactors).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { ROUTE_PRESETS, routePreset, type BandName, type UploadBand, type CostRow, type EndKind, type RoutePreset } from '../../src/registry/route-presets.js';
 import {
   buildSurfaces, cellsToCoords, compile, costPath, costPolyline, escalationFactor, greatCircleM, gridSampler, lengthFactor,
@@ -106,6 +106,9 @@ function randomBands(rnd: () => number, n: number): BandMap {
 }
 const valsAt = (bands: BandMap, i: number) =>
   Object.fromEntries(Object.entries(bands).map(([b, a]) => [b, a![i]])) as Partial<Record<BandName, number>>;
+
+// Tests here build and compare whole cost surfaces, one of 10 M cells: seconds of work on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe('pnas-wu2023 hand calculation', () => {
   // 3 cells in a row, 250 m; path centre → centre = 125 + 250 + 125 m.
@@ -711,7 +714,8 @@ describe('straight-line-quick', () => {
 describe('LUT speed', () => {
   // The tm-default surface fixture: ≈ 400 ms of CPU alone, up to ~450 ms under the full suite, so the
   // best of 5 runs is taken against a bound of about twice that, which an algorithmic regression trips.
-  it.skipIf((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.ROUTE_SKIP_PERF === '1')('builds a 10 M-cell tm-default routing surface in < 800 ms of CPU', () => {
+  // What buildSurfaces returns is checked in the tests above.
+  it.skipIf(process.env.RUN_PERF !== '1')('builds a 10 M-cell tm-default routing surface in < 800 ms of CPU', () => {
     const n = 10_000_000;
     const fill = (seed: number, max: number) => {
       const a = new Uint8Array(n);

@@ -18,8 +18,8 @@
 //       layers/layer-plan.ts (setRasterUrl, setMapLayerVisibility), tribal-disclaimer.ts, src/colors/route-constraints.ts
 //       (CONCERNS, palettes, DEFAULT_CONCERN, isConcernId), src/i18n (t),
 //       utils/utils.ts (escapeHtml).
-// Called by: view-state.ts (seedView/applyView), ui/ui-filters.ts
-//       (wireRouteConcernSelect), layers/map-layers-land.ts (routeConcernUrl, the
+// Called by: view-state.ts (seedView/applyView), ui/layer-controls.ts
+//       (setRouteConcern), layers/map-layers-land.ts (routeConcernUrl, the
 //       boot url). The layer itself is src/registry/land.ts routeConstraintsLayer.
 
 import { state } from './state.js';

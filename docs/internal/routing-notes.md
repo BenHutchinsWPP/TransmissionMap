@@ -28,8 +28,9 @@ All commands run under a 16 GB memory cap and log to `tmp/logs/`. Inputs and out
 
 | step | command |
 |---|---|
-| fetch inputs | `venv/bin/python scripts/fetch_route_inputs.py` (default steps), then `… grsg wsr trails npl nass easement`, then `… structures` with `STRUCTURES_DIR` set (49 state archives, resumable) |
-| all bands, then the cube | `make route-cube` (needs the structures archives in `STRUCTURES_DIR`) |
+| fetch inputs | `venv/bin/python scripts/fetch_route_inputs.py` (default steps), then `… grsg wsr trails npl nass easement`, then `… flood nwi ntad nfhl` (nfhl is about 19 GB; unzip its GDB to `$NFHL_DIR/gdb/<edition>.gdb`, since reading inside the zip is about 1000 times slower), then `… structures` with `STRUCTURES_DIR` set (49 state archives, resumable) |
+| all bands, then the cube | `make route-cube` (needs the structures archives in `STRUCTURES_DIR`; starts nothing while the NTAD or NFHL manifest is missing). It does not look at the aviation and nfhl window parts first: after a new fetch, move the old parts aside before the run, or it stops at that builder. The bands built so far stay |
+| aviation and nfhl bands alone | `venv/bin/python scripts/build_route_aviation.py all` (needs the slope band), `venv/bin/python scripts/build_route_nfhl.py all`, then `make route-cube-assemble`; run directly, they have no memory cap or log file. Window parts are reused only for the source they were read from; `adopt-parts` in place of `all` binds, once, parts whose `method.json` names no source, for use only when nothing was fetched since they were built and `NFHL_EDITION` and `NFHL_GDB` are as they were then |
 | re-stack built bands only | `make route-cube-assemble` |
 | one band | the band's builder with `--only <name>`, then `make route-cube-assemble` |
 | crossing-report data | `venv/bin/python scripts/build_route_report_data.py` → `data/route/report/` |

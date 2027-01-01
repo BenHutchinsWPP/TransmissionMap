@@ -522,9 +522,13 @@ export function dropUploads(): void {
   uploads.clear();
 }
 
-/** Keep only the layers the merged method still names. */
+/** Keep only the layers named by the edited method or by the one the shown route was solved with. */
 function syncUploads(m: Method, s: RouteSession): void {
-  const need = new Set(uploadRowsOf(m.stored, s.inputs.patch).map((r) => r.layer));
+  const solved = s.resultInputs;
+  const need = new Set([
+    ...uploadRowsOf(m.stored, s.inputs.patch),
+    ...(solved ? uploadRowsOf(methodOf(solved.presetId)?.stored ?? null, solved.patch) : []),
+  ].map((r) => r.layer));
   for (const h of [...uploads.keys()]) if (!need.has(h)) { unregisterUpload(h); uploads.delete(h); }
 }
 
@@ -766,6 +770,8 @@ const tab: RouteTab = {
   update(el, ctx) {
     const st = stateFor(ctx);
     if (mounted !== st || !st.table || !el.querySelector('.rm') || st.shownId !== ctx.session.inputs.presetId) { tab.render(el, ctx); return; }
+    const m = methodFor(ctx.session);
+    if (m) syncUploads(m, ctx.session);
     st.table.setRegionM(ctx.session.result?.cost.regionM);
     if ('setHighlight' in st.table) st.table.setHighlight(ctx.session.highlight, !!ctx.highlightRows && canHighlight(ctx.session));
     st.refreshHead?.();

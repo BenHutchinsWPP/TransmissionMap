@@ -132,4 +132,19 @@ describe('profile tab', () => {
     expect(el.textContent).toContain('Elevation unavailable');
     expect(el.querySelectorAll('[data-track="landcover"] rect').length).toBeGreaterThan(0);
   });
+
+  it('reads the elevation again on the next open after every tile failed, and once after a good read', async () => {
+    sample.mockImplementation(async (pts) => pts.map(() => null));
+    const { el, ctx } = setup();
+    await flush();
+    expect(el.textContent).toContain('Elevation unavailable');
+    sample.mockImplementation(async (pts) => pts.map(() => 100));
+    tab.render(el, ctx);
+    await flush();
+    expect(el.textContent).not.toContain('Elevation unavailable');
+    expect(el.querySelector('.rpf-elev-line')).not.toBeNull();
+    tab.render(el, ctx);
+    await flush();
+    expect(sample).toHaveBeenCalledTimes(2);
+  });
 });

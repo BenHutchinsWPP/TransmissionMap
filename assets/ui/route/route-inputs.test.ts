@@ -7,7 +7,7 @@
 // the end without bumping its generation, Existing station disabled without a line position figure, reason lines
 // per code, redraw on a method change and `lang:changed`).
 // Deps: route-inputs.js, substation-index.js (reset per test; snapEnd with a fake OSM reader), map-input.js / layer-data.js / maplibre-gl (mocked),
-//       test-drawer-env.js, state.js, tool-mode.js, i18n (t).
+//       test-drawer-env.js, state.js, state-bus.js (real; `on` counted), tool-mode.js, i18n (t).
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 
 const input = vi.hoisted(() => ({
@@ -23,16 +23,15 @@ vi.mock('maplibre-gl', async () => {
   return { Marker, default: { Marker } };
 });
 const load = vi.hoisted(() => ({ fail: false, calls: 0 }));
-vi.mock('../../layers/layer-data.js', async () => {
-  const { state } = await import('../../state.js');
-  const { layerSourceId } = await import('../../layers/layer-source.js');
-  return {
-    loadSource: async () => {
-      load.calls++;
-      if (load.fail) throw new Error('offline');
-      state.sourcesData[layerSourceId('hifld-substations')] = SUBS;
-    },
-  };
+vi.mock('../../layers/layer-data.js', () => ({
+  loadFeatures: async () => {
+    load.calls++;
+    return load.fail ? null : SUBS;
+  },
+}));
+vi.mock('../../state-bus.js', async (orig) => {
+  const bus = await orig<typeof import('../../state-bus.js')>();
+  return { ...bus, on: vi.fn(bus.on) };
 });
 
 const SUBS = vi.hoisted(() => {
@@ -51,6 +50,7 @@ import { createCustomPresetStore } from '../../route/custom-presets.js';
 import { installDrawerEnv, resetDrawerEnv } from '../test-drawer-env.js';
 import { _resetSubstationIndex } from './substation-index.js';
 import { state } from '../../state.js';
+import { emit, on } from '../../state-bus.js';
 import { toolHooks } from '../../tool-mode.js';
 import { t, loadRouteStrings } from '../../../src/i18n/index.js';
 import { Marker } from 'maplibre-gl';
@@ -244,6 +244,12 @@ describe('route inputs', () => {
     expect(dcz.enable).toHaveBeenCalled();
     expect(input.tap.size).toBe(0);
     expect(session.inputs.a).toBeNull();
+  });
+
+  it('starting a pick closes the selection tool, whose drags would take the pick tap', () => {
+    const select = vi.spyOn(toolHooks, 'deactivateSelect');
+    handle.startPick('A');
+    expect(select).toHaveBeenCalled();
   });
 
   it('toolHooks.deactivateRoutePick (measure/draw starting) stops the pick', () => {
@@ -705,5 +711,25 @@ describe('terminal pickers', () => {
     const { emit } = await import('../../state-bus.js');
     emit('lang:changed', { locale: 'en' });
     expect(sel('A').parentElement!.querySelector('.ri-term-label')!.textContent).toBe(t('route.in.termLabel', { end: 'A' }));
+  });
+
+  it('opening the column again adds no language listener', () => {
+    const count = () => vi.mocked(on).mock.calls.filter(([name]) => name === 'lang:changed').length;
+    const before = count();
+    handle.destroy();
+    handle = mountInputs(el, session, cb, { snap });
+    expect(count()).toBe(before);
+  });
+
+  it('a closed column ignores a language change', async () => {
+    const explain = vi.fn(explaining());
+    handle.destroy();
+    handle = mountInputs(el, session, { ...cb, explainEnds: explain }, { snap });
+    await handle.setEnd('A', MCNARY);
+    expect(explain).toHaveBeenCalled();
+    handle.destroy();
+    explain.mockClear();
+    emit('lang:changed', { locale: 'en' });
+    expect(explain).not.toHaveBeenCalled();
   });
 });

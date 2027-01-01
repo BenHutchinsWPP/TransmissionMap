@@ -107,6 +107,10 @@ function lineTypeLabel(id: string, lt: RoutePreset['line_types'][string]): strin
   return /single circuit/i.test(lt.label) ? `${base} ${t('route.in.singleCircuit')}` : base;
 }
 
+/** Redraws the mounted column's text. The bus has no unsubscribe, so the one listener is the module's. */
+let relabelMounted: (() => void) | null = null;
+on('lang:changed', () => relabelMounted?.());
+
 export function mountInputs(el: HTMLElement, session: RouteSession, cb: InputsCallbacks, opts: InputsOptions = {}): InputsHandle {
   const id = `ri${++uid}`;
   const snap: SnapFn = (...a) => (opts.snap ?? snapEnd)(...a);
@@ -520,6 +524,7 @@ export function mountInputs(el: HTMLElement, session: RouteSession, cb: InputsCa
     void ensureIndex();
     toolHooks.deactivateMeasure();
     toolHooks.exitEdit();
+    toolHooks.deactivateSelect();
     picking = end;
     state.routePick = true;
     toolHooks.deactivateRoutePick = stopPick;
@@ -753,19 +758,19 @@ export function mountInputs(el: HTMLElement, session: RouteSession, cb: InputsCa
   updateFind();
   applyFold();
   // The endpoint rows and the strip carry parameterised text (data-i18n cannot): redraw them in the new language.
-  // The bus has no unsubscribe, so a destroyed column ignores the event.
-  on('lang:changed', () => {
-    if (destroyed) return;
+  const relabel = () => {
     for (const end of ['A', 'B'] as const) if (endOf(end)) renderField(end);
     renderSeg();
     renderSelect();
     renderStrip();
     updateFind();
-  });
+  };
+  relabelMounted = relabel;
 
   return {
     destroy() {
       destroyed = true;
+      if (relabelMounted === relabel) relabelMounted = null;
       document.removeEventListener('route:presets', onPresets);
       stopPick();
       ro?.disconnect();

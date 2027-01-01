@@ -1,6 +1,6 @@
 // ─── Route panel: Profile sub-tab ────────────────────────────────────────────
-// Role: elevation along the route (Terrarium tiles, sampled once per result and cached) with aligned
-//       tracks under it on the same mile axis — land cover, agency, tribal, protected, habitat, homes,
+// Role: elevation along the route (Terrarium tiles, sampled once per result and cached once any tile
+//       answered) with aligned tracks under it on the same mile axis — land cover, agency, tribal, protected, habitat, homes,
 //       existing line, cost ×, driver. Hover (or ←/→) puts a crosshair and a readout on the chart and, with
 //       "Sync map marker" on, a marker on the route; dragging zooms the mile range and fits the map to it.
 //       One hand-written SVG, rebuilt on resize and zoom. Session only. disabled() is final.
@@ -75,7 +75,7 @@ const TRACKS: Track[] = [
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const num = (n: number) => String(Math.round(n * 10) / 10);
 
-/** Elevation per sample (metres), or 'fail'. Cached per profile object once settled. */
+/** Elevation per sample (metres), or 'fail'. Cached per profile object once any tile answered. */
 type Elev = (number | null)[] | 'fail';
 const CACHE = new WeakMap<RouteProfile, Elev>();
 
@@ -360,7 +360,7 @@ function mount(root: HTMLElement, ctx: RouteTabContext, profile: RouteProfile): 
       (vals) => {
         if (c.signal.aborted) return;
         elev = vals.some((v) => v !== null) ? vals : 'fail';
-        CACHE.set(profile, elev);
+        if (elev !== 'fail') CACHE.set(profile, elev);
         draw();
       },
       () => {

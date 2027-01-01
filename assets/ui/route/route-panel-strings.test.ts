@@ -28,7 +28,7 @@ vi.mock('maplibre-gl', async () => {
   const Marker = (await import('../test-drawer-env.js')).mockMarker();
   return { Marker, default: { Marker } };
 });
-vi.mock('../../layers/layer-data.js', () => ({ loadSource: async () => {} }));
+vi.mock('../../layers/layer-data.js', () => ({ loadFeatures: async () => null }));
 // A raw end tries the OSM snap: fake points, never the archive.
 vi.mock('../../lines/osm-substation.js', () => ({ substationPointsNear: async () => [] }));
 

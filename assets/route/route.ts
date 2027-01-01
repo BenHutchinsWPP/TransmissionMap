@@ -550,7 +550,7 @@ async function attempt(
 
   io.progress?.('surfaces');
   t = now();
-  const surf = buildSurfaces(preset, lineType, bands, w, h, { cost: false });
+  const surf = buildSurfaces(preset, lineType, bands, w, h);
   const surfaces = now() - t;
 
   io.progress?.('solve');

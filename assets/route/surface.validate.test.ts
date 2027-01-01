@@ -112,7 +112,7 @@ describe.skipIf(!have)('similar-cost areas and alternatives (tm-default ac500, d
         const phases: { label: string; post: Mem; pre: Mem }[] = [];
         const mark = (label: string) => { const s = sample(label); phases.push(s); gated.push(s); };
         const bands = await readBands(grid, wanted, present, io, { c0, r0, w, h }); mark('read');
-        const surfs = buildSurfaces(preset, 'ac500', bands, w, h, { cost: false }); mark('surfaces');
+        const surfs = buildSurfaces(preset, 'ac500', bands, w, h); mark('surfaces');
         const mask = new Uint8Array(nb), B2 = B * B, dx = b[0] - a[0], dy = b[1] - a[1], dd = dx * dx + dy * dy;
         for (let rr = 0; rr < h; rr++) for (let c = 0; c < w; c++) {
           const px = c0 + c + 0.5, py = r0 + rr + 0.5;

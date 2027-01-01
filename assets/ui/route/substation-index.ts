@@ -2,27 +2,23 @@
 // Role: loads the HIFLD substations once and builds the snap index (route/snap.ts) the route
 //       inputs search and snap against. `ensureSubstationIndex()` shares one load; a failed or
 //       empty load is an `Outcome` refusal and is forgotten, so the next call retries.
-//       `cachedSubstationIndex()` is the index when one is held. Session memory only.
+//       Session memory only.
 //       `snapEnd()` is the one end snap: a HIFLD substation of known kV ≥ the floor, else (when
 //       `osm` is on) the nearest OpenStreetMap substation of known kV ≥ the floor, else a HIFLD
 //       substation of unknown kV, else null (the raw point). The OSM points come from
 //       lines/osm-substation.ts, imported dynamically on first use; any OSM failure, or no answer within
 //       OSM_SNAP_TIMEOUT_MS, reads as no OSM hit.
 //       The chat passes `osm: false` (the chat trust model admits HIFLD names only).
-// Deps: route/snap.ts (buildSubstationIndex, snapAt, snapAmong), src/outcome.ts (Outcome, type only), state.ts,
-//       layers/layer-data.ts (loadSource), layers/layer-source.ts (layerSourceId),
+// Deps: route/snap.ts (buildSubstationIndex, snapAt, snapAmong), src/outcome.ts (Outcome, type only),
+//       layers/layer-data.ts (loadFeatures),
 //       lines/osm-substation.ts (substationPointsNear, dynamic import only).
 
 import { buildSubstationIndex, snapAmong, snapAt, type OsmPoint, type SnapHit, type SubstationIndex } from '../../route/snap.js';
 import type { Outcome } from '../../../src/outcome.js';
-import { state } from '../../state.js';
-import { loadSource } from '../../layers/layer-data.js';
-import { layerSourceId } from '../../layers/layer-source.js';
+import { loadFeatures } from '../../layers/layer-data.js';
 
 let index: SubstationIndex | null = null;
 let loading: Promise<Outcome<SubstationIndex>> | null = null;
-
-export function cachedSubstationIndex(): SubstationIndex | null { return index; }
 
 /** Test support: forget the held index and any load in flight. */
 export function _resetSubstationIndex(): void { index = null; loading = null; }
@@ -30,9 +26,8 @@ export function _resetSubstationIndex(): void { index = null; loading = null; }
 /** Load the index once; a failed or empty load is reported and forgotten, so the next call tries again. */
 export function ensureSubstationIndex(): Promise<Outcome<SubstationIndex>> {
   if (index?.subs.length) return Promise.resolve({ ok: true, result: index });
-  loading ??= loadSource('hifld-substations').then(() => {
-    const features = (state.sourcesData[layerSourceId('hifld-substations')] ?? []) as GeoJSON.Feature[];
-    const idx = buildSubstationIndex({ type: 'FeatureCollection', features });
+  loading ??= loadFeatures('hifld-substations').then((features) => {
+    const idx = buildSubstationIndex({ type: 'FeatureCollection', features: features ?? [] });
     if (!idx.subs.length) throw new Error('no substations');
     index = idx;
     return { ok: true as const, result: idx };

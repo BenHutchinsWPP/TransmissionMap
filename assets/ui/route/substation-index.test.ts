@@ -1,16 +1,13 @@
 // Tests for substation-index.ts: one shared load, a failed or empty load is forgotten and retried;
 // snapEnd's order (HIFLD known kV → OSM known kV → HIFLD unknown kV → null), its OSM failure path and its OSM timeout.
-// Deps: substation-index.ts, route/snap.ts; layer-data.js and lines/osm-substation.js are mocked;
-//       state.sourcesData is filled by hand.
+// Deps: substation-index.ts, route/snap.ts; layer-data.js and lines/osm-substation.js are mocked.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../../layers/layer-data.js', () => ({ loadSource: vi.fn() }));
+vi.mock('../../layers/layer-data.js', () => ({ loadFeatures: vi.fn() }));
 vi.mock('../../lines/osm-substation.js', () => ({ substationPointsNear: vi.fn() }));
 
-import { loadSource } from '../../layers/layer-data.js';
-import { state } from '../../state.js';
-import { layerSourceId } from '../../layers/layer-source.js';
-import { ensureSubstationIndex, cachedSubstationIndex, _resetSubstationIndex, snapEnd, OSM_SNAP_TIMEOUT_MS } from './substation-index.js';
+import { loadFeatures } from '../../layers/layer-data.js';
+import { ensureSubstationIndex, _resetSubstationIndex, snapEnd, OSM_SNAP_TIMEOUT_MS } from './substation-index.js';
 import { substationPointsNear } from '../../lines/osm-substation.js';
 import { buildSubstationIndex, type OsmPoint } from '../../route/snap.js';
 
@@ -18,47 +15,37 @@ const sub = (id: string, name: string, lng: number, lat: number) => ({
   type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [lng, lat] },
   properties: { hifld_id: id, name, max_kv: 345, states: '|NV|', ba: '|NEVP|' },
 });
-const key = () => layerSourceId('hifld-substations');
 
 beforeEach(() => {
   _resetSubstationIndex();
-  vi.mocked(loadSource).mockReset();
-  delete (state.sourcesData as Record<string, unknown>)[key()];
+  vi.mocked(loadFeatures).mockReset();
 });
 
 describe('ensureSubstationIndex', () => {
   it('builds the index from the loaded features and shares one load', async () => {
-    vi.mocked(loadSource).mockImplementation(async () => {
-      (state.sourcesData as Record<string, unknown>)[key()] = [sub('1', 'ALPHA', -119.8, 39.5), sub('2', 'BETA', -119.9, 39.6)];
-    });
+    vi.mocked(loadFeatures).mockResolvedValue([sub('1', 'ALPHA', -119.8, 39.5), sub('2', 'BETA', -119.9, 39.6)]);
     const [a, b] = await Promise.all([ensureSubstationIndex(), ensureSubstationIndex()]);
-    expect(vi.mocked(loadSource)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(loadSource)).toHaveBeenCalledWith('hifld-substations');
+    expect(vi.mocked(loadFeatures)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(loadFeatures)).toHaveBeenCalledWith('hifld-substations');
     expect(a.ok && b.ok).toBe(true);
     if (a.ok && b.ok) { expect(a.result).toBe(b.result); expect(a.result.subs.map((s) => s.id)).toEqual(['1', '2']); }
-    expect(cachedSubstationIndex()).not.toBeNull();
     await ensureSubstationIndex();
-    expect(vi.mocked(loadSource)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(loadFeatures)).toHaveBeenCalledTimes(1);
   });
 
   it('refuses an empty list and retries on the next call', async () => {
-    vi.mocked(loadSource).mockResolvedValue(undefined as never);
+    vi.mocked(loadFeatures).mockResolvedValue([]);
     const o = await ensureSubstationIndex();
     expect(o).toEqual({ ok: false, reason: 'the substation list could not be loaded; try again' });
-    expect(cachedSubstationIndex()).toBeNull();
-    vi.mocked(loadSource).mockImplementation(async () => {
-      (state.sourcesData as Record<string, unknown>)[key()] = [sub('1', 'ALPHA', -119.8, 39.5)];
-    });
+    vi.mocked(loadFeatures).mockResolvedValue([sub('1', 'ALPHA', -119.8, 39.5)]);
     expect((await ensureSubstationIndex()).ok).toBe(true);
-    expect(vi.mocked(loadSource)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(loadFeatures)).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a failed load and retries', async () => {
-    vi.mocked(loadSource).mockRejectedValueOnce(new Error('net'));
+    vi.mocked(loadFeatures).mockResolvedValueOnce(null);
     expect((await ensureSubstationIndex()).ok).toBe(false);
-    vi.mocked(loadSource).mockImplementation(async () => {
-      (state.sourcesData as Record<string, unknown>)[key()] = [sub('1', 'ALPHA', -119.8, 39.5)];
-    });
+    vi.mocked(loadFeatures).mockResolvedValue([sub('1', 'ALPHA', -119.8, 39.5)]);
     expect((await ensureSubstationIndex()).ok).toBe(true);
   });
 });

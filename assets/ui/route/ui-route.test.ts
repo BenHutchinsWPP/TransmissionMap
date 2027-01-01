@@ -56,11 +56,7 @@ const SUBS = vi.hoisted(() => [
   { type: 'Feature', geometry: { type: 'Point', coordinates: [-119.30, 45.94] }, properties: { hifld_id: '1', name: 'McNary', max_kv: '500.0', states: '|OR|', ba: '|BPAT|' } },
   { type: 'Feature', geometry: { type: 'Point', coordinates: [-116.80, 43.20] }, properties: { hifld_id: '2', name: 'Hemingway', max_kv: '500.0', states: '|ID|', ba: '|IPCO|' } },
 ]);
-vi.mock('../../layers/layer-data.js', async () => {
-  const { state } = await import('../../state.js');
-  const { layerSourceId } = await import('../../layers/layer-source.js');
-  return { loadSource: async () => { state.sourcesData[layerSourceId('hifld-substations')] = SUBS; } };
-});
+vi.mock('../../layers/layer-data.js', () => ({ loadFeatures: async () => SUBS }));
 // The OSM snap reads these points, never the archive.
 const osm = vi.hoisted(() => ({ points: [] as unknown[] }));
 vi.mock('../../lines/osm-substation.js', () => ({ substationPointsNear: async () => osm.points }));
@@ -297,6 +293,17 @@ describe('route pane shell', () => {
     expect(map.fitBounds).toHaveBeenCalled();
     expect(routeActions().querySelectorAll("button").length).toBe(4);
     expect(routePanel().querySelector('.ri-strip-extra')?.textContent).toContain('250.1');
+  });
+
+  it('the folded strip shows no length or cost for ends that were not solved', async () => {
+    await solved();
+    const extra = () => routePanel().querySelector('.ri-strip-extra')!.textContent;
+    openRoutePanel({ lngLat: [-115, 42], end: 'B' });
+    await flush();
+    expect(extra()).toBe('');
+    openRoutePanel({ lngLat: [-116.81, 43.21], end: 'B' });   // the solved end again
+    await flush();
+    expect(extra()).toContain('250.1');
   });
 
   it('a straight-line result disables Profile, Crossings and Alternatives with a reason', async () => {
@@ -1362,6 +1369,489 @@ describe('route pane live cell-weight repaint', () => {
     expect(dropWindow).toHaveBeenCalledTimes(2);
     expect(canvases.size).toBe(1);
     expect([...canvases].every((c) => (c as HTMLCanvasElement).width === 0)).toBe(true);
+  });
+});
+
+describe('route pane: cell weights after a Cancel, a refusal or a quick mode change', () => {
+  const coords = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  const image = (mode: 'route' | 'cost' | 'rows') => ({ rgba: new Uint8ClampedArray(16).fill(3), width: 2, height: 2, coordinates: coords, mode });
+  // The worker's window: held after a landed weight-image solve, gone after dropWindow or cancelRoute.
+  let held = false;
+  const answered = new Set<Call>();
+  const refused = { ok: false, reason: 'no cached window' };
+  const mocks = [vi.mocked(dropWindow), vi.mocked(cancelRoute), vi.mocked(repaintWeight)];
+  let originals: ReturnType<(typeof mocks)[number]['getMockImplementation']>[] = [];
+
+  beforeEach(() => {
+    held = false;
+    answered.clear();
+    originals = mocks.map((m) => m.getMockImplementation());
+    const cancel = vi.mocked(cancelRoute).getMockImplementation()!;
+    vi.mocked(dropWindow).mockImplementation(() => { held = false; });
+    vi.mocked(cancelRoute).mockImplementation(() => { held = false; return cancel(); });
+    vi.mocked(repaintWeight).mockImplementation(((req: { mode: 'route' | 'cost' }) =>
+      Promise.resolve(held ? { ok: true, result: { image: image(req.mode), mode: req.mode } } : refused)) as never);
+    solver.autoRows = () => (held ? { ok: true, result: { image: image('rows') } } : refused);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function () {
+      return {
+        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+        putImageData: () => {},
+      } as unknown as CanvasRenderingContext2D;
+    } as never);
+    const add = map.addSource.getMockImplementation()!;
+    map.addSource.mockImplementation((id, spec) => {
+      add(id, spec);
+      Object.assign(map.sources.get(id)!, { play: vi.fn(), pause: vi.fn(), setCoordinates: vi.fn() });
+    });
+  });
+  afterEach(() => {
+    mocks.forEach((m, i) => m.mockImplementation(originals[i] as never));
+    vi.restoreAllMocks();
+  });
+
+  const box = () => main().querySelector<HTMLButtonElement>('.rp-wt')!;
+  const picked = (mode: string) => main().querySelector(`.rp-wtmode [data-mode="${mode}"]`)!.getAttribute('aria-checked');
+  const wtFetches = () => vi.mocked(routeLine).mock.calls.filter(([r]) => r.weightImage);
+  const opacity = () => (map.getLayer('rp-weight') as unknown as { paint: Record<string, number> }).paint['raster-opacity'];
+
+  /** Answers every pending routeLine call with success, the ones those answers start included. */
+  async function answerAll(): Promise<void> {
+    for (let i = 0; i < 5; i++) {
+      for (const c of solver.calls.filter((x) => !answered.has(x))) {
+        answered.add(c);
+        if (c.req.weightImage) held = true;
+        c.res({ ok: true, result: { ...FIXTURE_RESULT, ...(c.req.weightImage ? { weightImage: image(c.req.weightMode as 'route' | 'cost') } : {}) } as unknown as RouteResult });
+      }
+      await flush();
+    }
+  }
+  async function solvedRoute(): Promise<void> {
+    await solved({ ...FIXTURE_RESULT });
+    answered.add(solver.calls[0]);
+  }
+  async function weightsDrawn(): Promise<void> {
+    await solvedRoute();
+    box().click();
+    await answerAll();
+    expect(map.layers.has('rp-weight')).toBe(true);
+  }
+  async function findNewEnd(): Promise<void> {
+    _pane()!.session.inputs.b = { lngLat: [-117.5, 44.0], hit: null };
+    findBtn().click();
+    expect(solver.calls.at(-1)!.req).toMatchObject({ to: [-117.5, 44.0] });
+    await flush();   // a weight fetch it cancelled has settled
+  }
+  async function cancelFind(): Promise<void> {
+    main().querySelector<HTMLButtonElement>('.rp-cancel')!.click();
+    await flush();
+    expect(map.layers.has('rp-route')).toBe(true);   // the old route is back
+  }
+  async function refuseFind(): Promise<number> {
+    const calls = vi.mocked(routeLine).mock.calls.length;
+    const open = solver.calls.at(-1)!;
+    answered.add(open);
+    open.res({ ok: false, reason: 'no route between these ends' });
+    await flush();
+    await answerAll();
+    expect(main().textContent).toContain('no route between these ends');
+    return calls;
+  }
+  function expectWeightsShown(mode: 'route' | 'cost' | 'rows'): void {
+    expect(box().getAttribute('aria-checked')).toBe('true');
+    expect(map.layers.has('rp-weight')).toBe(true);
+    expect(picked(mode)).toBe('true');
+    expect(opacity()).toBe(0.8);
+  }
+
+  it('W1: a cancelled Find brings the old route back with its cell weights', async () => {
+    await weightsDrawn();
+    await findNewEnd();
+    await cancelFind();
+    await answerAll();
+    expectWeightsShown('route');
+  });
+
+  it('W1-rows: a cancelled Find brings the old route back with its row highlight', async () => {
+    await solvedRoute();
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await answerAll();
+    expect(wtFetches()).toHaveLength(1);   // the route's one window fetch is spent
+    expectWeightsShown('rows');
+    await findNewEnd();
+    await cancelFind();
+    await answerAll();
+    expectWeightsShown('rows');
+  });
+
+  it('W1-again: the next Find cancels the weights being restored, and its result brings the image', async () => {
+    await weightsDrawn();
+    await findNewEnd();
+    await cancelFind();
+    const restoring = wtFetches().length;
+    expect(solver.calls.at(-1)!.req).not.toMatchObject({ to: [-117.5, 44.0] });   // the old route's weights
+    vi.mocked(cancelRoute).mockClear();
+    await findNewEnd();
+    expect(cancelRoute).toHaveBeenCalledTimes(1);
+    await answerAll();
+    expect(wtFetches()).toHaveLength(restoring + 1);   // the Find itself, nothing after it
+    expect(_pane()!.session.resultInputs!.b!.lngLat).toEqual([-117.5, 44.0]);
+    expectWeightsShown('route');
+  });
+
+  it('W1-rows-again: a second cancelled Find while the row highlight is restored brings it back too', async () => {
+    await solvedRoute();
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await answerAll();
+    for (let i = 0; i < 2; i++) { await findNewEnd(); await cancelFind(); }
+    const fetches = wtFetches().length;
+    await answerAll();
+    expectWeightsShown('rows');
+    expect(wtFetches()).toHaveLength(fetches);
+  });
+
+  /** A cancelled re-solve of the shown route leaves the worker without a window; a second one is left running. */
+  async function resolvingWithoutWindow(): Promise<void> {
+    for (let i = 0; i < 2; i++) {
+      findBtn().click();
+      await flush();
+      if (i === 0) { main().querySelector<HTMLButtonElement>('.rp-resolving-cancel')!.click(); await flush(); }
+    }
+    expect(held).toBe(false);
+  }
+
+  it('W1-rows-new: rows picked during a re-solve that is then cancelled are the ones drawn', async () => {
+    await solvedRoute();
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await answerAll();
+    await resolvingWithoutWindow();
+    const drawn: unknown[] = [];
+    solver.autoRows = () => {
+      if (!held) return refused;
+      drawn.push((solver.rows.at(-1)!.req as { rows: { row: number }[] }).rows.map((r) => r.row));
+      return { ok: true, result: { image: image('rows') } };
+    };
+    _pane()!.ctx.highlightRows!([{ row: 5, band: 'slope', note: 'Steep', slot: 0 }]);
+    await flush();
+    main().querySelector<HTMLButtonElement>('.rp-resolving-cancel')!.click();
+    await flush();
+    await answerAll();
+    expect(drawn.at(-1)).toEqual([5]);
+    expectWeightsShown('rows');
+  });
+
+  it('W1-mode: a mode picked during a re-solve that is then cancelled is the one drawn', async () => {
+    await weightsDrawn();
+    await resolvingWithoutWindow();
+    main().querySelector<HTMLButtonElement>('.rp-wtmode [data-mode="cost"]')!.click();
+    await flush();
+    main().querySelector<HTMLButtonElement>('.rp-resolving-cancel')!.click();
+    await flush();
+    await answerAll();
+    expectWeightsShown('cost');
+  });
+
+  it('W1-rows-late: rows whose repaint the Cancel itself refuses are drawn after it', async () => {
+    await solvedRoute();
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await answerAll();
+    findBtn().click();
+    await flush();
+    const auto = solver.autoRows;
+    solver.autoRows = null;                // the worker is busy: the repaint waits for its answer
+    _pane()!.ctx.highlightRows!([{ row: 5, band: 'slope', note: 'Steep', slot: 0 }]);
+    const waiting = solver.rows.at(-1)!;
+    solver.autoRows = auto;
+    main().querySelector<HTMLButtonElement>('.rp-resolving-cancel')!.click();
+    waiting.res({ ok: false, reason: 'cancelled' });   // cancelRoute refuses the pending repaints too
+    await flush();
+    await answerAll();
+    expect(main().textContent).not.toContain('cancelled');
+    expect(solver.rows.at(-1)!.req).toMatchObject({ rows: [{ row: 5 }] });
+    expectWeightsShown('rows');
+  });
+
+  it('W1-rows-loading: weights asked for by a Cancel stay marked as loading until they land', async () => {
+    await weightsDrawn();
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await answerAll();
+    findBtn().click();
+    await flush();
+    const auto = solver.autoRows;
+    solver.autoRows = null;
+    _pane()!.ctx.highlightRows!([{ row: 5, band: 'slope', note: 'Steep', slot: 0 }]);
+    const waiting = solver.rows.at(-1)!;
+    solver.autoRows = auto;
+    main().querySelector<HTMLButtonElement>('.rp-resolving-cancel')!.click();
+    waiting.res({ ok: false, reason: 'cancelled' });   // cancelRoute refuses the pending repaints too, after the solves
+    await flush();
+    expect(solver.calls.filter((c) => !answered.has(c) && c.req.weightImage)).toHaveLength(1);
+    expect(box().disabled).toBe(true);
+    await answerAll();
+    expect(box().disabled).toBe(false);
+    expect(solver.rows.at(-1)!.req).toMatchObject({ rows: [{ row: 5 }] });
+    expectWeightsShown('rows');
+  });
+
+  it('a row the window cannot draw costs no solve beyond the re-solve that replaced its fetch', async () => {
+    await solvedRoute();
+    solver.autoRows = () => (held ? { ok: false, reason: 'the cached window has no slope band' } : refused);
+    _pane()!.ctx.highlightRows!([{ row: 5, band: 'slope', note: 'Steep', slot: 0 }]);
+    await flush();
+    expect(wtFetches()).toHaveLength(1);
+    findBtn().click();                     // the re-solve cancels that fetch and asks for the weights itself
+    await flush();
+    await answerAll();
+    expect(wtFetches()).toHaveLength(2);
+    expect(document.querySelector('.rp-legend')!.textContent).toContain('no slope band');
+  });
+
+  it('W1-mode-refused: a mode picked during a re-solve that is then refused is the one drawn', async () => {
+    await weightsDrawn();
+    await resolvingWithoutWindow();
+    main().querySelector<HTMLButtonElement>('.rp-wtmode [data-mode="cost"]')!.click();
+    await flush();
+    const open = solver.calls.at(-1)!;
+    answered.add(open);
+    open.res({ ok: false, reason: 'no path' });
+    await flush();
+    await answerAll();
+    expectWeightsShown('cost');
+  });
+
+  it('W1-mode-alts: a mode picked while alternatives are searched is the one drawn', async () => {
+    await weightsDrawn();
+    held = false;
+    _pane()!.ctx.findAlternatives();
+    main().querySelector<HTMLButtonElement>('.rp-wtmode [data-mode="cost"]')!.click();
+    await flush();
+    await answerAll();
+    expectWeightsShown('cost');
+  });
+
+  it('W1-rows-alts: rows picked while alternatives are searched are drawn, with one window fetch', async () => {
+    await weightsDrawn();
+    held = false;
+    const fetches = wtFetches().length;
+    _pane()!.ctx.findAlternatives();
+    _pane()!.ctx.highlightRows!([{ row: 5, band: 'slope', note: 'Steep', slot: 0 }]);
+    await flush();
+    await answerAll();
+    expect(wtFetches()).toHaveLength(fetches + 1);
+    expect(solver.rows.at(-1)!.req).toMatchObject({ rows: [{ row: 5 }] });
+    expectWeightsShown('rows');
+  });
+
+  it('W1-rows-refused: rows picked during a re-solve that is then refused are drawn', async () => {
+    await solvedRoute();
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await answerAll();
+    await resolvingWithoutWindow();
+    _pane()!.ctx.highlightRows!([{ row: 5, band: 'slope', note: 'Steep', slot: 0 }]);
+    await flush();
+    const open = solver.calls.at(-1)!;
+    answered.add(open);
+    open.res({ ok: false, reason: 'no path' });
+    await flush();
+    await answerAll();
+    expect(main().textContent).not.toContain('no cached window');
+    expect(held).toBe(true);
+    expectWeightsShown('rows');
+  });
+
+  it('a sensitivity run takes the worker from the weight fetch, which is asked again after it', async () => {
+    await solvedRoute();
+    box().click();
+    expect(wtFetches()).toHaveLength(1);
+    const onEach = vi.fn();
+    const spec = { patch: null, profile: false, alternatives: 0, surface: false };
+    const { done } = _pane()!.ctx.runSolves([spec, spec], onEach);
+    expect(cancelRoute).toHaveBeenCalled();
+    await flush();
+    expect(wtFetches()).toHaveLength(1);
+    await answerAll();
+    await done;
+    expect(onEach.mock.calls.map(([i, r]) => [i, !!r])).toEqual([[0, true], [1, true]]);
+    await answerAll();
+    expect(wtFetches()).toHaveLength(2);
+    expectWeightsShown('route');
+  });
+
+  it('W2: a mode picked while the first image loads is the one drawn', async () => {
+    await solvedRoute();
+    box().click();
+    expect(wtFetches()).toHaveLength(1);
+    main().querySelector<HTMLButtonElement>('.rp-wtmode [data-mode="cost"]')!.click();
+    await flush();
+    expect(map.layers.has('rp-weight')).toBe(false);
+    await answerAll();
+    expectWeightsShown('cost');
+  });
+
+  it('W3: a Find refused while the image loads asks for nothing more and draws no weights', async () => {
+    await solvedRoute();
+    box().click();
+    expect(wtFetches()).toHaveLength(1);
+    await findNewEnd();
+    const calls = await refuseFind();
+    expect(map.layers.has('rp-weight')).toBe(false);
+    expect(vi.mocked(routeLine).mock.calls).toHaveLength(calls);
+  });
+
+  it('a Find with a new end refused after the weights are drawn asks for nothing more and draws no weights', async () => {
+    await weightsDrawn();
+    await findNewEnd();
+    const calls = await refuseFind();
+    expect(vi.mocked(routeLine).mock.calls).toHaveLength(calls);
+    expect(map.layers.has('rp-weight')).toBe(false);
+  });
+});
+
+describe('route pane: cell weights across alternatives', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const coords = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  // A new image for each answer: drawing empties its pixels.
+  const image = <M extends 'route' | 'cost' | 'rows'>(mode: M) => ({ rgba: new Uint8ClampedArray(16).fill(3), width: 2, height: 2, coordinates: coords, mode });
+
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function () {
+      return {
+        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+        putImageData: () => {},
+      } as unknown as CanvasRenderingContext2D;
+    } as never);
+    // a shown canvas source is replayed when it is drawn again
+    const add = map.addSource.getMockImplementation()!;
+    map.addSource.mockImplementation((id, spec) => {
+      add(id, spec);
+      Object.assign(map.sources.get(id)!, { play: vi.fn(), pause: vi.fn(), setCoordinates: vi.fn() });
+    });
+  });
+
+  const box = () => main().querySelector<HTMLButtonElement>('.rp-wt')!;
+  const wtFetches = () => vi.mocked(routeLine).mock.calls.filter(([r]) => r.weightImage);
+  const make = (alt: number) => {
+    main().querySelector<HTMLButtonElement>('#rp-tab-alternatives')!.click();
+    main().querySelector<HTMLButtonElement>(`[data-make="${alt}"]`)!.click();
+  };
+  const showAlt1 = () => { make(0); expect(_pane()!.session.fromAlt).toBe(1); };
+  const goBack = () => { make(-1); expect(_pane()!.session.fromAlt).toBeUndefined(); };
+  async function answerWeights(): Promise<void> {
+    solver.calls.at(-1)!.res({ ok: true, result: { ...FIXTURE_RESULT, weightImage: image('route') } as unknown as RouteResult });
+    await flush();
+  }
+  /** Switches the weights on and leaves the fetch unanswered. */
+  function askWeights(): void {
+    box().click();
+    expect(wtFetches()).toHaveLength(1);
+    expect(solver.calls.at(-1)!.req).toMatchObject({ weightImage: true });
+    expect(map.layers.has('rp-weight')).toBe(false);
+  }
+  async function weightsOn(): Promise<void> {
+    askWeights();
+    await answerWeights();
+    expect(map.layers.has('rp-weight')).toBe(true);
+  }
+  /** A highlighted Method row with no window in the worker: the weight fetch is left unanswered. */
+  async function askRows(): Promise<void> {
+    solver.autoRows = (n) => n === 1 ? { ok: false, reason: 'no cached window' } : { ok: true, result: { image: image('rows') } };
+    _pane()!.ctx.highlightRows!([{ row: 3, band: 'landcover', note: 'Wetland', slot: 0 }]);
+    await flush();
+    expect(wtFetches()).toHaveLength(1);
+    expect(solver.calls.at(-1)!.req).toMatchObject({ weightImage: true, weightMode: 'route' });
+    expect(map.layers.has('rp-weight')).toBe(false);
+  }
+  const expectWeightsShown = () => {
+    expect(map.layers.has('rp-weight')).toBe(true);
+    expect(box().getAttribute('aria-checked')).toBe('true');
+    expect(wtFetches()).toHaveLength(1);
+  };
+
+  it('control: with no route switch a fetched image is drawn', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    askWeights();
+    await answerWeights();
+    expectWeightsShown();
+  });
+
+  it('control: with no route switch the row highlight is drawn once its window is fetched', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    await askRows();
+    await answerWeights();
+    expectWeightsShown();
+  });
+
+  it('V1: weights switched on over an alternative stay drawn after going back', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    showAlt1();
+    await weightsOn();
+    goBack();
+    expectWeightsShown();
+  });
+
+  it('V2: a weight mode chosen over an alternative stays drawn after going back', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    await weightsOn();
+    showAlt1();
+    expect(map.layers.has('rp-weight')).toBe(true);
+    main().querySelector<HTMLButtonElement>('.rp-wtmode [data-mode="cost"]')!.click();
+    solver.repaints[0].res({ ok: true, result: { image: image('cost'), mode: 'cost' } });
+    await flush();
+    expect(map.layers.has('rp-weight')).toBe(true);
+    goBack();
+    expectWeightsShown();
+    expect(document.querySelector('.rp-legend')!.textContent).toContain(t('route.insp.legendCost'));
+  });
+
+  it('V3: weights switched on over an alternative stay drawn after alternatives are found again', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    showAlt1();
+    await weightsOn();
+    _pane()!.ctx.findAlternatives();
+    expect(solver.calls.at(-1)!.req).toMatchObject({ surface: true, alternatives: 3 });
+    solver.calls.at(-1)!.res({ ok: true, result: { ...FIXTURE_RESULT } });
+    await flush();
+    expect(_pane()!.session.fromAlt).toBeUndefined();
+    expectWeightsShown();
+  });
+
+  it('V4: a weight image that arrives after an alternative is shown is drawn', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    askWeights();
+    showAlt1();
+    await answerWeights();
+    expectWeightsShown();
+  });
+
+  it('V4-back: a weight image asked for over an alternative that arrives after going back is drawn', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    showAlt1();
+    askWeights();
+    goBack();
+    await answerWeights();
+    expectWeightsShown();
+  });
+
+  it('V4-rows: a row highlight whose window arrives after an alternative is shown is drawn', async () => {
+    await solved({ ...FIXTURE_RESULT });
+    await askRows();
+    showAlt1();
+    await answerWeights();
+    expectWeightsShown();
+  });
+
+  it('going back gives the same lowest-score object', async () => {
+    const result = { ...FIXTURE_RESULT };
+    await solved(result);
+    showAlt1();
+    await weightsOn();
+    goBack();
+    expect(_pane()!.session.result).toBe(result);
+    showAlt1();
+    box().click();   // off, then on: a fetch starts if the shown route has no image to draw
+    box().click();
+    goBack();
+    await answerWeights();   // no effect when that call is already answered
+    expect(_pane()!.session.result).toBe(result);
   });
 });
 

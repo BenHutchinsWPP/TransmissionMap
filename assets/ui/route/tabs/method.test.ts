@@ -525,12 +525,15 @@ describe('Uploaded layers section', () => {
     tab.render(el, ctx);
     return { session, ctx, el };
   }
-  /** Choose `file` in the file input the section just opened. */
+  /** Choose `file` in the file input the section just opened, and wait until the section shows the outcome. */
   async function choose(file: File) {
     const input = document.body.querySelector<HTMLInputElement>('input.rm-upl-file')!;
     Object.defineProperty(input, 'files', { value: [file] });
     input.dispatchEvent(new Event('change'));
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise<void>((resolve) => {
+      const seen = new MutationObserver(() => { seen.disconnect(); resolve(); });
+      for (const msg of document.querySelectorAll('.rm-upl-msg')) seen.observe(msg.parentElement!, { childList: true, subtree: true });
+    });
   }
   const rowEl = (el: HTMLElement) => el.querySelector<HTMLElement>('.rm-upl-row')!;
   const setNum = (el: HTMLElement, label: number, v: string) => {
@@ -627,6 +630,20 @@ describe('Uploaded layers section', () => {
     expect(uploads.size).toBe(0);
     expect(session.inputs.patch).toBeNull();
     expect(el.querySelector('.rm-upl-row')).toBeNull();
+  });
+
+  it('keeps a removed layer while the shown route was solved with it, and drops it once a new solve lands', async () => {
+    const { session, ctx, el } = mount();
+    const h = await hashOf(0.05);
+    el.querySelector<HTMLButtonElement>('.rm-upl-add')!.click();
+    await choose(fileOf(geojson(0.05)));
+    session.resultInputs = { ...session.inputs };
+    el.querySelector<HTMLButtonElement>('.rm-upl-remove')!.click();
+    expect(session.inputs.patch).toBeNull();
+    expect(vi.mocked(unregisterUpload)).not.toHaveBeenCalled();
+    session.resultInputs = { ...session.inputs };
+    tab.update!(el, ctx);
+    expect(vi.mocked(unregisterUpload)).toHaveBeenCalledWith(h);
   });
 
   it('saving after adding stores hash, label and weights only', async () => {

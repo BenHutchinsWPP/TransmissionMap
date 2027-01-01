@@ -41,6 +41,7 @@ export type RouteStatus =
 /** What the delta chip needs of the result before the last re-solve (no images kept alive). */
 export type PreviousRoute = Pick<RouteResult, 'path' | 'lengthMi' | 'cost'>;
 
+// In an open pane, shown-route.ts writes `result`, `resultInputs`, `previous`, `fromAlt`, `optimal`, the `exact*` fields and the results' `weightImage`.
 /** The one per-pane state object; tabs read it and never copy it. */
 export interface RouteSession {
   inputs: RouteInputs;
@@ -67,7 +68,7 @@ export interface RouteSession {
   /** Substation snap radius in km (3 when unset). */
   snapKm?: number;
   /** "List crossings by name" (route.ts exactRouteCrossings): routes[0] is the shown result;
-   *  used only while `forPath` (crossings.ts pathKey) is the shown result's. Cleared on a new result. */
+   *  used only while `forPath` (route-format.ts pathKey) is the shown result's. Cleared on a new result. */
   exact?: (ExactCrossingsResult & { forPath: string }) | null;
   exactBusy?: boolean;
   /** Why the last "List crossings by name" failed (one line in the Crossings tab). */

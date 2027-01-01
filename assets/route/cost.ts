@@ -276,10 +276,9 @@ export function compile(preset: RoutePreset, lineTypeId: string, consts: GridCon
 
 export interface Surfaces { route: Float32Array; barrier: Uint8Array }
 
-/** Routing and barrier surfaces over whole band arrays. A missing band is all nodata.
- *  (`_opts` is accepted for callers that still pass `{ cost: false }`; there is no cost surface.) */
+/** Routing and barrier surfaces over whole band arrays. A missing band is all nodata. */
 export function buildSurfaces(
-  preset: RoutePreset, lineTypeId: string, bands: Bands, width: number, height: number, _opts: { cost?: boolean } = {},
+  preset: RoutePreset, lineTypeId: string, bands: Bands, width: number, height: number,
 ): Surfaces {
   const k = compile(preset, lineTypeId);
   const n = width * height;

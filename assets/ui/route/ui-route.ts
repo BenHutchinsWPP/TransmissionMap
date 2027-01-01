@@ -9,7 +9,7 @@
 //         menu, then the active tab from ui/route/tabs/*.ts);
 //       - solving: RouteRequest from the inputs (a `custom:<id>` method is its base
 //         preset + its patch, with the session patch on top), cancel-before-solve only
-//         when a call of ours is pending, a call counter that drops stale outcomes; Find
+//         while a call of ours runs (solve-slot.ts), a call counter that drops stale outcomes; Find
 //         route asks for the profile only. A re-solve of the shown route (same ends)
 //         keeps the result view mounted with a "Re-solving… step · Cancel" chip and
 //         refreshes the header and the active tab in place (RouteTab.update, else
@@ -29,32 +29,27 @@
 //         markers, the profile marker and the ghost line; a legend card in the app's
 //         #legendContainer;
 //       - "Make Alt n the result": the alternative is shown (session.fromAlt) and the
-//         result with the lowest routing score kept (session.optimal) as "Lowest routing score";
+//         result with the lowest routing score kept (session.optimal) as "Lowest routing score"
+//         (shown-route.ts writes both);
 //       - the last method, line type, colour mode and surface choice are saved
 //         (route-prefs.ts) and start the next route;
-//       - the cell inspector: an Inspect toggle in the Map ▾ menu (key "i"; Esc closes the
-//         pinned card first); pointing at the map asks the worker for that 250 m cell
-//         (route-open.ts inspectCell) for a one-line hover preview, a click or tap pins a
-//         card (`.rp-icard`); a hole in the similar-cost areas runs the same inspect even
-//         with Inspect off, prefixed "Not within N % of the lowest routing score —"; while on, a map tap
-//         opens no feature popup;
-//       - "Show cell weights": Find asks for `weightImage` (in the shown mode) while it is
-//         on; switched on after a result, one solve merges only the image. Drawn through
-//         one canvas source `rp-weight` under the route, with a legend block per mode. A
-//         mode switch and valid Method edits (ctx.previewPatch, debounced by
-//         PREVIEW_DEBOUNCE_MS) repaint from the worker's held band window
-//         (route-open.ts repaintWeight; replies ordered by a counter, stale ones dropped);
-//         pane close and new ends release the window (dropWindow);
-//       - highlighted Method rows (ctx.highlightRows, session.highlight): a 4th overlay mode
-//         'rows' on `rp-weight`, repainted by route-open.ts repaintRows over the held
-//         window; picks clear when the base preset changes;
+//       - the cell inspector (cell-inspector.ts): an Inspect toggle in the Map ▾ menu (key "i").
+//         The pane forwards hover points, taps and pointer leave, says which point is a hole
+//         in the similar-cost areas and claims a hole tap (no feature popup), builds the
+//         request from the shown result's inputs, and resets the inspector on a new solve
+//         and when the map is cleared;
+//       - "Show cell weights" and the highlighted Method rows (cell-weight.ts): the Map ▾ items
+//         and ctx.previewPatch / ctx.highlightRows go to it, and solve() tells it when a solve
+//         starts, lands or is cancelled. The pane passes in the worker calls and draws the
+//         legend block of each mode from its view. Find asks for `weightImage` (in the shown
+//         mode) while it is on. Picks clear when the base preset changes;
 //       - "List crossings by name" (ctx.listExactCrossings): the shown result's path goes to
 //         route-open.ts exactCrossings; the reply is kept as session.exact only while its
 //         request token is current; a refusal is session.exactError. Every new shown
-//         result clears both;
+//         result clears both (shown-route.ts holds the token and writes these);
 //       - RouteTabContext, the only way the tabs reach any of this;
 //       - routeForChat, the map chat's planRoute (through route-panel-open.ts): opens the
-//         pane in the background, refuses while a solve of ours runs, checks the line type
+//         pane in the background, refuses while a solve of ours runs (the overlay's own fetch gives way), checks the line type
 //         and the ends ([lng, lat] in the contiguous US, snapped to HIFLD only, each end's terminal
 //         choice reset to Auto; a name only by exact
 //         case-insensitive match, else ≤ 5 candidates), solves on the visitor's path,
@@ -64,9 +59,11 @@
 //       Closing the pane (× / Esc in the drawer) disposes all of it. Session only:
 //       nothing goes in the link or on the undo stack.
 // Deps: drawer.ts (openPane, panel, headerSlot, setPaneFloor, drawerPadding),
+//       shown-route.ts (the writes of the shown route and its exact crossings),
 //       route-inputs.ts, ui/route/tabs/method.ts (dropUploads), route-methods.ts (methodOf), route/route-open.ts (routeLine, cancelRoute, inspectCell, repaintWeight, repaintRows, dropWindow, exactCrossings),
-//       route/route.ts (searchBufferM, SURFACE_PALETTE, WEIGHT_PALETTE, COST_PALETTE, types), route/inspect.ts (textOf, fmtX, presentFacts), colors/route-constraints.ts (palettes),
-//       utils/utils-dom.ts (h, ht), route/grid.ts (albersForward), route/cost.ts (greatCircleM),
+//       route/route.ts (searchBufferM, SURFACE_PALETTE, WEIGHT_PALETTE, COST_PALETTE, types), cell-inspector.ts (createCellInspector),
+//       solve-slot.ts (createSolveSlot), cell-weight.ts (createCellWeight),
+//       utils/utils-dom.ts (h, ht), route/grid.ts (albersForward), route/cost.ts (greatCircleM), route/cause-colours.ts (hexRgb),
 //       route/preset-patch.ts (validatePresetPatch, limits), route-request.ts (the request builder), src/outcome.ts (Outcome, type only),
 //       notice-gate.ts (noticeAccepted, forgetNotice on close) + notice-dialog.ts (showNotice): the usage notice, asked on every open (the chat's planRoute shows it too),
 //       route/custom-presets.ts, route/route-prefs.ts, route/categories.ts, registry/route-presets.ts,
@@ -86,17 +83,16 @@ import { chatSummary, cleanName, type ChatRouteEnd, type RouteSummary } from './
 import { kvFloor, searchSubstations, type SnapHit, type SubstationIndex } from '../../route/snap.js';
 import { routeLine, cancelRoute, inspectCell, repaintWeight, repaintRows, dropWindow, exactCrossings } from '../../route/route-open.js';
 import {
-  searchBufferM, COST_BARRIER, COST_PALETTE, SURFACE_PALETTE, WEIGHT_BARRIER, WEIGHT_PALETTE, HIGHLIGHT_PALETTE, NO_WINDOW_REASONS,
-  type InspectRequest, type InspectResult, type OverlayMode, type RouteRequest, type RouteResult, type RouteStep, type RowPick, type RowsImage, type WeightImage, type WeightMode,
+  searchBufferM, COST_BARRIER, COST_PALETTE, SURFACE_PALETTE, WEIGHT_BARRIER, WEIGHT_PALETTE, HIGHLIGHT_PALETTE,
+  type InspectRequest, type RouteResult, type RouteStep, type WeightImage,
 } from '../../route/route.js';
-import { fmtX, presentFacts, textOf, type Fact } from '../../route/inspect.js';
-import { CONCERNS, CONSTRAINT_PALETTE, LAND_MANAGER_PALETTE } from '../../../src/colors/route-constraints.js';
 import { albersForward } from '../../route/grid.js';
 import type { Outcome } from '../../../src/outcome.js';
 import { greatCircleM } from '../../route/cost.js';
+import { hexRgb } from '../../route/cause-colours.js';
 import { createCustomPresetStore, presetLabel } from '../../route/custom-presets.js';
 import { categoryLabelKey } from '../../route/categories.js';
-import { localBudget, parseUploadBudget, uploadHashes, type PresetPatch } from '../../route/preset-patch.js';
+import { localBudget, parseUploadBudget } from '../../route/preset-patch.js';
 import { makeRequestBuilder, explainEnds } from './route-request.js';
 import { loadRoutePrefs, localStorageAdapter, saveRoutePrefs, type RoutePrefs } from '../../route/route-prefs.js';
 import { ROUTE_PRESETS, routePreset } from '../../../src/registry/route-presets.js';
@@ -112,14 +108,18 @@ import { downloadFile } from '../../user-data/user-data-export.js';
 import { badge } from './tabs/widgets.js';
 import { costCsv, fmtMoney } from './route-report-model.js';
 import { createRouteOverlay, type RouteOverlay } from './route-overlay.js';
+import { createCellInspector, type CellInspector } from './cell-inspector.js';
+import { createSolveSlot, type SolveSlot } from './solve-slot.js';
+import { createCellWeight, type CellWeight } from './cell-weight.js';
 import { PLAIN } from './tabs/colours.js';
-import type { ColourMode, PreviousRoute, RouteInputs, RouteSession, RouteSubTab, RouteTab, RouteTabContext, SolveSpec, SurfaceThreshold } from './tabs/types.js';
+import type { ColourMode, RouteInputs, RouteSession, RouteSubTab, RouteTab, RouteTabContext, SolveSpec, SurfaceThreshold } from './tabs/types.js';
 import { updateLegends } from '../ui-legends.js';
 import summaryTab from './tabs/summary.js';
 import costTab from './tabs/cost.js';
 import profileTab from './tabs/profile.js';
 import crossingsTab from './tabs/crossings.js';
-import { pathKey, shownExact } from './route-format.js';
+import { shownExact } from './route-format.js';
+import { alternativesFound, lowestScore, showAlternative, solveLanded, startExact, weightArrived } from './shown-route.js';
 import alternativesTab, { otherRoutes } from './tabs/alternatives.js';
 import methodTab, { dropUploads } from './tabs/method.js';
 import { methodOf } from './route-methods.js';
@@ -133,9 +133,6 @@ const TABS: RouteTab[] = [summaryTab, costTab, profileTab, crossingsTab, alterna
 const COMPACT = '(max-width: 640px), (max-height: 500px)';
 const FOLD_W = 900;
 const STEPS: RouteStep[] = ['read', 'surfaces', 'solve', 'prove', 'reduce'];
-const INSPECT_DEBOUNCE_MS = 120;
-/** A Method edit's overlay repaint waits this long after the last edit (before the 600 ms live solve). */
-const PREVIEW_DEBOUNCE_MS = 150;
 /** The drawer's floor while the Method tab is open (setTall): it wins over a grip drag. */
 const ROUTE_TALL_PX = 540;
 
@@ -154,10 +151,6 @@ const presetStore = createCustomPresetStore({
 
 // ─── pure helpers (exported for tests) ───────────────────────────────────────
 
-function hexRgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
 export function costColour(x: number): string {
   const v = Math.min(COST_RAMP[COST_RAMP.length - 1][0], Math.max(COST_RAMP[0][0], x));
   let i = 0;
@@ -251,7 +244,7 @@ interface Pane {
   main: HTMLElement;
   view: string;
   call: number;
-  pending: number;              // our routeLine calls not yet answered
+  slot: SolveSlot;              // our solver calls: run, cancel, busy (solve-slot.ts)
   timer?: ReturnType<typeof setInterval>;
   hoverOff: Unsubscribe;
   legend: HTMLElement;          // a card in the app's #legendContainer (stacks with the other legends)
@@ -269,25 +262,10 @@ interface Pane {
    *  document listeners' remover, and the current menu's opener. */
   mapMenu: { at: number | null; off?: () => void; open?: (at: number) => void };
   leaveOff: Unsubscribe;
-  itip: HTMLElement;            // the inspect hover preview (one line)
-  icard: HTMLElement;           // the pinned inspect card
-  dockRo?: ResizeObserver;      // keeps the docked card above a resized drawer
-  pin: { out: Outcome<InspectResult>; at: { x: number; y: number }; hole: boolean } | null;
   tapOff: Unsubscribe;
-  inspectOn: boolean;
-  escOff?: () => void;          // removes Inspect's Esc listener
-  insp: { timer?: ReturnType<typeof setTimeout>; seq: number; pinSeq: number; last: { key: string; out: Outcome<InspectResult> } | null; grid: InspectResult['grid'] | null };
-  showWeight: boolean;
-  weightLoading: boolean;
-  weightDeferred: boolean;      // the weight fetch waits for a solve of ours to settle (or was cancelled by one)
-  weightError: string | null;
-  weightMode: OverlayMode;
-  rowsImg: RowsImage | null;    // the Method grid's highlight image (never on the result)
-  rowsTried: boolean;           // one weight fetch has been spent on a missing window for this highlight
-  rowsKey: string;              // the route ends + line type rowsTried was last reset for
+  inspector: CellInspector;     // Inspect: hover preview, pinned card, Esc (cell-inspector.ts)
+  weight: CellWeight;           // "Show cell weights" and the row highlight (cell-weight.ts)
   hlBase: string | null;        // the base preset id the picks belong to
-  /** Live repaint: debounce timer, reply counter (bumped when the ends move, so late replies drop), the last repaint's ms. */
-  rp: { timer?: ReturnType<typeof setTimeout>; seq: number; ms: number | null };
   chatDriving: boolean;         // the chat is setting the inputs: rememberPrefs saves nothing
   chatLineType?: string;        // the line type the chat set; not saved as a pref until the visitor picks one
   batch: { dispose(): void } | null;   // the open Batch view (route-batch.ts), which owns `.rp-main` meanwhile
@@ -350,26 +328,29 @@ function createPane(background = false): Pane {
   const tip = h('div', 'rp-tip');
   tip.hidden = true;
   tip.setAttribute('aria-hidden', 'true');
-  const itip = h('div', 'rp-tip rp-itip');
-  itip.hidden = true;
-  itip.setAttribute('aria-hidden', 'true');
-  const icard = h('div', 'rp-icard');
-  icard.hidden = true;
-  icard.id = 'rp-icard';
-  icard.setAttribute('role', 'dialog');
-  icard.setAttribute('aria-labelledby', 'rp-ic-head');
-  icard.tabIndex = -1;
   const lc = document.getElementById('legendContainer');
   if (lc) lc.prepend(legend); else state.map?.getContainer().append(legend);
-  state.map?.getContainer().append(tip, itip, icard);
+  state.map?.getContainer().append(tip);
+  const slot = createSolveSlot({ route: routeLine, cancel: cancelRoute });
+  const ov = createRouteOverlay(() => state.map);
   const p: Pane = {
-    session, prefs, ctx: null as unknown as RouteTabContext, inputs: null as unknown as InputsHandle, main, view: '', call: 0, pending: 0,
+    session, prefs, ctx: null as unknown as RouteTabContext, inputs: null as unknown as InputsHandle, main, view: '', call: 0, slot,
     hoverOff: onMapPoint(onHover), legend, lgLabel, lgBody, tip, activeTab: null, refine: false, refineError: null,
-    ov: createRouteOverlay(() => state.map), markerAt: null, menu: null, mapMenu: { at: null },
-    leaveOff: onMapPointLeave(() => { if (pane) hideInspect(pane); tip.hidden = true; }),
-    itip, icard, pin: null, tapOff: onMapTap(onTap), inspectOn: false, insp: { seq: 0, pinSeq: 0, last: null, grid: null },
-    showWeight: false, weightLoading: false, weightDeferred: false, weightError: null,
-    weightMode: 'route', rowsImg: null, rowsTried: false, rowsKey: '', hlBase: baseOf(session.inputs.presetId), rp: { seq: 0, ms: null }, chatDriving: false, batch: null,
+    ov, markerAt: null, menu: null, mapMenu: { at: null },
+    leaveOff: onMapPointLeave(() => { if (pane) pane.inspector.hide(); tip.hidden = true; }),
+    tapOff: onMapTap(onTap),
+    inspector: createCellInspector({
+      panel: host, request: (at) => inspectRequest(p, at), inspectCell, busy: () => slot.busy || session.status.kind === 'solving',
+      threshold: () => session.threshold, changed: () => syncInspectControls(p),
+    }),
+    weight: createCellWeight({
+      session, slot, ov, method: methodFor,
+      request: (inp, mode) => requestFor(inp, { patch: inp.patch, profile: false, alternatives: 0, surface: false }, mode),
+      repaint: (req) => repaintWeight(req), repaintRows: (req) => repaintRows(req), drop: () => dropWindow(),
+      store: (img, copyOf) => weightArrived(session, img, copyOf),
+      switched: (on) => p.inspector.set(on), paintMenu: () => syncInspectControls(p), paintLegend: () => renderLegend(p),
+    }),
+    hlBase: baseOf(session.inputs.presetId), chatDriving: false, batch: null,
   };
   setRouteTapClaims((e) => holeTap(p, e));
   root.addEventListener('keydown', (e) => {
@@ -377,7 +358,7 @@ function createPane(background = false): Pane {
     if (e.key !== 'i' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return;
     if (!p.session.result) return;
     e.preventDefault();
-    setInspect(p, !p.inspectOn);
+    p.inspector.toggle();
   });
   pane = p;
   p.ctx = makeContext(p);
@@ -413,21 +394,15 @@ function dispose(): void {
   p.batch?.dispose();
   p.batch = null;
   p.call++;
-  if (p.pending > 0) cancelRoute();
-  clearTimeout(p.rp.timer);
-  p.rp.seq++;
-  dropWindow();
+  p.slot.dispose();
+  p.weight.dispose();
   dropUploads();
   clearInterval(p.timer);
   p.hoverOff();
   p.leaveOff();
   p.tapOff();
   setRouteTapClaims(null);
-  setInspect(p, false);
-  closeCard(p);
-  p.dockRo?.disconnect();
-  p.itip.remove();
-  p.icard.remove();
+  p.inspector.dispose();
   p.inputs.destroy();
   p.activeTab?.dispose?.();
   clearMap(p, true);
@@ -458,21 +433,6 @@ function termExplain(s: RouteSession): TermExplain | null {
   };
 }
 
-const endsKey = (i: RouteInputs) => JSON.stringify([i.a?.lngLat, i.b?.lngLat, i.lineType]);
-/** A new highlight, mode or route (ends or line type) earns one window fetch; a re-solve of the same route does not. */
-function resetRowsTried(p: Pane, i: RouteInputs): void { p.rowsTried = false; p.rowsKey = endsKey(i); }
-
-/** One routeLine call of ours, counted so a cancel happens only while one is pending. */
-async function run(p: Pane, req: RouteRequest, onStep?: (s: RouteStep) => void) {
-  p.pending++;
-  try { return await routeLine(req, onStep); } finally {
-    p.pending--;
-    // After the caller has handled its outcome (a macrotask later), so a solve's result is in.
-    if (p.pending === 0 && p.weightDeferred) setTimeout(() => weightSettled(p), 0);
-  }
-}
-function cancelOurs(p: Pane): void { if (p.pending > 0) cancelRoute(); }
-
 /** An engine refusal as the visitor reads it: the upload-budget one in the locale, other text as it is. */
 function shownReason(reason: string): string {
   const b = parseUploadBudget(reason);
@@ -482,13 +442,12 @@ function shownReason(reason: string): string {
 /** True only when a new result landed (not on a cancel, a refusal or a superseded solve). */
 async function solve(p: Pane, spec: SolveSpec): Promise<boolean> {
   const s = p.session;
-  const req = requestFor(s.inputs, spec, p.showWeight ? p.weightMode : null);
+  const v = p.weight.view;
+  const req = requestFor(s.inputs, spec, v.on ? v.mode : null);
   if (typeof req === 'string') { s.status = { kind: 'error', reason: req }; renderMain(p, true); return false; }
   const my = ++p.call;
-  hideInspect(p);
-  closeCard(p);
-  p.insp.last = null;
-  cancelOurs(p);
+  p.inspector.reset();
+  p.slot.cancel();
   const inputs: RouteInputs = { ...s.inputs };
   const moved = !s.resultInputs || !s.result || !sameEnds(s.resultInputs, inputs);
   // Re-solving the shown route (live tuning, Re-solve) keeps the result view mounted with a
@@ -497,39 +456,27 @@ async function solve(p: Pane, spec: SolveSpec): Promise<boolean> {
   p.refineError = null;
   s.status = { kind: 'solving', step: null, started: Date.now() };
   p.inputs.setBusy(true);
-  if (moved) { p.rp.seq++; p.rowsImg = null; dropWindow(); clearMap(p, true); drawSearchArea(p, req.from, req.to); fitLine([req.from, req.to]); }
+  p.weight.started(moved);
+  if (moved) { clearMap(p, true); drawSearchArea(p, req.from, req.to); fitLine([req.from, req.to]); }
   if (p.refine && p.view === 'result') renderRefineChip(p);
   else renderMain(p, true);
-  const rseq = p.rp.seq;
-  const out = await run(p, req, (step) => { if (my === p.call) onStep(p, step); });
+  const out = await p.slot.run(req, (step) => { if (my === p.call) onStep(p, step); });
   if (my !== p.call || pane !== p) return false;
   clearInterval(p.timer);
   p.ov.clearSearchArea();
   const refine = p.refine && p.view === 'result';
   p.refine = false;
   if (out.ok) {
-    s.previous = moved ? null : slimRoute(s.result);
-    s.result = out.result;
-    clearExact(s);
-    s.fromAlt = undefined;
-    s.optimal = undefined;
-    s.resultInputs = inputs;
+    solveLanded(s, out.result, inputs, moved);
     s.status = { kind: 'result' };
     s.altsError = null;
     drawResult(p);
     syncFold(p);
     if (!refine) fitLine(out.result.path.coordinates as LngLat[]);   // live tuning keeps the camera
-    // A repaint asked for after this solve started shows newer edits (or the other mode): bring the overlay back to them.
-    const img = out.result.weightImage;
-    if (p.showWeight && p.weightMode === 'rows') {
-      // One window fetch per route: a new solve of the same ends and line type does not buy another.
-      if (endsKey(inputs) !== p.rowsKey) resetRowsTried(p, inputs);
-      void repaintRowsNow(p);
-    } else if (p.showWeight && (p.rp.seq !== rseq || (img && 'mode' in img && img.mode !== p.weightMode)))
-      void repaintNow(p, shownPatch(s));
+    p.weight.landed();
   } else if (out.reason === 'cancelled') {
     s.status = s.result ? { kind: 'result' } : { kind: 'idle' };
-    if (s.result) drawResult(p);
+    if (s.result) { drawResult(p); p.weight.restored(); }
   } else if (refine) {
     s.status = { kind: 'result' };   // the shown route stays; the refusal goes in the header chip
     p.refineError = out.reason;
@@ -543,13 +490,6 @@ async function solve(p: Pane, spec: SolveSpec): Promise<boolean> {
   renderStrip(p);
   return out.ok;
 }
-
-/** The patch the overlay previews: the edited one while the shown result's method is being edited, else the result's. */
-const shownPatch = (s: RouteSession): PresetPatch | null =>
-  (s.resultInputs && s.inputs.presetId === s.resultInputs.presetId ? s.inputs.patch : s.resultInputs?.patch ?? null);
-
-/** Only what the delta chip reads, so the replaced result's images and profile can be freed. */
-const slimRoute = (r: RouteResult | null): PreviousRoute | null => (r ? { path: r.path, lengthMi: r.lengthMi, cost: r.cost } : null);
 
 const sameEnds = (a: RouteInputs, b: RouteInputs) =>
   !!(a.a && b.a && a.b && b.b && a.a.lngLat.join() === b.a.lngLat.join() && a.b.lngLat.join() === b.b.lngLat.join());
@@ -605,7 +545,7 @@ function renderSolving(p: Pane): void {
   const elapsed = h('p', 'rp-elapsed');
   const cancel = ht('button', 'rp-btn rp-cancel', 'route.solve.cancel');
   cancel.type = 'button';
-  cancel.addEventListener('click', () => cancelOurs(p));
+  cancel.addEventListener('click', () => p.slot.cancel());
   const inp = s.inputs;
   const note = h('p', 'rp-solve-note');
   if (inp.a && inp.b) note.textContent = t('route.solve.note', { km: Math.round(searchBufferM(greatCircleM(inp.a.lngLat, inp.b.lngLat)) / 1000) });
@@ -700,7 +640,7 @@ function renderRefineChip(p: Pane): void {
       ? t('route.solve.chipStep', { step: t(`route.solve.${st.step}`) }) : t('route.solve.chip')));
     const cancel = ht('button', 'rp-link rp-resolving-cancel', 'route.solve.cancel');
     cancel.type = 'button';
-    cancel.addEventListener('click', () => cancelOurs(p));
+    cancel.addEventListener('click', () => p.slot.cancel());
     chip.append(h('span', '', ' · '), cancel);
   } else {
     chip.setAttribute('role', 'alert');
@@ -748,19 +688,19 @@ function resultHead(p: Pane): HTMLElement {
     return b;
   };
   const wt = item('rp-wt', 'menuitemcheckbox');
-  wt.addEventListener('click', () => { if (!wt.disabled) setShowWeight(p, !p.showWeight); });
+  wt.addEventListener('click', () => { if (!wt.disabled) p.weight.show(!p.weight.view.on); });
   const modes = h('div', 'rp-wtmode');
   modes.setAttribute('role', 'group');
   modes.setAttribute('aria-label', t('route.insp.mode'));
   for (const m of ['route', 'cost', 'cause', 'rows'] as const) {
     const r = item('rp-wtmode-opt', 'menuitemradio', t(`route.insp.mode.${m}`));
     r.dataset.mode = m;
-    r.addEventListener('click', () => { void setWeightMode(p, m); });
+    r.addEventListener('click', () => { p.weight.pickMode(m); });
     modes.append(r);
   }
   const insp = item('rp-insp', 'menuitemcheckbox', t('route.insp.toggle'));
   insp.title = t('route.insp.toggleTitle');
-  insp.addEventListener('click', () => setInspect(p, !p.inspectOn));
+  insp.addEventListener('click', () => p.inspector.toggle());
   head.append(list, s.fromAlt ? altBadge(s, s.fromAlt) : badge(r.optimality), mapMenu(p, wt, modes, insp));
   syncInspectControls(p, head);
   return head;
@@ -856,8 +796,8 @@ function selectTab(p: Pane, id: RouteSubTab): void {
 function renderStrip(p: Pane): void {
   const extra = p.main.parentElement?.querySelector('.ri-strip-extra');
   if (!extra) return;
-  const r = p.session.result;
-  if (!r) { extra.textContent = ''; return; }
+  const { result: r, resultInputs, inputs } = p.session;
+  if (!r || !resultInputs || !sameEnds(resultInputs, inputs)) { extra.textContent = ''; return; }
   const c = r.cost, m = (v2025: number) => p.ctx.money(v2025, (v2025 * c.totalNominal) / (c.total2025 || 1));
   extra.textContent = t('route.strip', { mi: r.lengthMi.toFixed(1), total: m(c.total2025), low: m(c.band.low), high: m(c.band.high) });
 }
@@ -1033,8 +973,7 @@ function clearMap(p: Pane, all: boolean): void {
   p.ov.clear(all);
   p.markerAt = null;
   p.tip.hidden = true;
-  hideInspect(p);
-  closeCard(p);
+  p.inspector.reset();
   renderLegend(p);
 }
 
@@ -1048,7 +987,7 @@ function drawResult(p: Pane): void {
   if (!r || !state.map) return;
   drawRoute(p);
   drawAlternatives(p);
-  drawWeight(p);
+  p.weight.draw();
   drawSurface(p);
   drawCrossings(p);
   drawMarker(p);
@@ -1194,7 +1133,8 @@ function renderLegend(p: Pane, searchKm?: number): void {
     });
     lg.append(row);
   }
-  if (p.showWeight && p.weightMode === 'rows' && s.highlight.length) {
+  const v = p.weight.view;
+  if (v.on && v.mode === 'rows' && s.highlight.length) {
     lg.append(h('div', 'rp-lg-h rp-lg-h--sub', t('route.legend.rows')));
     for (const k of s.highlight) {
       const c = HIGHLIGHT_PALETTE[k.slot + 1] ?? HIGHLIGHT_PALETTE[1];
@@ -1208,11 +1148,11 @@ function renderLegend(p: Pane, searchKm?: number): void {
       lg.append(row);
     }
     lg.append(h('p', 'rp-lg-note', t('route.legend.rowsThin')));
-    if (p.weightError) lg.append(h('p', 'rp-lg-note', t('route.mg.hlRefused', { reason: p.weightError })));
+    if (v.error) lg.append(h('p', 'rp-lg-note', t('route.mg.hlRefused', { reason: v.error })));
   } else if (p.ov.weightHeld() && p.ov.has('rp-weight')) {
     const held = p.ov.weightHeld()!;
     const cost = held.mode === 'cost', cause = held.mode === 'cause';
-    if (weightStale(p)) { lg.append(h('div', 'rp-lg-h rp-lg-h--sub', t('route.insp.weightLoading'))); showLegend(p, true); return; }
+    if (v.stale) { lg.append(h('div', 'rp-lg-h rp-lg-h--sub', t('route.insp.weightLoading'))); showLegend(p, true); return; }
     lg.append(h('div', 'rp-lg-h rp-lg-h--sub', t(cause ? 'route.insp.legendCause' : cost ? 'route.insp.legendCost' : 'route.insp.legend')));
     if (cause) {
       for (const x of (held.src as WeightImage).cause?.present ?? []) {
@@ -1248,10 +1188,10 @@ function onHover(e: MapPointerEvent): void {
   const p = pane;
   if (!p || !state.map) return;
   const tip = p.tip;
-  if (state.routePick || !p.session.result) { tip.hidden = true; hideInspect(p); return; }
+  if (state.routePick || !p.session.result) { tip.hidden = true; p.inspector.hide(); return; }
   const hole = p.ov.surfaceHole([e.lngLat.lng, e.lngLat.lat]);
-  if (p.inspectOn || hole) { tip.hidden = true; if (noHover()) p.itip.hidden = true; else queueInspect(p, e, hole); return; }
-  hideInspect(p);
+  if (p.inspector.on || hole) { tip.hidden = true; p.inspector.hover(e, hole); return; }
+  p.inspector.hide();
   if (!p.ov.has('rp-route')) { tip.hidden = true; return; }
   const f = p.ov.routeFeatureAt(e.point);
   const pr = f?.properties as { mi0?: number; mi1?: number; costX?: number; driver?: string; usdNom?: number } | undefined;
@@ -1269,81 +1209,28 @@ function onHover(e: MapPointerEvent): void {
   tip.hidden = false;
 }
 
-// ─── cell inspector + routing-weight overlay ──────────────────────────
-
-/** The overlay on screen was drawn in another mode than the one picked: its image is still on its way. */
-const weightStale = (p: Pane): boolean => p.showWeight && !!p.ov.weightHeld() && p.ov.weightHeld()!.mode !== p.weightMode;
-
-/** Dimmed while stale, so the previous mode's colours are not read as the new one's. */
-function dimWeight(p: Pane): void {
-  p.ov.dimWeight(weightStale(p));
-}
+// ─── cell inspector calls ────────────────────────────────────────────────────
 
 function syncInspectControls(p: Pane, root: ParentNode = p.main): void {
   const btn = root.querySelector<HTMLButtonElement>('.rp-insp');
-  if (btn) { btn.setAttribute('aria-checked', String(p.inspectOn)); btn.classList.toggle('rp-chip--on', p.inspectOn); }
+  if (btn) { btn.setAttribute('aria-checked', String(p.inspector.on)); btn.classList.toggle('rp-chip--on', p.inspector.on); }
   const box = root.querySelector<HTMLButtonElement>('.rp-wt');
+  const v = p.weight.view;
   if (box) {
-    box.setAttribute('aria-checked', String(p.showWeight));
-    box.disabled = p.weightLoading;
-    box.textContent = t(p.weightLoading || weightStale(p) ? 'route.insp.weightLoading' : 'route.insp.weight');
-    box.title = p.weightError ?? '';
+    box.setAttribute('aria-checked', String(v.on));
+    box.disabled = v.loading;
+    box.textContent = t(v.loading || v.stale ? 'route.insp.weightLoading' : 'route.insp.weight');
+    box.title = v.error ?? '';
   }
   const modes = root.querySelector<HTMLElement>('.rp-wtmode');
   if (modes) {
-    modes.hidden = !p.showWeight;
+    modes.hidden = !v.on;
     for (const r of modes.querySelectorAll<HTMLButtonElement>('button')) {
-      r.setAttribute('aria-checked', String(r.dataset.mode === p.weightMode));
+      r.setAttribute('aria-checked', String(r.dataset.mode === v.mode));
       if (r.dataset.mode === 'rows') r.disabled = p.session.highlight.length === 0;
     }
   }
-  dimWeight(p);
-}
-
-function setInspect(p: Pane, on: boolean): void {
-  if (p.inspectOn === on) return;
-  p.inspectOn = on;
-  state.routeInspect = on;
-  if (!on) { hideInspect(p); closeCard(p); }
-  syncEsc(p);
-  syncInspectControls(p);
-}
-
-/** Esc: closes the pinned card first; with none open it turns Inspect off. Listening only while either is up. */
-function syncEsc(p: Pane): void {
-  p.escOff?.();
-  p.escOff = undefined;
-  if (!p.inspectOn && p.icard.hidden) return;
-  const esc = (e: KeyboardEvent) => {
-    // Pick mode, a dialog or an open menu / list box handles its own Esc first.
-    if (e.key !== 'Escape' || state.routePick) return;
-    if (document.querySelector('.rp-mapmenu:not([hidden])') || (e.target instanceof Element && e.target.closest('dialog, [role="menu"], [role="listbox"]'))) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (!p.icard.hidden) closeCard(p); else setInspect(p, false);
-  };
-  window.addEventListener('keydown', esc, true);
-  p.escOff = () => window.removeEventListener('keydown', esc, true);
-}
-
-/** Closes the pinned card; Inspect stays as it is. */
-function closeCard(p: Pane): void {
-  p.insp.pinSeq++;
-  p.pin = null;
-  p.dockRo?.disconnect();
-  if (p.icard.hidden) return;
-  p.icard.hidden = true;
-  p.icard.replaceChildren();
-  syncEsc(p);
-}
-
-const noHover = () => typeof matchMedia === 'function' && matchMedia('(hover: none)').matches;
-const INSPECT_DOCK = '(max-width: 640px), (hover: none)';
-
-function hideInspect(p: Pane): void {
-  clearTimeout(p.insp.timer);
-  p.insp.seq++;
-  p.itip.hidden = true;
+  p.ov.dimWeight(v.stale);   // dimmed while stale, so the previous mode's colours are not read as the new one's
 }
 
 /** The inspect request for the shown result's inputs, or null. */
@@ -1357,45 +1244,6 @@ function inspectRequest(p: Pane, lngLat: [number, number]): InspectRequest | nul
     ...(req.uploads ? { uploads: req.uploads } : {}),
   };
 }
-const cellKeyOf = (req: InspectRequest, cell: readonly number[]) =>
-  JSON.stringify([req.preset, req.lineType, req.presetPatch ?? null, req.bufferM ?? null, cell]);
-
-/** The cell the last reply covers, when `req` falls in it. */
-function cachedFor(p: Pane, req: InspectRequest): Outcome<InspectResult> | null {
-  const g = p.insp.grid, last = p.insp.last;
-  if (!g || !last) return null;
-  const [x, y] = albersForward(req.lngLat[0], req.lngLat[1]);
-  return last.key === cellKeyOf(req, [Math.floor((x - g.x0) / g.cell), Math.floor((g.y0 - y) / g.cell)]) ? last.out : null;
-}
-
-function keepReply(p: Pane, req: InspectRequest, out: Outcome<InspectResult>): void {
-  if (!out.ok) return;
-  p.insp.grid = out.result.grid;
-  p.insp.last = { key: cellKeyOf(req, out.result.cell), out };
-}
-
-function queueInspect(p: Pane, e: MapPointerEvent, hole: boolean): void {
-  hideInspectTimer(p);
-  if (p.pending > 0 || p.session.status.kind === 'solving') { p.itip.hidden = true; return; }
-  const req = inspectRequest(p, [e.lngLat.lng, e.lngLat.lat]);
-  if (!req) return;
-  const at = { x: e.point.x, y: e.point.y };
-  const hit = cachedFor(p, req);
-  if (hit) { renderInspect(p, hit, at, hole); return; }
-  const my = p.insp.seq;
-  p.insp.timer = setTimeout(() => {
-    void inspectCell(req).then((out) => {
-      if (pane !== p) return;
-      keepReply(p, req, out);
-      if (my === p.insp.seq && (p.inspectOn || hole)) renderInspect(p, out, at, hole);
-    });
-  }, INSPECT_DEBOUNCE_MS);
-}
-/** Drops a queued request (a newer hover replaces it) without hiding the shown tooltip. */
-function hideInspectTimer(p: Pane): void {
-  clearTimeout(p.insp.timer);
-  p.insp.seq++;
-}
 
 /** The tap is on a hole in the drawn similar-cost areas (the route pane reads that cell). */
 function holeTap(p: Pane, e: MapPointerEvent): boolean {
@@ -1406,300 +1254,7 @@ function holeTap(p: Pane, e: MapPointerEvent): boolean {
 function onTap(e: MapPointerEvent): void {
   const p = pane, map = state.map;
   if (!p || !map || state.routePick || !p.session.result) return;
-  const hole = holeTap(p, e);
-  if (!p.inspectOn && !hole) return;
-  if (p.pending > 0 || p.session.status.kind === 'solving') return;
-  const req = inspectRequest(p, [e.lngLat.lng, e.lngLat.lat]);
-  if (!req) return;
-  const at = { x: e.point.x, y: e.point.y };
-  const my = ++p.insp.pinSeq;
-  const hit = cachedFor(p, req);
-  if (hit) { renderCard(p, hit, at, hole); return; }
-  void inspectCell(req).then((out) => {
-    if (pane !== p) return;
-    keepReply(p, req, out);
-    if (my === p.insp.pinSeq) renderCard(p, out, at, hole);
-  });
-}
-
-/** `el` near `at`, kept in the map's visible part: left of the layer panel, above the drawer. */
-function placeNear(el: HTMLElement, at: { x: number; y: number }): void {
-  const box = state.map?.getContainer(), pad = drawerPadding();
-  const maxX = (box?.clientWidth ?? 0) - pad.right + 28, maxY = (box?.clientHeight ?? 0) - pad.bottom + 32;
-  el.style.left = '0px';            // measured unwrapped by the previous position
-  el.style.top = '0px';
-  const tw = el.offsetWidth, th = el.offsetHeight;
-  let left = at.x + 16, top = at.y + 16;
-  if (maxX > 0 && left + tw > maxX) left = Math.max(4, at.x - 16 - tw);
-  if (maxY > 0 && top + th > maxY) top = at.y - 16 - th >= 4 ? at.y - 16 - th : Math.max(4, maxY - th);
-  el.style.left = `${left}px`;
-  el.style.top = `${top}px`;
-}
-
-/** The cell's cause line, with the threshold in front on the similar-cost "hole" path. */
-function headlineOf(p: Pane, r: InspectResult, hole: boolean): string {
-  const head = textOf(r.explain.head ?? r.explain.cause, t);
-  return hole ? t('route.insp.hole', { pct: Math.round(p.session.threshold * 100), cause: head }) : head;
-}
-
-/** Hover preview: one line, the cause and its routing factor. */
-function renderInspect(p: Pane, out: Outcome<InspectResult>, at: { x: number; y: number }, hole: boolean): void {
-  const tip = p.itip;
-  if (noHover()) { tip.hidden = true; return; }
-  tip.replaceChildren(h('b', 'rp-it-cause', out.ok ? headlineOf(p, out.result, hole) : t('route.insp.err', { reason: out.reason })));
-  tip.hidden = false;
-  placeNear(tip, at);
-}
-
-/** The class colour a fact maps to, from the Routing constraints palettes; undefined where it has none. */
-function swatchFor(f: Fact): string | undefined {
-  const hit = (r: { band: string; bit?: number; values?: number[]; mask?: number }) =>
-    r.band === f.band && (r.bit !== undefined ? r.bit === f.bit : f.value !== undefined && !!r.values?.includes(f.value & (r.mask ?? 0xff)));
-  for (const c of CONCERNS) {
-    const k = c.classes?.find((x) => x.rules.some(hit));
-    if (k) return k.colour;
-  }
-  for (const c of CONCERNS) if (c.rule && hit(c.rule)) return c.colour;
-  if (f.band === 'agency') return LAND_MANAGER_PALETTE.find((c) => c.rules.some(hit))?.colour;
-  for (const c of CONSTRAINT_PALETTE) if (c.rules.some(hit)) return c.colour;
-  return undefined;
-}
-
-/** Pinned card: what is here, the rules applied, the raw values folded. Text only. */
-function renderCard(p: Pane, out: Outcome<InspectResult>, at: { x: number; y: number }, hole: boolean): void {
-  const card = p.icard;
-  p.pin = { out, at, hole };
-  p.itip.hidden = true;
-  card.replaceChildren();
-  const close = h('button', 'rp-ic-x', '×');
-  close.type = 'button';
-  close.setAttribute('aria-label', t('route.insp.close'));
-  close.addEventListener('click', () => closeCard(p));
-  const head = h('b', 'rp-ic-head', out.ok ? headlineOf(p, out.result, hole) : t('route.insp.err', { reason: out.reason }));
-  head.id = 'rp-ic-head';
-  card.append(close, head);
-  if (out.ok) {
-    const { explain: e, decoded, inMask } = out.result;
-    if (inMask === false) card.append(h('div', 'rp-it-note', t('route.insp.outside')));
-    const chips = h('div', 'rp-ic-chips');
-    chips.append(e.barrier ? h('span', 'rp-ic-chip rp-ic-chip--block', t('route.insp.chipBlocked')) : h('span', 'rp-ic-chip', t('route.insp.chipRoute', { x: fmtX(e.routeW) })));
-    chips.append(h('span', 'rp-ic-chip rp-ic-chip--cost', t('route.insp.chipCost', { x: fmtX(e.costX) })));
-    card.append(chips);
-
-    card.append(h('div', 'rp-it-h', t('route.insp.here')));
-    const facts = presentFacts(decoded);
-    if (!facts.length) card.append(h('div', 'rp-ic-none', t('route.insp.hereNone')));
-    else {
-      const ul = h('ul', 'rp-ic-facts');
-      for (const f of facts) {
-        const li = h('li');
-        const sw = h('span', 'rp-ic-sw');
-        const col = swatchFor(f);
-        if (col) sw.style.background = col; else sw.classList.add('rp-ic-sw--none');
-        li.append(sw, h('span', '', textOf(f.label, t)));
-        ul.append(li);
-      }
-      card.append(ul);
-    }
-
-    if (e.rows.length || e.exempted.length) {
-      card.append(h('div', 'rp-it-h', t('route.insp.rulesTitle')));
-      const ul = h('ul', 'rp-ic-rules');
-      const named = (label: string, note?: string) => (note && note.toLowerCase() !== label.toLowerCase() ? `${label} — ${note}` : label);
-      const rows = [...e.rows].sort((a, b) => Number(b.winsRoute) - Number(a.winsRoute));
-      for (const r of rows) {
-        const li = h('li', r.winsRoute ? 'rp-it-win' : 'rp-it-lose');
-        li.append(h('span', '', named(textOf(r.label, t), r.note)), h('span', 'rp-ic-x2', `×${fmtX(r.r)}${r.c !== 1 ? ` · ${t('route.insp.costX', { x: fmtX(r.c) })}` : ''}`));
-        ul.append(li);
-      }
-      for (const x of e.exempted) {
-        const li = h('li', 'rp-it-exempt');
-        const name = h('span');
-        name.append(h('s', '', named(textOf(x.label, t), x.note)), h('span', '', ` (${x.exceptLabel})`));
-        li.append(name);
-        ul.append(li);
-      }
-      card.append(ul);
-    }
-
-    const raw = h('details', 'rp-ic-raw');
-    raw.append(h('summary', '', t('route.insp.raw')));
-    const dl = h('dl', 'rp-it-bands');
-    for (const d of decoded) dl.append(h('dt', '', textOf(d.label, t)), h('dd', '', d.text.map((x) => textOf(x, t)).join(', ')));
-    raw.append(dl);
-    card.append(raw);
-  }
-  const dock = typeof matchMedia === 'function' && matchMedia(INSPECT_DOCK).matches;
-  card.classList.toggle('rp-icard--dock', dock);
-  p.dockRo?.disconnect();
-  p.dockRo = undefined;
-  const wasHidden = card.hidden;
-  card.hidden = false;
-  if (dock) {
-    card.style.left = ''; card.style.top = ''; card.style.bottom = `${drawerPadding().bottom}px`;
-    // The docked card rides above the drawer: follow its height as it is dragged.
-    if (typeof ResizeObserver === 'function') {
-      p.dockRo = new ResizeObserver(() => { card.style.bottom = `${drawerPadding().bottom}px`; });
-      p.dockRo.observe(p.main.closest('.rp')?.parentElement ?? p.main);
-    }
-  }
-  else { card.style.bottom = ''; placeNear(card, at); }
-  syncEsc(p);
-  if (wasHidden) card.focus({ preventScroll: true });
-}
-
-/** The weight image can be drawn: its pixels, or (once drawn and dropped) the canvas holding them. */
-function weightReady(p: Pane, img: RouteResult['weightImage'] | RowsImage): boolean {
-  return !!img && 'rgba' in img && (img.rgba.length > 0 || p.ov.weightHeld()?.src === img);
-}
-
-/** A result without a drawable weight image (a skipped one is final). */
-function needsWeight(p: Pane, r: RouteResult | null): boolean {
-  const img = r?.weightImage;
-  return !!r && (!img || ('rgba' in img && !weightReady(p, img)));
-}
-
-function setShowWeight(p: Pane, on: boolean): void {
-  p.showWeight = on;
-  setInspect(p, on);
-  p.weightError = null;
-  if (on && p.weightMode === 'rows') { resetRowsTried(p, p.session.inputs); void repaintRowsNow(p); }
-  else if (on && needsWeight(p, p.session.result)) void fetchWeight(p);
-  else drawWeight(p);
-  syncInspectControls(p);
-}
-
-/** A solve of ours settled while the weight fetch waited: fetch it now unless that solve brought the image. */
-function weightSettled(p: Pane): void {
-  if (pane !== p || p.pending > 0 || !p.weightDeferred) return;
-  p.weightDeferred = false;
-  p.weightLoading = false;
-  const r = p.session.result;
-  if (p.showWeight && needsWeight(p, r)) { void fetchWeight(p); return; }
-  drawWeight(p);
-  syncInspectControls(p);
-}
-
-/** One solve with the routing-weight overlay for the shown result's inputs; only the image is kept.
- *  Never alongside another solve of ours: while one is pending it waits for it to settle. */
-async function fetchWeight(p: Pane): Promise<void> {
-  const s = p.session, base = s.result, inp = s.resultInputs;
-  if (!base || !inp || p.weightLoading) return;
-  const req = requestFor(inp, { patch: inp.patch, profile: false, alternatives: 0, surface: false }, p.weightMode);
-  if (typeof req === 'string') { p.weightError = req; p.showWeight = false; syncInspectControls(p); return; }
-  p.weightLoading = true;
-  syncInspectControls(p);
-  if (p.pending > 0) { p.weightDeferred = true; return; }
-  const out = await run(p, req);
-  if (pane !== p) return;
-  p.weightLoading = false;
-  if (!out.ok && out.reason === 'cancelled') {
-    // A newer solve of ours cancelled it: not an error; ask again once that one settles.
-    p.weightLoading = p.weightDeferred = p.showWeight;
-    if (p.pending === 0) weightSettled(p);
-    syncInspectControls(p);
-    return;
-  }
-  const img = out.ok ? out.result.weightImage : undefined;
-  if (s.result === base && img && 'rgba' in img) {
-    s.result = { ...base, weightImage: img };
-    if (p.weightMode === 'rows') void repaintRowsNow(p);
-    else drawWeight(p);
-  } else if (s.result === base) {
-    p.weightError = !out.ok ? out.reason : img && 'skipped' in img ? img.skipped : null;
-    if (p.weightMode === 'rows') { p.weightError ??= t('route.insp.nodata'); drawWeight(p); }
-    else p.showWeight = false;
-  }
-  syncInspectControls(p);
-}
-
-/** Switched off, only the layer goes: the canvas stays for switching on again (the RGBA is dropped once drawn). */
-function drawWeight(p: Pane): void {
-  const rows = p.weightMode === 'rows';
-  const img = rows ? p.rowsImg : p.session.result?.weightImage;
-  if (rows && p.showWeight && !img && !p.weightError) { renderLegend(p); return; }   // its image is on the way: the picture stays, dimmed
-  if (!p.showWeight || !img || !weightReady(p, img) || !('rgba' in img) || !state.map) {
-    p.ov.hideWeight(img);
-    renderLegend(p);
-    return;
-  }
-  if (p.ov.showWeight(img) === 'drawn') renderLegend(p);
-}
-
-/** The overlay for `patch` (on the shown result's method, line type and the shown mode), repainted by the
- *  worker from its held window. False when it was refused (no window, a bad patch); a stale reply is dropped. */
-async function repaintNow(p: Pane, patch: PresetPatch | null): Promise<boolean> {
-  if (p.weightMode === 'rows') return false;
-  const inp = p.session.resultInputs;
-  if (!inp?.a || !inp.b) return false;
-  const m = methodFor(inp.presetId, patch);
-  if (typeof m === 'string') return false;
-  const my = ++p.rp.seq, t0 = performance.now();
-  const out = await repaintWeight({
-    from: inp.a.lngLat, to: inp.b.lngLat, preset: m.preset, lineType: inp.lineType, mode: p.weightMode as WeightMode, ...(m.patch ? { presetPatch: m.patch } : {}),
-    ...(uploadHashes(m.patch).length ? { uploads: uploadHashes(m.patch) } : {}),
-  });
-  if (pane !== p || my !== p.rp.seq) return true;
-  if (!out.ok) return false;
-  p.rp.ms = performance.now() - t0;
-  const r = p.session.result;
-  if (!r || !p.showWeight) return true;
-  r.weightImage = out.result.image;      // in place: the result object (and what compares it) stays
-  drawWeight(p);
-  syncInspectControls(p);
-  return true;
-}
-
-/** Each valid Method edit: repaint the shown overlay PREVIEW_DEBOUNCE_MS after the last one. */
-function previewPatch(p: Pane, patch: PresetPatch | null): void {
-  clearTimeout(p.rp.timer);
-  p.rp.timer = undefined;
-  const s = p.session;
-  if (p.weightMode === 'rows' || !p.showWeight || !s.result || !s.resultInputs || s.inputs.presetId !== s.resultInputs.presetId) return;
-  p.rp.timer = setTimeout(() => { p.rp.timer = undefined; void repaintNow(p, patch); }, PREVIEW_DEBOUNCE_MS);
-}
-
-/** Routing weight | Cost ×: repainted from the worker's window, or one solve when it holds none. */
-async function setWeightMode(p: Pane, mode: OverlayMode): Promise<void> {
-  if (p.weightMode === mode || (mode === 'rows' && !p.session.highlight.length)) return;
-  p.weightMode = mode;
-  p.weightError = null;
-  resetRowsTried(p, p.session.inputs);
-  syncInspectControls(p);
-  renderLegend(p);
-  const s = p.session, inp = s.resultInputs;
-  if (!p.showWeight || !s.result || !inp) return;
-  if (mode === 'rows') { void repaintRowsNow(p); return; }
-  if (!(await repaintNow(p, shownPatch(s))) && pane === p && p.weightMode === mode) void fetchWeight(p);
-}
-
-/** The Method grid's highlighted rows over the worker's held window; no window → one weight fetch, then once more. */
-async function repaintRowsNow(p: Pane): Promise<void> {
-  const s = p.session, inp = s.resultInputs;
-  if (!inp?.a || !inp.b || !s.result || !p.showWeight || p.weightMode !== 'rows' || !s.highlight.length) return;
-  const m = methodFor(inp.presetId, inp.patch);
-  if (typeof m === 'string') { p.weightError = m; p.rowsImg = null; drawWeight(p); syncInspectControls(p); return; }
-  const my = ++p.rp.seq;
-  // Uploaded-layer rows: their hashes name the window, and add_rows picks them after the preset's rows.
-  const uploads = uploadHashes(m.patch);
-  const out = await repaintRows({
-    from: inp.a.lngLat, to: inp.b.lngLat, lineType: inp.lineType, preset: m.preset, rows: s.highlight,
-    ...(uploads.length ? { presetPatch: { add_rows: m.patch!.add_rows }, uploads } : {}),
-  });
-  if (pane !== p || my !== p.rp.seq || p.weightMode !== 'rows') return;
-  if (out.ok) {
-    p.weightError = null;
-    p.rowsImg = out.result.image;
-    drawWeight(p);
-  } else if (!p.rowsTried && NO_WINDOW_REASONS.some((r) => out.reason.startsWith(r))) {
-    p.rowsTried = true;
-    void fetchWeight(p);
-  } else {
-    p.weightError = out.reason;
-    p.rowsImg = null;
-    drawWeight(p);
-  }
-  syncInspectControls(p);
+  p.inspector.tap(e, holeTap(p, e));
 }
 
 /** Highlighted rows belong to a base preset: another base clears them (Save as custom keeps the base). */
@@ -1707,24 +1262,7 @@ function syncHighlightBase(p: Pane): void {
   const base = baseOf(p.session.inputs.presetId);
   if (base === p.hlBase) return;
   p.hlBase = base;
-  if (p.session.highlight.length) highlightRows(p, []);
-}
-
-function highlightRows(p: Pane, picks: RowPick[]): void {
-  p.session.highlight = picks;
-  if (!picks.length) {
-    p.rowsImg = null;
-    if (p.weightMode === 'rows') { p.weightMode = 'route'; setShowWeight(p, false); }
-    else syncInspectControls(p);
-    return;
-  }
-  p.weightMode = 'rows';
-  p.showWeight = true;
-  setInspect(p, true);
-  resetRowsTried(p, p.session.inputs);
-  p.weightError = null;
-  syncInspectControls(p);
-  void repaintRowsNow(p);
+  if (p.session.highlight.length) p.weight.highlight([]);
 }
 
 // ─── RouteTabContext ─────────────────────────────────────────────────────────
@@ -1768,27 +1306,7 @@ function makeContext(p: Pane): RouteTabContext {
     },
     findAlternatives() { void findAlternatives(p); },
     makeAltResult(i) {
-      const r = s.result, opt = s.optimal ?? r;
-      if (!r || !opt) return;
-      if (i < 0) {
-        if (!s.optimal) return;
-        s.result = opt;
-        clearExact(s);
-        s.fromAlt = s.optimal = undefined;
-      } else {
-        const alt = opt.alternatives?.[i];
-        if (!alt || s.fromAlt === i + 1) return;
-        // The least-cost result's alternatives stay as they are (numbering kept); otherRoutes()
-        // lists them without the shown one, and the least-cost route as "Optimal (least cost)".
-        s.result = {
-          ...opt, path: alt.path, lengthMi: alt.lengthMi, cost: alt.cost, segments: [], tribalMiles: alt.cost.tribalMiles,
-          profile: alt.crossings ? { runs: [], samples: [], crossings: alt.crossings } : undefined,
-        };
-        clearExact(s);
-        s.optimal = opt;
-        s.fromAlt = i + 1;
-      }
-      s.previous = slimRoute(r);
+      if (!showAlternative(s, i)) return;
       p.markerAt = null;
       drawResult(p);
       renderMain(p, true);
@@ -1802,17 +1320,18 @@ function makeContext(p: Pane): RouteTabContext {
     runSolves(specs, onEach) {
       let stopped = false;
       const inp = s.resultInputs ?? s.inputs;
+      if (p.weight.fetching) p.slot.cancel();   // the overlay's fetch gives way and is asked again after the run
       const done = (async () => {
         for (let i = 0; i < specs.length && !stopped && live(); i++) {
           const req = requestFor(inp, specs[i]);
           if (typeof req === 'string') { onEach(i, null, req); continue; }
-          const out = await run(p, req);
+          const out = await p.slot.run(req);
           if (stopped || !live()) return;
           if (out.ok) onEach(i, out.result);
           else { onEach(i, null, out.reason); if (out.reason === 'cancelled') return; }
         }
       })();
-      return { cancel() { stopped = true; cancelOurs(p); }, done };
+      return { cancel() { stopped = true; p.slot.cancel(); }, done };
     },
     setGhost(path) {
       if (!live()) return;
@@ -1821,34 +1340,22 @@ function makeContext(p: Pane): RouteTabContext {
     setTall(onOff) { setPaneFloor('route', onOff ? ROUTE_TALL_PX : 0); },
     setMethodErrors(n) { if (live()) p.inputs.setErrors(n); },
     rerender() { if (live()) { syncHighlightBase(p); renderMain(p, true); renderActions(p); renderStrip(p); } },
-    previewPatch(patch) { if (live()) { p.inputs.renderTerms(); previewPatch(p, patch); } },
-    highlightRows(picks) { if (live()) highlightRows(p, picks); },
+    previewPatch(patch) { if (live()) { p.inputs.renderTerms(); p.weight.edited(patch); } },
+    highlightRows(picks) { if (live()) p.weight.highlight(picks); },
   };
 }
 
-const exactRequests = new WeakMap<RouteSession, object>();
-const clearExact = (s: RouteSession): void => { exactRequests.delete(s); s.exact = null; s.exactBusy = false; s.exactError = null; };
-
 /** "List crossings by name": exact crossings of the shown result, kept while it is shown. */
 async function listExact(p: Pane): Promise<void> {
-  const s = p.session, r = s.result;
-  if (!r?.profile || s.exactBusy) return;
-  const key = pathKey(r.path, r.lengthMi);
-  const token = {};
-  exactRequests.set(s, token);
-  s.exactBusy = true;
-  s.exactError = null;
+  const s = p.session, r = s.result, settle = startExact(s);
+  if (!r || !settle) return;
   p.ctx.rerender();
   const out = await exactCrossings({
     polylines: [(r.path.coordinates as LngLat[]).map(([lng, lat]) => albersForward(lng, lat))],
     lengthsMi: [r.lengthMi],
   });
   if (pane !== p) return;
-  const now = s.result;
-  if (!now || exactRequests.get(s) !== token || pathKey(now.path, now.lengthMi) !== key || !s.exactBusy) return;
-  s.exactBusy = false;
-  if (out.ok) s.exact = { ...out.result, forPath: key };
-  else if (out.reason !== 'cancelled') s.exactError = out.reason;
+  if (!settle(out)) return;
   drawCrossings(p);
   p.ctx.rerender();
 }
@@ -1856,24 +1363,21 @@ async function listExact(p: Pane): Promise<void> {
 /** One solve with similar-cost areas + 3 alternatives for the shown result's inputs;
  *  only alternatives, surface, altFound and altSkipped are merged into the result. */
 async function findAlternatives(p: Pane, count = p.prefs.altCount): Promise<void> {
-  const s = p.session, shown = s.result, base = s.optimal ?? shown, inp = s.resultInputs;
+  const s = p.session, shown = s.result, base = lowestScore(s), inp = s.resultInputs;
   if (!base || !inp || s.altsSolving) return;
   const req = requestFor(inp, { patch: inp.patch, profile: false, alternatives: count, surface: true });
   if (typeof req === 'string') { s.altsError = req; p.ctx.rerender(); return; }
   req.altStretch = s.altStretch;
-  cancelOurs(p);
+  p.slot.cancel();
   s.altsSolving = true;
   s.altsError = null;
   renderMain(p, true);
-  const out = await run(p, req);
+  const out = await p.slot.run(req);
   if (pane !== p) return;
   s.altsSolving = false;
   if (s.result !== shown) return;   // a newer result replaced the one these belong to
   if (out.ok) {
-    const { alternatives, surface, altFound, altSkipped } = out.result;
-    s.result = { ...base, alternatives, surface, altFound, altSkipped };   // new alternatives: back to the least-cost route
-    clearExact(s);
-    s.fromAlt = s.optimal = undefined;
+    alternativesFound(s, out.result);   // new alternatives: back to the lowest-score route
     drawResult(p);
   } else if (out.reason !== 'cancelled') {
     s.altsError = out.reason;
@@ -1919,9 +1423,12 @@ function summaryOf(p: Pane, extra: string[] = []): ChatOutcome {
   return { ok: true, result: out };
 }
 
-const isBusy = (p: Pane) => p.session.status.kind === 'solving' || p.session.altsSolving || p.pending > 0;
+const isBusy = (p: Pane) => p.session.status.kind === 'solving' || p.session.altsSolving || p.slot.busy;
 
 const inBox = (lng: number, lat: number) => lng >= -125 && lng <= -66 && lat >= 24 && lat <= 50;
+
+/** Busy for the chat: the overlay's own fetch does not count, a solve replaces it and it is asked again afterwards. */
+const chatBusy = (p: Pane) => isBusy(p) && (p.session.status.kind === 'solving' || !!p.session.altsSolving || !p.weight.fetching);
 
 type EndPlan = { at: [number, number] } | { hit: SnapHit; note?: string };
 
@@ -1956,7 +1463,7 @@ const DECLINED = 'the visitor declined the route usage notice; no route was plan
 
 /** The map chat's planRoute. Shows the route usage notice first when the pane is not open (Cancel refuses).
  *  Opens the pane in the background (Ask stays in view, no focus move), refuses while a
- *  solve of ours runs, solves on the visitor's path (then findAlternatives with the chat's count, ≤ 2), refuses
+ *  solve of ours runs (the cell-weight fetch gives way), solves on the visitor's path (then findAlternatives with the chat's count, ≤ 2), refuses
  *  when a visitor solve replaced its call, cancels on Stop only while its own call is in flight, and with no
  *  ends summarises the shown route. Routing refusals from the engine pass through. */
 export async function routeForChat(req: ChatRouteRequest, signal?: AbortSignal): Promise<ChatOutcome> {
@@ -1964,7 +1471,7 @@ export async function routeForChat(req: ChatRouteRequest, signal?: AbortSignal):
   if (hasFrom !== hasTo) return refuse('give both from and to, or neither to recall the shown route');
   if (!hasFrom) {
     if (!pane) return refuse('no route yet');
-    return isBusy(pane) ? refuse(BUSY) : summaryOf(pane);
+    return chatBusy(pane) ? refuse(BUSY) : summaryOf(pane);
   }
   if (signal?.aborted) return refuse('cancelled');
   if (!noticeAccepted('route', ROUTE_NOTICE_VERSION)) {
@@ -1974,7 +1481,7 @@ export async function routeForChat(req: ChatRouteRequest, signal?: AbortSignal):
   if (!pane) pane = createPane(true);
   else openPane('route', dispose, undefined, { background: true });
   const p = pane, s = p.session;
-  const busy = () => isBusy(p);
+  const busy = () => chatBusy(p);
   if (busy()) return refuse(BUSY);
 
   // Line type first: the kV floor of a named end follows it.
@@ -2015,7 +1522,7 @@ export async function routeForChat(req: ChatRouteRequest, signal?: AbortSignal):
   const solving = solve(p, { patch: s.inputs.patch, profile: true, alternatives: 0, surface: false });
   if (p.call === before) { await solving; return refuse(s.status.kind === 'error' ? s.status.reason : t('route.err.ends')); }
   const my = p.call;
-  const onAbort = () => { if (pane === p && p.call === my && p.pending > 0) cancelRoute(); };
+  const onAbort = () => { if (pane === p && p.call === my) p.slot.cancel(); };
   signal?.addEventListener('abort', onAbort);
   try {
     const landed = await solving;
@@ -2046,10 +1553,10 @@ on('lang:changed', () => {
   renderStrip(p);
   renderLegend(p);
   if (p.session.result) drawAlternatives(p);
-  if (p.pin) renderCard(p, p.pin.out, p.pin.at, p.pin.hole);
+  p.inspector.relabel();
 });
 
 /** Test hook: the open pane's session and context (undefined when closed). */
 export function _pane(): { session: RouteSession; ctx: RouteTabContext; repaintMs: number | null } | undefined {
-  return pane ? { session: pane.session, ctx: pane.ctx, repaintMs: pane.rp.ms } : undefined;
+  return pane ? { session: pane.session, ctx: pane.ctx, repaintMs: pane.weight.repaintMs } : undefined;
 }

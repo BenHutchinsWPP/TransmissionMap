@@ -4,7 +4,8 @@
 //       goes below the next present one of ORDER. Holds the two canvases (the similar-cost areas, whose
 //       worker RGBA is kept and only alpha is rewritten; the cell-weight image, whose RGBA is dropped once
 //       drawn) and releases them (width/height 0) with their sources. Every call is a no-op, false or null
-//       without a map. Decisions (what to draw, when, the legend) stay with the pane.
+//       without a map. What the cell-weight image shows and when is decided by cell-weight.ts;
+//       the other layers and the legend by the pane.
 // Deps: route/route.ts (searchBufferM, SURFACE_PALETTE, types), route/cost.ts (greatCircleM),
 //       route/surface-image.ts (SurfaceImage, type only); maplibre-gl types only. Never state.ts, ui-route.ts or a tab.
 import type { CanvasSource, CanvasSourceSpecification, FilterSpecification, GeoJSONSource, LayerSpecification, MapGeoJSONFeature, PointLike, SourceSpecification } from 'maplibre-gl';

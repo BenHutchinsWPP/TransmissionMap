@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Tests for the Batch view: a refused file and skipped rows are said in words; the options reach runBatch (alternatives,
 // exact points, snap radius, the end snap, cube version and sha256 from grid.json); progress rows land as the runner reports them with
-// worded reasons; Cancel and Back reach the runner; the busy refusal is worded; Download ZIP builds the archive on click;
+// worded reasons; Cancel and Back reach the runner, and Cancel ends a run that is still starting; a start or a runner
+// that fails frees the view; the busy refusal is worded; Download ZIP builds the archive on click;
 // ui-route.ts never imports this module statically (the production bundle takes no batch/jsPDF chunk).
 // Deps: route-batch.js; route-batch-run.js (runBatch mocked, wording real), route-batch-map.js / substation-index.js /
 //       route-batch-pdf.js / user-data-export.js (downloadFile) mocked; i18n.
@@ -13,24 +14,29 @@ import type { BatchOptions, BatchDeps, BatchOutcome, RowReport } from './route-b
 const run = vi.hoisted(() => ({
   opts: null as null | BatchOptions, deps: null as null | BatchDeps,
   finish: null as null | ((o: BatchOutcome) => void), cancel: vi.fn(), calls: 0,
+  fail: null as null | ((e: Error) => void),
 }));
 vi.mock('./route-batch-run.js', async (orig) => ({
   ...(await orig<typeof import('./route-batch-run.js')>()),
   workerSolver: () => ({}),
   runBatch: (o: BatchOptions, d: BatchDeps) => {
     run.opts = o; run.deps = d; run.calls++;
-    return { cancel: run.cancel, done: new Promise<BatchOutcome>((res) => { run.finish = res; }) };
+    return { cancel: run.cancel, done: new Promise<BatchOutcome>((res, rej) => { run.finish = res; run.fail = rej; }) };
   },
 }));
 const capClose = vi.hoisted(() => vi.fn());
 vi.mock('./route-batch-map.js', () => ({ createBatchCapture: () => Object.assign(async () => ({ note: 'x' }), { close: capClose }) }));
-const index = vi.hoisted(() => ({ ok: true }));
+const index = vi.hoisted(() => ({ ok: true, gate: null as null | Promise<void> }));
 const snapEndMock = vi.hoisted(() => async () => null);
 vi.mock('./substation-index.js', () => ({
-  ensureSubstationIndex: async () => index.ok ? { ok: true, result: { subs: [] } } : { ok: false, reason: 'nope' },
+  ensureSubstationIndex: async () => {
+    await index.gate;
+    return index.ok ? { ok: true, result: { subs: [] } } : { ok: false, reason: 'nope' };
+  },
   snapEnd: snapEndMock,
 }));
-vi.mock('./route-batch-pdf.js', () => ({ renderPdf: async () => new Uint8Array() }));
+const pdf = vi.hoisted(() => ({ fail: false }));
+vi.mock('./route-batch-pdf.js', () => ({ get renderPdf() { if (pdf.fail) throw new Error('chunk'); return async () => new Uint8Array(); } }));
 const dl = vi.hoisted(() => vi.fn());
 vi.mock('../../user-data/user-data-export.js', async (orig) => ({ ...(await orig<typeof import('../../user-data/user-data-export.js')>()), downloadFile: dl }));
 
@@ -60,13 +66,21 @@ async function choose(text: string, name = 'pairs.csv') {
 }
 const msg = () => root.querySelector('.rb-msg')!.textContent;
 const click = (sel: string) => root.querySelector<HTMLButtonElement>(sel)!.click();
+/** Presses Run and waits until the runner has started or the view is free again. */
+async function go() {
+  const calls = run.calls;
+  click('.rb-go');
+  await vi.waitFor(() => {
+    if (run.calls === calls && root.querySelector<HTMLButtonElement>('.rb-go')!.disabled) throw new Error('the run is still starting');
+  }, { timeout: 4000, interval: 5 });
+}
 const okRow = (key: string): RowReport => ({ line: 2, key, status: 'ok', folder: `rows/001-${key}`, pictures: [{ picture: 'cost', note: 'not available (area too large)', code: 'no-window' }] });
 
 beforeEach(() => {
   document.body.replaceChildren();
-  Object.assign(run, { opts: null, deps: null, finish: null, calls: 0 });
+  Object.assign(run, { opts: null, deps: null, finish: null, fail: null, calls: 0 });
   run.cancel.mockClear(); dl.mockClear(); capClose.mockClear();
-  index.ok = true;
+  index.ok = true; index.gate = null; pdf.fail = false;
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ version: 8, crs: 'EPSG:5070' }))));
 });
 
@@ -88,8 +102,7 @@ describe('Batch view', () => {
     mount();
     await choose(CSV);
     root.querySelector<HTMLSelectElement>('.rb-alts')!.value = '2';
-    click('.rb-go');
-    await flush();
+    await go();
     expect(run.opts).toMatchObject({ presetId: 'tm-default', lineType: 'ac345', snapKm: 5, alternatives: 2 });
     expect(run.opts!.rows.map((r) => r.key)).toEqual(['Reno', 'Boise']);
     expect(run.opts!.skipped).toHaveLength(1);
@@ -107,8 +120,7 @@ describe('Batch view', () => {
     mount();
     await choose(CSV);
     root.querySelector<HTMLInputElement>('.rb-opts input[type=checkbox]')!.click();
-    click('.rb-go');
-    await flush();
+    await go();
     expect(run.opts).toMatchObject({ snapKm: null, index: null });
     run.finish!({ status: 'done', rows: [] });
   });
@@ -117,8 +129,7 @@ describe('Batch view', () => {
     index.ok = false;
     mount();
     await choose(CSV);
-    click('.rb-go');
-    await flush();
+    await go();
     expect(run.calls).toBe(0);
     expect(msg()).toBe(t('route.batch.noIndex'));
     expect(root.querySelector<HTMLButtonElement>('.rb-go')!.disabled).toBe(false);
@@ -127,8 +138,7 @@ describe('Batch view', () => {
   it('shows a row per report with worded reasons, finishes with Download ZIP and builds the archive on click', async () => {
     mount();
     await choose(CSV);
-    click('.rb-go');
-    await flush();
+    await go();
     run.deps!.onRow!(okRow('Reno'), 1, 2);
     run.deps!.onRow!({ line: 3, key: 'Boise', status: 'failed', reason: 'upload not loaded' }, 2, 2);
     const cells = [...root.querySelectorAll('.rb-table tbody tr')].map((tr) => [...tr.children].map((c) => c.textContent));
@@ -151,8 +161,7 @@ describe('Batch view', () => {
   it('Cancel reaches the runner and the finished rows can still be downloaded', async () => {
     mount();
     await choose(CSV);
-    click('.rb-go');
-    await flush();
+    await go();
     click('.rb-cancel');
     expect(run.cancel).toHaveBeenCalledOnce();
     run.finish!({ status: 'cancelled', reason: 'cancelled', rows: [okRow('Reno'), { line: 3, key: 'Boise', status: 'cancelled', reason: 'cancelled' }] });
@@ -161,11 +170,80 @@ describe('Batch view', () => {
     expect(root.querySelector<HTMLElement>('.rb-download')!.hidden).toBe(false);
   });
 
+  const disabled = () => ['.rb-go', '.rb-back', '.rb-pick'].map((sel) => root.querySelector<HTMLButtonElement>(sel)!.disabled);
+  const hidden = (sel: string) => root.querySelector<HTMLElement>(sel)!.hidden;
+  function hold(): () => void {
+    let open!: () => void;
+    index.gate = new Promise((res) => { open = res; });
+    return open;
+  }
+
+  it('Cancel during start-up ends the run at once; a new Run starts one runner', async () => {
+    mount();
+    await choose(CSV);
+    const open = hold();
+    click('.rb-go');
+    expect(disabled()).toEqual([true, true, true]);
+    click('.rb-cancel');
+    expect(disabled()).toEqual([false, false, false]);
+    expect(hidden('.rb-cancel')).toBe(true);
+    expect(hidden('.rb-table-wrap')).toBe(true);
+    expect(msg()).toBe(t('route.batch.cancelledDone', { ok: 0, total: 2 }));
+    click('.rb-go');
+    open();
+    await vi.waitFor(() => expect(run.calls).toBe(1), { timeout: 4000, interval: 5 });
+    await flush();
+    expect(run.calls).toBe(1);
+    expect(disabled()).toEqual([true, true, true]);
+    expect(hidden('.rb-cancel')).toBe(false);
+    expect(hidden('.rb-table-wrap')).toBe(false);
+  });
+
+  it('a start cancelled during the substation or the cube read starts no runner', async () => {
+    mount();
+    await choose(CSV);
+    const open = hold();
+    click('.rb-go');
+    click('.rb-cancel');
+    open();
+    await flush();
+    expect(run.calls).toBe(0);
+    let answer!: (r: Response) => void;
+    const read = vi.fn(() => new Promise<Response>((res) => { answer = res; }));
+    vi.stubGlobal('fetch', read);
+    click('.rb-go');
+    await flush();
+    expect(read).toHaveBeenCalledOnce();
+    click('.rb-cancel');
+    answer(new Response('{"version":8}'));
+    await flush();
+    expect(run.calls).toBe(0);
+    expect(disabled()).toEqual([false, false, false]);
+  });
+
+  it('a start that fails, or a runner that fails, frees the view and says so', async () => {
+    mount();
+    await choose(CSV);
+    pdf.fail = true;
+    await go();
+    expect(run.calls).toBe(0);
+    expect(disabled()).toEqual([false, false, false]);
+    expect(msg()).toBe(t('route.batch.stopped', { ok: 0, total: 2, why: '' }));
+    expect(hidden('.rb-download')).toBe(true);
+    pdf.fail = false;
+    await go();
+    run.deps!.onRow!(okRow('Reno'), 1, 2);
+    run.fail!(new Error('runner'));
+    await flush();
+    expect(disabled()).toEqual([false, false, false]);
+    expect(msg()).toBe(t('route.batch.stopped', { ok: 1, total: 2, why: '' }));
+    expect(hidden('.rb-download')).toBe(false);
+  });
+
   it('a busy engine is refused with the worded string and no download', async () => {
     mount();
     await choose(CSV);
-    click('.rb-go');
-    await flush();
+    await go();
     run.finish!({ status: 'busy', reason: 'busy', rows: [] });
     await flush();
     expect(msg()).toBe(t('route.batch.why.busy'));
@@ -175,8 +253,7 @@ describe('Batch view', () => {
   it('a stopped batch names the reason; Back leaves the view and disposing cancels a running batch', async () => {
     const view = mount();
     await choose(CSV);
-    click('.rb-go');
-    await flush();
+    await go();
     run.finish!({ status: 'stopped', reason: 'zip-over-1gib', rows: [okRow('Reno')] });
     await flush();
     expect(msg()).toBe(t('route.batch.stopped', { ok: 1, total: 2, why: t('route.batch.why.zip') }));
@@ -185,8 +262,7 @@ describe('Batch view', () => {
     expect(root.children).toHaveLength(0);
     const v2 = mount();
     await choose(CSV);
-    click('.rb-go');
-    await flush();
+    await go();
     v2.dispose();
     expect(run.cancel).toHaveBeenCalled();
     void view;

@@ -37,17 +37,13 @@ const sub = (id: string, name: string, kv: string, st: string, at: [number, numb
   ({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: { hifld_id: id, name, max_kv: kv, states: `|${st}|`, ba: '' } });
 const SUBS = vi.hoisted(() => [] as unknown[]);
 const load = vi.hoisted(() => ({ fail: 0, calls: 0 }));
-vi.mock('../../layers/layer-data.js', async () => {
-  const { state } = await import('../../state.js');
-  const { layerSourceId } = await import('../../layers/layer-source.js');
-  return {
-    loadSource: async () => {
-      load.calls++;
-      if (load.fail > 0) { load.fail--; throw new Error('offline'); }
-      state.sourcesData[layerSourceId('hifld-substations')] = SUBS;
-    },
-  };
-});
+vi.mock('../../layers/layer-data.js', () => ({
+  loadFeatures: async () => {
+    load.calls++;
+    if (load.fail > 0) { load.fail--; return null; }
+    return SUBS;
+  },
+}));
 
 // The real snapEnd, spied; the OSM reader returns fake points (never the archive).
 vi.mock('./substation-index.js', async (orig) => {
@@ -224,6 +220,36 @@ describe('routeForChat: solving', () => {
     ctl.abort();
     expect(cancelRoute).toHaveBeenCalledTimes(1);
     expect(refusal(await out)).toBe('cancelled');
+  });
+
+  it('after a Stop, the next ask solves while the shown route\'s cell weights load again', async () => {
+    const first = await started({ from: 'Midway', to: 'Hemingway' });
+    await answer();
+    await first.out;
+    document.querySelector<HTMLButtonElement>('.rp-wt')!.click();   // the weights load: a solve of the pane's
+    const ctl = new AbortController();
+    const second = await started({ from: [-117.0, 39.0], to: 'Hemingway' }, ctl.signal);
+    expect(solver.calls.at(-1)!.req).toMatchObject({ from: [-117.0, 39.0] });
+    ctl.abort();
+    expect(refusal(await second.out)).toBe('cancelled');
+    await flush();
+    expect(solver.calls.at(-1)!.req).toMatchObject({ from: [-119.40, 35.40], weightImage: true });
+    const third = await started({ from: [-117.0, 39.0], to: 'Hemingway' });
+    expect(solver.calls.at(-1)!.req).toMatchObject({ from: [-117.0, 39.0] });
+    solver.calls.at(-1)!.res({ ok: true, result: FIXTURE_RESULT });
+    expect((await third.out).ok).toBe(true);
+  });
+
+  it('refuses while a sensitivity run that replaced the weight fetch goes on', async () => {
+    const first = await started({ from: 'Midway', to: 'Hemingway' });
+    await answer();
+    await first.out;
+    document.querySelector<HTMLButtonElement>('.rp-wt')!.click();
+    const onEach = vi.fn();
+    _pane()!.ctx.runSolves([{ patch: null, profile: false, alternatives: 0, surface: false }], onEach);
+    await flush();
+    expect(refusal(await routeForChat({ from: [-117.0, 39.0], to: 'Hemingway' }))).toMatch(/being solved/);
+    expect(onEach).not.toHaveBeenCalled();
   });
 
   it('alternatives are capped at 2 and do not touch the saved prefs', async () => {

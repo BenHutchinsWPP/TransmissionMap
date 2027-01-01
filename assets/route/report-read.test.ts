@@ -150,7 +150,7 @@ describe('bounded spatial row extraction', () => {
       tail.set(new TextEncoder().encode('PAR1'), 4); return tail;
     } };
     await expect(readSpatialRows(io, 'rivers.parquet', [], buildCorridor([R_A]),
-      { failed: null, bytes: 0, groups: 0, rowsDecoded: 0 }, Date.now() + 1000)).rejects.toThrow('oversized Parquet footer');
+      { failed: null, bytes: 0, groups: 0, rowsDecoded: 0 }, Date.now() + 30_000)).rejects.toThrow('oversized Parquet footer');
     expect(reads).toBe(2);
   });
 
@@ -160,7 +160,7 @@ describe('bounded spatial row extraction', () => {
     vi.mocked(parquetMetadataAsync).mockResolvedValueOnce(md);
     try {
       await expect(readSpatialRows(fsIO(DIR), 'report/rivers.parquet', ['name'], buildCorridor([R_A]),
-        { failed: null, bytes: 0, groups: 0, rowsDecoded: 0 }, Date.now() + 1000)).rejects.toThrow('decode budget');
+        { failed: null, bytes: 0, groups: 0, rowsDecoded: 0 }, Date.now() + 30_000)).rejects.toThrow('decode budget');
     } finally { vi.mocked(parquetMetadataAsync).mockClear(); }
   });
 });

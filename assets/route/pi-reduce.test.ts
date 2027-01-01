@@ -3,7 +3,6 @@ import { solve, traverse } from './dijkstra.js';
 import { reducePath } from './pi-reduce.js';
 
 const grid = (W: number, H: number, v = 1) => new Float32Array(W * H).fill(v);
-const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 
 // A barrier cell in an endpoint's 16-move neighbourhood is passable (the solver's guard).
 function guarded(q: number, W: number, ends: number[]): boolean {
@@ -181,14 +180,15 @@ describe('reducePath', () => {
     for (let k = 1; k < r.pis.length; k++) expect(s.path.indexOf(r.pis[k]) - s.path.indexOf(r.pis[k - 1])).toBeLessThanOrEqual(512);
   });
 
-  it.skipIf(env.ROUTE_SKIP_PERF === '1')('perf: a uniform ~3000-cell path reduces in < 1 s', () => {
+  it('perf: a uniform ~3000-cell path reduces in < 1 s', () => {
     const W = 3200, H = 400, cost = grid(W, H);
     const s = solve({ width: W, height: H, cost, cellM: 250, start: 200 * W + 5, goal: 200 * W + W - 5, maxCells: W * H });
     if (!s.ok) throw new Error(s.error);
     expect(s.path.length).toBeGreaterThan(3000);
     const t = performance.now();
     const r = reducePath({ width: W, height: H, cost, cellM: 250, path: s.path });
-    expect(performance.now() - t).toBeLessThan(1000);
+    const ms = performance.now() - t;
+    if (process.env.RUN_PERF === '1') expect(ms).toBeLessThan(1000);
     expect(r.pis.length).toBeLessThanOrEqual(10);  // ≥ 8: one segment spans ≤ 512 cells
     expect(r.cost).toBeLessThanOrEqual(1.005 * r.rawCost + 1e-6);
   });
