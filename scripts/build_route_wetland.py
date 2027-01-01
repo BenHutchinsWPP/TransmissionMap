@@ -14,7 +14,8 @@ per cell in windows of WIN cells, save sparse counts to $NWI_WORK/counts/<ST>.np
 states), delete the unzipped copy. A WETLAND_TYPE present in the data outside the known values stops the build.
 Then combines the states by per-cell max (files overlap at borders and repeat the same polygons), writes the band and prints the checks:
 raster area vs the kept polygons' ACRES per state, and the share of land cells in codes 1 / 2-26 / 27-51 / 52-101.
-Deps: scripts/route_grid.py; numpy, rasterio, pyogrio, shapely (venv); data/build/route/250m/state.tif.
+Deps: scripts/route_grid.py, scripts/route_band.py (band write, checked read of state.tif);
+numpy, rasterio, pyogrio, shapely (venv); data/build/route/250m/state.tif.
 Usage: venv/bin/python scripts/build_route_wetland.py [ST ...]   (states given: count only those, no band)
 Run under systemd-run MemoryMax with TMPDIR/CPL_TMPDIR=tmp/build-tmp.
 """
@@ -28,18 +29,17 @@ from pathlib import Path
 
 import numpy as np
 import pyogrio
-import rasterio
 from rasterio.features import rasterize
 from rasterio.transform import Affine
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data/build/route/250m"
 SRC = Path(os.environ.get("NWI_DIR") or ROOT / "data/raw/route/nwi")
 WORK = Path(os.environ.get("NWI_WORK") or ROOT / "data/raw/route/nwi_work")
-AFF = Affine.from_gdal(*G.transform())
 SHAPE = (G.ROWS, G.COLS)
 SUB = 10  # 25 m sub-cells per 250 m cell edge
 WIN = 256  # cells per window edge
@@ -143,17 +143,11 @@ def main():
         return
     log(f"check cells in >= 2 state files: {int((seen >= 2).sum()):,}")
     cnt = cnt.reshape(SHAPE)
-    with rasterio.open(OUT / "state.tif") as r:
-        assert r.transform == AFF and (r.height, r.width) == SHAPE
-        land = r.read(1) != 0
+    land = RB.read_band("state", OUT) != 0
     band = np.where(land, 1 + np.rint(cnt).astype(np.int32), 0).astype(np.uint8)
     assert not band[~land].any() and band.max() <= 101
-    prof = dict(driver="GTiff", dtype="uint8", count=1, width=G.COLS, height=G.ROWS, crs=G.CRS,
-                transform=AFF, nodata=0, tiled=True, blockxsize=G.BLOCK, blockysize=G.BLOCK,
-                compress="deflate", predictor=2, BIGTIFF="IF_SAFER")
-    with rasterio.open(OUT / "wetland.tif", "w", **prof) as dst:
-        dst.write(band, 1)
-    log(f"wrote wetland.tif {(OUT / 'wetland.tif').stat().st_size / 1e6:.1f} MB")
+    path = RB.write_band("wetland", band, OUT)
+    log(f"wrote wetland.tif {path.stat().st_size / 1e6:.1f} MB")
 
     outliers = {}
     for st, m in per_state.items():

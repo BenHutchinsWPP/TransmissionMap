@@ -1,5 +1,7 @@
-"""Tests for build_route_flags.py's pure rules (skipped without numpy/geopandas/rasterio)."""
+"""Tests for build_route_flags.py's pure rules and its land-mask reads (skipped without numpy/geopandas/rasterio)."""
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 try:
     import numpy as np
@@ -46,6 +48,38 @@ class FlagRuleTests(unittest.TestCase):
 
     def test_adj_encoding_fits(self):
         self.assertEqual(f.G.adj_encode(3, 3), 115)
+
+    def test_a_land_mask_off_the_grid_stops_each_step(self):
+        """Read unchecked, a shifted state.tif would drop points on land and give wrong land shares."""
+        shape = (4, 5)
+
+        class Band:
+            def __init__(self, path):
+                shift = f.G.CELL if path.name == "state.tif" else 0
+                x0, *rest = f.G.transform()
+                self.count, self.dtypes, self.nodata = 1, ("uint8",), 0
+                self.height, self.width = shape
+                self.transform = SimpleNamespace(to_gdal=lambda: (x0 + shift, *rest))
+                self.crs = SimpleNamespace(to_epsg=lambda: 5070)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, band):
+                return np.zeros(shape, np.uint8)
+
+        steps = {"points": f.structure_points, "checks": lambda: f.checks({}, {}, np.zeros(shape, np.uint8)),
+                 "adj": f.build_adj}
+        for name, step in steps.items():
+            with self.subTest(name), mock.patch.multiple(f.G, ROWS=shape[0], COLS=shape[1]), \
+                    mock.patch.multiple(f, SHAPE=shape, gpd=mock.MagicMock(), pd=mock.MagicMock(), write=mock.Mock()), \
+                    mock.patch.object(f.rasterio, "open", Band), \
+                    mock.patch.object(f.rasterio.transform, "rowcol", lambda *a: ([0], [0])):
+                with self.assertRaisesRegex(ValueError, "state.tif: transform"):
+                    step()
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ corridors, PoPWest Wind exclusion rasters -> GTiff) and re-extracts PAD-US
 subsets from the on-disk gdb into data/build/route/inputs/. Idempotent: a file
 already present with the expected size is skipped. Every output is built under a `.part`
 name and renamed only when complete (download size = Content-Length, unzip dir, gpkg, tif, chunked file = every chunk). Logs url, size, sha256 and
-vintage for each download.
+vintage for each download. ArcGIS layers are read through arcgis_table.py.
 Deps: venv python with rasterio; system gdal_translate / ogr2ogr / ogrinfo.
 Run: TMPDIR=tmp/build-tmp venv/bin/python scripts/fetch_route_inputs.py
 Steps named explicitly, not in the default run: grsg wsr trails npl nass (also logs
@@ -34,7 +34,8 @@ import csv, gzip, os, shutil, json, re, subprocess, sys, tempfile, time, urllib.
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from geo_common import sha256_file
+import arcgis_table
+from geo_common import sha256_file, write_json_atomic
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data/raw/route"
@@ -123,31 +124,14 @@ def nlcd():
         describe_raster(t)
 
 
-def arcgis_pages(layer_url, where, out, page, oid="OBJECTID", vintage="live service, fetched"):
+def arcgis_pages(layer_url, where, out, page, vintage="live service, fetched"):
+    """Rows matching `where` -> GeoJSON (EPSG:4326). Skips when the file exists. Raises, writing no file,
+    when the download is not the whole table."""
     if out.exists() and out.stat().st_size > 0:
         log(f"skip {out}")
         return json.loads(out.read_text())
-    feats, off = [], 0
-    while True:
-        q = urllib.parse.urlencode({"where": where, "outFields": "*", "outSR": 4326, "f": "geojson",
-                                    "orderByFields": oid, "resultOffset": off, "resultRecordCount": page})
-        for _ in range(6):
-            with urllib.request.urlopen(urllib.request.Request(f"{layer_url}/query?{q}", headers=UA), timeout=300) as r:
-                g = json.load(r)
-            if "error" not in g:
-                break
-            log(f"  server error {g['error'].get('code')} at offset {off}; retry in 65 s")
-            time.sleep(65)
-        else:
-            raise RuntimeError(f"{layer_url}: {g['error']}")
-        feats += g["features"]
-        if not g["features"] or not (g.get("exceededTransferLimit") or g.get("properties", {}).get("exceededTransferLimit")):
-            break
-        off += page
-    fc = {"type": "FeatureCollection", "features": feats}
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(fc))
-    log(f"url={layer_url} file={out} features={len(feats)} size={out.stat().st_size} sha256={sha256(out)} vintage={vintage}")
+    fc = arcgis_table.Layer(layer_url, UA).geojson(out, where, page)
+    log(f"url={layer_url} file={out} features={len(fc['features'])} size={out.stat().st_size} sha256={sha256(out)} vintage={vintage}")
     return fc
 
 
@@ -295,7 +279,7 @@ def grsg():
 
 def wsr():
     d = RAW / "wsr"
-    fc = arcgis_pages(WSR, "1=1", d / "wsr_lines.geojson", 100, oid="objectid",
+    fc = arcgis_pages(WSR, "1=1", d / "wsr_lines.geojson", 100,
                       vintage="NWSRS multi-agency (USFS EDW host of rivers.gov National Wild and Scenic River Line)")
     fc_count(fc, "WSR river lines")
     log(f"  distinct rivers: {len({f['properties'].get('river_id') for f in fc['features']})}; "
@@ -318,7 +302,7 @@ def trails():
                 continue
             seen.add(u)
             try:
-                g = arcgis_pages(u, "1=1", d / "parts" / (re.sub(r"\W+", "_", t) + ".geojson"), 500, oid=oid_field(u),
+                g = arcgis_pages(u, "1=1", d / "parts" / (re.sub(r"\W+", "_", t) + ".geojson"), 500,
                                  vintage="NPS National Trails System web map c1704515e566472798e451a3e7cadde2")
             except Exception as e:
                 fails.append(t)
@@ -336,10 +320,6 @@ def trails():
     fc_count(fc, "NHT/NST lines")
     log(f"  file={out} size={out.stat().st_size} sha256={sha256(out)} vintage=NPS National Trails System web map as served; "
         f"trails={len({f['properties']['trail'] for f in fc['features']})}")
-
-
-def oid_field(u):
-    return next((f["name"] for f in getjson(f"{u}?f=json")["fields"] if f.get("type") == "esriFieldTypeOID"), "OBJECTID")
 
 
 def npl():
@@ -425,65 +405,26 @@ MIRTA = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/mirt
 CBRS = "https://gis1.wim.usgs.gov/server/rest/services/CBRSMapper/CoastalBarrierResourcesSystem/MapServer/3"
 CRITHAB_ZIP = ROOT / "_Archive/crithab_all_layers.zip"
 MIRROR = Path(os.environ.get("HIFLD_MIRROR") or ROOT / "data/raw/hifld-mirror")
-BROWSER_UA = {"User-Agent": "Mozilla/5.0"}
-MAX_PAGES = 200
 CONUS_LL = (-125.0, 24.0, -66.5, 50.0)  # lon/lat box for mirror counts only
-
-
-def arcgis_get(url, **q):
-    for _ in range(3):
-        with urllib.request.urlopen(urllib.request.Request(f"{url}?{urllib.parse.urlencode(q)}", headers=BROWSER_UA),
-                                    timeout=300) as r:
-            j = json.load(r)
-        if "error" not in j:
-            return j
-        log(f"  server error {j['error']}; retry in 10 s")
-        time.sleep(10)
-    raise RuntimeError(f"{url}: {j['error']}")
 
 
 def arcgis_all(layer_url, out, vintage, page=None):
     """Whole layer -> GeoJSON (EPSG:4326) + .meta.json sidecar. Skips when the file holds the server's
-    current count. Pages by resultOffset when the layer paginates, else by OBJECTID ranges; <= MAX_PAGES."""
+    current count."""
     meta_p = out.with_suffix(".meta.json")
-    meta = arcgis_get(layer_url, f="json")
-    oid = next((f["name"] for f in meta["fields"] if f["type"] == "esriFieldTypeOID"), "OBJECTID")
-    total = arcgis_get(layer_url + "/query", where="1=1", returnCountOnly="true", f="json")["count"]
+    layer = arcgis_table.Layer(layer_url)
+    total = layer.count()
     if out.exists() and meta_p.exists():
         old = json.loads(meta_p.read_text())
         if old.get("features") == total and old.get("sha256") == sha256(out):
             log(f"skip {out} ({total} features present)")
             return old
-    paginates = meta.get("advancedQueryCapabilities", {}).get("supportsPagination")
-    page = min(page or meta.get("maxRecordCount", 1000), meta.get("maxRecordCount", 1000))
-    feats, off, last = [], 0, -1
-    for _ in range(MAX_PAGES):
-        q = dict(outFields="*", outSR=4326, f="geojson", orderByFields=oid)
-        if paginates:
-            q.update(where="1=1", resultOffset=off, resultRecordCount=page)
-        else:
-            q.update(where=f"{oid}>{last}", resultRecordCount=page)
-        g = arcgis_get(layer_url + "/query", **q)
-        if not g["features"]:
-            break
-        feats += g["features"]
-        off += len(g["features"])
-        if not paginates:
-            last = max(f["properties"].get(oid, f.get("id", -1)) for f in g["features"])
-        if len(feats) >= total:
-            break
-    else:
-        raise RuntimeError(f"{layer_url}: more than {MAX_PAGES} pages")
-    ids = [f["properties"].get(oid, f.get("id")) for f in feats]
-    assert len(feats) == total and len(set(ids)) == len(ids), f"{layer_url}: got {len(feats)} (unique {len(set(ids))}), server count {total}"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".part")
-    tmp.write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
-    tmp.rename(out)
-    info = dict(url=layer_url, features=total, paginates=bool(paginates), maxRecordCount=meta.get("maxRecordCount"),
-                fetched=time.strftime("%Y-%m-%d"), vintage=vintage, sha256=sha256(out), size=out.stat().st_size,
-                layer_edit=meta.get("editingInfo", {}).get("dataLastEditDate"))
-    meta_p.write_text(json.dumps(info, indent=1))
+    fc = layer.geojson(out, page=page)
+    info = dict(url=layer_url, features=len(fc["features"]), paginates=layer.paginates,
+                maxRecordCount=layer.meta.get("maxRecordCount"), fetched=time.strftime("%Y-%m-%d"), vintage=vintage,
+                sha256=sha256(out), size=out.stat().st_size,
+                layer_edit=layer.meta.get("editingInfo", {}).get("dataLastEditDate"))
+    write_json_atomic(info, meta_p, indent=1, separators=(",", ": "))
     log(f"url={layer_url} file={out} {info}")
     return info
 
@@ -788,9 +729,6 @@ NTAD_LAYERS = {  # file stem -> (layer url, geometry wanted)
 }
 ADDS_AIRPORT = f"{FAA}/US_Airport/FeatureServer/0"
 ADDS_FIELDS = "GLOBAL_ID,IDENT,ICAO_ID,TYPE_CODE,OPERSTATUS,PRIVATEUSE,MIL_CODE,IAPEXISTS"
-NTAD_TRIES = 4
-NTAD_RETRY_SLEEP = 5
-NTAD_MAX_PAGES = 1000
 
 
 def ntad_dir():
@@ -798,73 +736,10 @@ def ntad_dir():
     return Path(os.environ.get("NTAD_DIR") or ROUTE_CACHE / "route-raw/ntad")
 
 
-def ntad_get(url, **q):
-    """One ArcGIS GET -> dict; HTTP/network/server errors retried NTAD_TRIES times, then raised."""
-    last = None
-    for i in range(NTAD_TRIES):
-        try:
-            req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(q)}", headers=BROWSER_UA)
-            with urllib.request.urlopen(req, timeout=120) as r:
-                j = json.load(r)
-            if "error" not in j:
-                return j
-            last = j["error"]
-        except Exception as e:  # urllib.error.URLError, HTTPError, timeouts, bad JSON
-            last = repr(e)
-        log(f"  ntad_get attempt {i + 1}/{NTAD_TRIES} failed: {last}")
-        if i < NTAD_TRIES - 1:
-            time.sleep(NTAD_RETRY_SLEEP)
-    raise RuntimeError(f"{url}: failed after {NTAD_TRIES} attempts: {last}")
-
-
 def ntad_cycles(layer_url):
-    j = ntad_get(layer_url + "/query", where="1=1", outFields="EFF_DATE", returnDistinctValues="true",
-                 returnGeometry="false", f="json")
+    j = arcgis_table.get(layer_url + "/query", where="1=1", outFields="EFF_DATE", returnDistinctValues="true",
+                         returnGeometry="false", f="json")
     return sorted({f["attributes"]["EFF_DATE"] for f in j["features"]})
-
-
-def ntad_fetch_layer(layer_url, out, geometry, fields="*", where="1=1", page=None):
-    """Whole layer -> JSONL (one {attributes, geometry} per line, outSR 4326) at `out`. Pages by OBJECTID
-    ranges (ordered), resumes a `.part` file, checks the count against returnCountOnly. Returns (count, sha256)."""
-    meta = ntad_get(layer_url, f="json")
-    oid = next(f["name"] for f in meta["fields"] if f["type"] == "esriFieldTypeOID")
-    total = ntad_get(layer_url + "/query", where=where, returnCountOnly="true", f="json")["count"]
-    page = min(page or meta["maxRecordCount"], meta["maxRecordCount"])
-    part = out.with_suffix(out.suffix + ".part")
-    n, last = 0, -1
-    if part.exists():  # resume: keep the complete lines, drop a torn final one
-        keep = []
-        for line in part.read_text().split("\n"):
-            try:
-                keep.append((json.loads(line)["attributes"][oid], line))
-            except (ValueError, KeyError):
-                break
-        part.write_text("".join(line + "\n" for _, line in keep))
-        n, last = len(keep), max((o for o, _ in keep), default=-1)
-        log(f"  resume {part.name}: {n} records, last {oid}={last}")
-    with open(part, "a") as f:
-        for _ in range(NTAD_MAX_PAGES):
-            g = ntad_get(layer_url + "/query", where=f"({where}) AND {oid}>{last}", outFields=fields if fields == "*" else f"{oid},{fields}",
-                         returnGeometry="true" if geometry else "false", outSR=4326, orderByFields=oid,
-                         resultRecordCount=page, f="json")
-            feats = g["features"]
-            if not feats:
-                break
-            for ft in feats:
-                f.write(json.dumps({"attributes": ft["attributes"], "geometry": ft.get("geometry")},
-                                   separators=(",", ":")) + "\n")
-            n += len(feats)
-            last = max(ft["attributes"][oid] for ft in feats)
-            f.flush()
-        else:
-            raise RuntimeError(f"{layer_url}: more than {NTAD_MAX_PAGES} pages")
-    if n != total:
-        raise RuntimeError(f"{layer_url}: fetched {n} records, returnCountOnly {total}")
-    ids = [json.loads(line)["attributes"][oid] for line in part.read_text().splitlines()]
-    if len(set(ids)) != n:
-        raise RuntimeError(f"{layer_url}: duplicate {oid} values")
-    part.rename(out)
-    return n, sha256(out)
 
 
 def ntad_read(p):
@@ -903,12 +778,13 @@ def ntad():
     jobs.append(("adds_airports", ADDS_AIRPORT, False, ADDS_FIELDS, "1=1"))
     for k, u, geom, fields, where in jobs:
         out = d / f"{k}.jsonl"
-        total = ntad_get(u + "/query", where=where, returnCountOnly="true", f="json")["count"]
+        layer = arcgis_table.Layer(u)
+        total = layer.count(where)
         old = man["layers"].get(k)
         if out.exists() and old and old["count"] == total and old["sha256"] == sha256(out):
             log(f"skip {out} ({total} records present)")
             continue
-        n, h = ntad_fetch_layer(u, out, geom, fields, where)
+        n, h = layer.jsonl(out, where, fields, geom)
         man["layers"][k] = dict(url=u, count=n, returnCountOnly=total, sha256=h, size=out.stat().st_size)
         man_p.write_text(json.dumps(man, indent=1, sort_keys=True) + "\n")
         log(f"url={u} file={out} count={n} returnCountOnly={total} size={out.stat().st_size} sha256={h}")

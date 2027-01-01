@@ -7,8 +7,9 @@ acreage check, the new bits' land shares). Polygons are rasterised with the cent
 ALL_TOUCHED); WSR / trail lines are reprojected to EPSG:5070 and buffered 402 m in metres first;
 facility and NRHP points are buffered 91.44 m (300 ft) in EPSG:5070 and burned all-touched.
 Outputs are written to temp names and renamed only after every check passes.
-Deps: scripts/route_grid.py (grid, DESIG_BITS, FLAGS2_BITS); numpy, rasterio, geopandas, shapely,
-pyogrio, pyarrow (the repo venv; imported in main() so the pure rules load with the stdlib alone).
+Deps: scripts/route_grid.py (grid, DESIG_BITS, FLAGS2_BITS), scripts/route_band.py (band write,
+checked read of state.tif); numpy, rasterio, geopandas, shapely, pyogrio, pyarrow (the repo
+venv; imported in main() so the pure rules load with the stdlib alone).
 Inputs (fetched by scripts/fetch_route_inputs.py unless noted):
   desig    PAD-US Designation layer (data/build/route/inputs/padus_gap_agency.gpkg), rivers.gov WSR
            lines, NPS NHT/NST lines (data/raw/route/{wsr,trails})
@@ -37,6 +38,7 @@ from pathlib import Path
 os.environ.setdefault("OGR_GEOJSON_MAX_OBJ_SIZE", "0")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -201,13 +203,8 @@ def tmp_path(name):
 
 
 def write(name, arr):
-    assert arr.dtype == np.uint8 and arr.shape == SHAPE
-    prof = dict(driver="GTiff", dtype="uint8", count=1, width=G.COLS, height=G.ROWS, crs=G.CRS,
-                transform=AFF, nodata=0, tiled=True, blockxsize=G.BLOCK, blockysize=G.BLOCK,
-                compress="deflate", predictor=2, BIGTIFF="IF_SAFER")
     p = tmp_path(f"{name}.tif")
-    with rasterio.open(p, "w", **prof) as dst:
-        dst.write(arr, 1)
+    RB.write_staged(name, arr, p)
     log(f"wrote {p.name} {p.stat().st_size / 1e6:.1f} MB")
 
 
@@ -484,9 +481,7 @@ def build(outs):
         ok &= check(f"desig{b} {G.DESIG_BITS[b]}", srcs[b], bits[b], rows, desig)
     del bits, srcs, des, desig
 
-    with rasterio.open(OUT / "state.tif") as r:
-        assert r.transform == AFF and (r.height, r.width) == SHAPE, "state.tif off the grid"
-        land = r.read(1) > 0
+    land = RB.read_band("state", OUT) > 0
     n_land = int(land.sum())
     log(f"CONUS land cells (state.tif > 0): {n_land:,}")
 

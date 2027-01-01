@@ -12,14 +12,18 @@ Shares are exact AREA shares of the 250 m cell (union, never a sum). `share_ge` 
 Layers: S_Fld_Haz_Ar (SFHA_TF in {T, F, U, null}: only T is SFHA; anything else stops the build) and S_FIRM_Pan, read with pyogrio through
 an unzipped copy ($NFHL_DIR/gdb/, files of the two layers + catalog extracted from the zip; /vsizip/ is the fallback) in 60 km windows; geometries are made valid and reprojected to EPSG:5070.
 Per-window parts go to tmp/build-tmp/nfhl/parts/ (skipped on rerun); `assemble` writes the tif + meta.
-Deps: venv python with numpy, rasterio, shapely, pyogrio, pyproj; route_grid.py, disk_guard.py.
+The parts' method.json names the method and the source edition (`parts_key`): the manifest, $NFHL_EDITION and the GDB read must be
+one edition, and parts of another one are refused. `adopt-parts` binds, once, parts whose method.json names no edition.
+Deps: venv python with numpy, rasterio, shapely, pyogrio, pyproj; route_grid.py, disk_guard.py,
+route_band.py (band write, checked read of state.tif).
 Run: TMPDIR=<scratch dir on an external disk> CPL_TMPDIR=$TMPDIR \\
-       venv/bin/python scripts/build_route_nfhl.py [inspect|windows|assemble|all] [--workers N]
+       venv/bin/python scripts/build_route_nfhl.py [inspect|windows|assemble|adopt-parts|all] [--workers N]
 """
 import argparse, json, multiprocessing, os, resource, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 os.environ.setdefault("GDAL_CACHEMAX", "256")
@@ -211,6 +215,65 @@ def only_sfha(geoms, values):
     return [g for g, v in zip(geoms, values) if v == "T"]
 
 
+# ---------------------------------------------------------------- the parts' source
+
+def source():
+    """{edition, sha256} of the GDB the windows read, matched by name; stops unless the manifest, EDITION and gdb_path() agree."""
+    man_p = NFHL_DIR / "nfhl_manifest.json"
+    if not man_p.exists():
+        sys.exit(f"{man_p} is missing; run `fetch_route_inputs.py nfhl`")
+    man = json.loads(man_p.read_text())
+    names = {"manifest": man["file"], "NFHL_EDITION": EDITION, "GDB read": Path(gdb_path()).name}
+    if len({n.removesuffix(".zip") for n in names.values()}) != 1:
+        sys.exit(f"the NFHL source is not one edition: {names}")
+    zp = NFHL_DIR / man["file"]
+    if zp.exists() and zp.stat().st_size != man["size"]:
+        sys.exit(f"{zp} is not the file {man_p.name} names; run `fetch_route_inputs.py nfhl`")
+    return {"edition": EDITION.removesuffix(".zip"), "sha256": man["sha256"]}
+
+
+def parts_key():
+    return {**method(), "source": source()}
+
+
+def check_parts():
+    """parts_key(); stops when method.json holds another key, or is absent beside finished parts."""
+    mp, key = PARTS / "method.json", parts_key()
+    have = json.loads(mp.read_text()) if mp.exists() else None
+    if have == key or (have is None and not any(PARTS.glob("w_*[0-9].npz"))):
+        return key
+    if have == method():
+        sys.exit(f"{PARTS} does not name its source; run `adopt-parts` if nothing was fetched since it was built and "
+                 f"NFHL_EDITION and NFHL_GDB were as they are now, else move {PARTS.parent} aside")
+    sys.exit(f"{PARTS} was built with another method or from another source; move {PARTS.parent} aside")
+
+
+def adopt_parts():
+    """Bind parts whose method.json names no source to the source on disk. The band's metadata must name that source, no
+    other edition may lie beside it, and no part may be older than the download (or the GDB read) or newer than the metadata."""
+    mp, meta_p = PARTS / "method.json", OUT_DIR / "nfhl_meta.json"
+    if not mp.exists() or json.loads(mp.read_text()) != method():
+        sys.exit(f"adopt-parts: {mp} is absent, names a source already or holds another method")
+    key = parts_key()
+    meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
+    if {"edition": str(meta.get("edition_file")).removesuffix(".zip"), "sha256": meta.get("sha256")} != key["source"]:
+        sys.exit(f"adopt-parts: {meta_p} is absent or names another source than the one on disk; move {PARTS.parent} aside")
+    other = sorted(p.name for p in (*NFHL_DIR.glob("*.gdb.zip"), *NFHL_DIR.glob("gdb/*.gdb"))
+                   if p.name.removesuffix(".zip") != key["source"]["edition"])
+    if other:
+        sys.exit(f"adopt-parts: the parts may come from {other}, also in {NFHL_DIR}; move {PARTS.parent} aside")
+    src = next((p for p in (NFHL_DIR / EDITION, Path(gdb_path())) if p.exists()), None)
+    if src is None:
+        sys.exit(f"adopt-parts: {gdb_path()} is missing")
+    newest, built = src.stat().st_mtime, meta_p.stat().st_mtime
+    bad = sorted(p.name for p in PARTS.glob("w_*[0-9].npz") if not newest <= p.stat().st_mtime <= built)
+    if bad:
+        sys.exit(f"adopt-parts: {len(bad)} parts are older than the source or newer than {meta_p.name}, e.g. {bad[:3]}; "
+                 f"move {PARTS.parent} aside")
+    mp.write_text(json.dumps(key, indent=1))
+    log(f"adopted {PARTS}: {key['source']}")
+
+
 # ---------------------------------------------------------------- windows
 
 _CTX = {}
@@ -244,11 +307,11 @@ def process_window(win):
 
 
 def run_windows(workers):
+    key = check_parts()
     PARTS.mkdir(parents=True, exist_ok=True)
     mp = PARTS / "method.json"
-    if mp.exists() and json.loads(mp.read_text()) != method():
-        sys.exit(f"{PARTS} was built with another method; move it aside")
-    mp.write_text(json.dumps(method(), indent=1))
+    if not mp.exists():
+        mp.write_text(json.dumps(key, indent=1))
     wins = list(G.windows(WINDOW_M))
     land = _land()
     todo = [w for w in wins if not part_path(w[0], w[1]).exists()
@@ -266,21 +329,10 @@ def run_windows(workers):
 
 
 def _land():
-    with rasterio.open(OUT_DIR / "state.tif") as ds:
-        return ds.read(1) > 0
+    return RB.read_band("state", OUT_DIR) > 0
 
 
 # ---------------------------------------------------------------- assemble
-
-def write_tif(path, arr):
-    prof = dict(driver="GTiff", width=G.COLS, height=G.ROWS, count=1, dtype="uint8", nodata=0, crs=G.CRS,
-                transform=Affine.from_gdal(*G.transform()), compress="deflate", tiled=True,
-                blockxsize=G.BLOCK, blockysize=G.BLOCK)
-    tmp = path.with_suffix(".tmp.tif")
-    with rasterio.open(tmp, "w", **prof) as dst:
-        dst.write(arr, 1)
-    tmp.rename(path)
-
 
 def read_parts():
     """(panel_ge, sfha_ge, exact cells, features read) over the whole grid; a window with no part is all False."""
@@ -307,11 +359,12 @@ def read_parts():
 
 def assemble(t_windows=None):
     t0 = time.time()
+    check_parts()
     disk_guard.require_free(OUT_DIR, int(0.5 * 2**30))
     pan, sf, ex, ft = read_parts()
     land = _land()
     out = classify(pan, sf, land)
-    write_tif(OUT_DIR / "nfhl.tif", out)
+    RB.write_band("nfhl", out, OUT_DIR)
     hist = np.bincount(out.ravel(), minlength=4)
     n_land = int(land.sum())
     sfha_off_panel = int((land & sf & ~pan).sum())
@@ -325,11 +378,9 @@ def assemble(t_windows=None):
             "credit": "FEMA National Flood Hazard Layer",
             "licence": "US federal work; FEMA asks for acknowledgement of the NFHL as the source",
             "codes": CODES, "rule": RULE, "sfha_rule": SFHA_NOTE, "land_mask": "state.tif > 0", "method": method()}
-    man_p = NFHL_DIR / "nfhl_manifest.json"
-    if man_p.exists():
-        man = json.loads(man_p.read_text())
-        meta.update(edition_file=man["file"], last_modified=man["last_modified"], sha256=man["sha256"], size=man["size"],
-                    url=man["url"])
+    man = json.loads((NFHL_DIR / "nfhl_manifest.json").read_text())
+    meta.update(edition_file=man["file"], last_modified=man["last_modified"], sha256=man["sha256"], size=man["size"],
+                url=man["url"])
     stats_p = PARTS.parent / "inspect.json"
     if stats_p.exists():
         meta.update(json.loads(stats_p.read_text()))
@@ -375,11 +426,14 @@ def inspect_layers():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["inspect", "windows", "assemble", "all"])
+    ap.add_argument("step", choices=["inspect", "windows", "assemble", "adopt-parts", "all"])
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     t0 = time.time()
+    if a.step == "adopt-parts":
+        adopt_parts()
     if a.step in ("inspect", "all"):
+        check_parts()  # inspect.json goes into the metadata of these parts
         inspect_layers()
     t_w = None
     if a.step in ("windows", "all"):

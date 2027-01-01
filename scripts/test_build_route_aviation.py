@@ -4,11 +4,14 @@ Needs numpy/rasterio/shapely/pyproj (venv); skips under `python3 -S`. Acceptance
 `venv/bin/python -m unittest scripts/test_build_route_aviation.py -v`. Synthetic records and a flat synthetic DEM;
 no data/, no network. The expected codes are worked by hand in the comments of RunwayCodes.
 """
+import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
@@ -177,6 +180,81 @@ class NtadJoin(unittest.TestCase):
         used = sorted(x["SITE_NO"] for x in B.covered(f, e))
         # 1 and 2 by IAP, 5 public use, 6 DoD; 3 private without IAP and 4 closed are out
         self.assertEqual(used, ["1.", "2.", "5.", "6."])
+
+
+@unittest.skipUnless(HAVE, "needs numpy, rasterio, shapely, pyproj (venv)")
+class PartsSource(unittest.TestCase):
+    """The finished window parts belong to the NTAD files they were built from."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tmp = Path(d.name)
+        self.parts = self.tmp / "parts"
+        for p in (mock.patch.object(B, "PARTS", self.parts), mock.patch.object(B, "NTAD_DIR", self.tmp),
+                  mock.patch.object(B, "OUT_DIR", self.tmp), mock.patch.object(B, "log"),
+                  mock.patch.object(B.G, "windows", return_value=[]),
+                  mock.patch.object(B.multiprocessing, "get_context", mock.MagicMock())):
+            p.start()
+            self.addCleanup(p.stop)
+        self.fetch("a")
+
+    def fetch(self, cycle):
+        """The four files and their manifest, as `fetch_route_inputs.py ntad` leaves them; returns their hashes."""
+        sha = {}
+        for k in ("facilities", "runways", "runway_ends", "adds_airports"):
+            (self.tmp / f"{k}.jsonl").write_text(f"{k} {cycle}\n")
+            os.utime(self.tmp / f"{k}.jsonl", (1000, 1000))
+            sha[k] = hashlib.sha256(f"{k} {cycle}\n".encode()).hexdigest()
+        (self.tmp / "ntad_manifest.json").write_text(json.dumps({"layers": {k: {"sha256": h} for k, h in sha.items()}}))
+        return sha
+
+    def refused(self, text, step, *args):
+        with self.assertRaises(SystemExit) as e:
+            step(*args)
+        self.assertIn(text, str(e.exception.code))
+
+    def test_parts_of_another_cycle_are_refused(self):
+        B.run_windows(1)
+        B.run_windows(1)
+        self.fetch("b")
+        self.refused("another source", B.run_windows, 1)
+        self.refused("another source", B.assemble)
+
+    def test_a_file_that_differs_from_the_manifest_is_refused(self):
+        (self.tmp / "adds_airports.jsonl").write_text("edited\n")
+        self.refused("['adds_airports'] differ", B.run_windows, 1)
+
+    def test_a_missing_manifest_is_refused(self):
+        (self.tmp / "ntad_manifest.json").unlink()
+        self.refused("missing", B.run_windows, 1)
+
+    def test_parts_without_a_method_file_are_refused(self):
+        self.parts.mkdir()
+        (self.parts / "w_00000_00000.npz").touch()
+        self.refused("another source", B.run_windows, 1)
+
+    def test_adopt_parts(self):
+        sha = self.fetch("a")
+        os.utime(self.tmp / "runways.jsonl", (500, 500))
+        part, meta = self.parts / "w_00000_00000.npz", self.tmp / "aviation_meta.json"
+        self.parts.mkdir()
+        (self.parts / "method.json").write_text(json.dumps(B.method()))
+        part.touch()
+        for text, part_time, named in (("names another source", 2000, {**sha, "runways": "other"}),
+                                       ("older than the source", 999, sha),
+                                       ("newer than aviation_meta.json", 3001, sha)):
+            with self.subTest(text):
+                meta.write_text(json.dumps({"ntad_sha256": named}))
+                os.utime(meta, (3000, 3000))
+                os.utime(part, (part_time, part_time))
+                self.refused(text, B.adopt_parts)
+                self.refused("does not name its source", B.run_windows, 1)
+        os.utime(part, (2000, 2000))
+        with mock.patch.object(sys, "argv", ["build_route_aviation.py", "adopt-parts"]):
+            B.main()
+        B.run_windows(1)
+        self.refused("names a source already", B.adopt_parts)
 
 
 @unittest.skipUnless(HAVE, "needs numpy, rasterio, shapely, pyproj (venv)")

@@ -12,7 +12,8 @@ Per state: unzip into $STRUCTURES_DIR/_work/<ST>/, count, save the sparse counts
 _work/counts/<ST>.npz (a rerun skips states already counted), delete the unzipped gdb.
 Then sums the states, writes the band and prints the checks (total = sum of per-state residential
 counts; share of homes in NLCD 22-24 / pop-flag cells per state; cells with >= 1 home).
-Deps: scripts/route_grid.py; numpy, rasterio, pyogrio, pyproj, shapely (venv);
+Deps: scripts/route_grid.py, scripts/route_band.py (band write, checked read of state.tif);
+numpy, rasterio, pyogrio, pyproj, shapely (venv);
 data/build/route/250m/{state,landcover,flags}.tif.
 Usage: STRUCTURES_DIR=... venv/bin/python scripts/build_route_structures.py
 Run under systemd-run MemoryMax with TMPDIR/CPL_TMPDIR=tmp/build-tmp.
@@ -30,16 +31,15 @@ import pyogrio
 import rasterio
 import shapely
 from pyproj import Transformer
-from rasterio.transform import Affine
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data/build/route/250m"
 SRC = Path(os.environ.get("STRUCTURES_DIR") or ROOT / "data/raw/route/usa_structures")
 WORK = SRC / "_work"
-AFF = Affine.from_gdal(*G.transform())
 SHAPE = (G.ROWS, G.COLS)
 BATCH = 1_000_000
 CREDIT = "Oak Ridge National Laboratory (ORNL); Federal Emergency Management Agency (FEMA) Geospatial Response Office"
@@ -107,9 +107,7 @@ def count_state(st, z):
 def main():
     zips = json.loads((SRC / "structures_zips.json").read_text())
     assert len(zips) == 49, f"expected 48 states + DC, got {len(zips)}"
-    with rasterio.open(OUT / "state.tif") as r:
-        assert r.transform == AFF and (r.height, r.width) == SHAPE
-        state = r.read(1)
+    state = RB.read_band("state", OUT)
     cnt = np.zeros(G.ROWS * G.COLS, np.int32)
     per_state = {}
     for st in sorted(zips):
@@ -123,12 +121,8 @@ def main():
     off_land = int(cnt[~land].sum())
     band = np.where(land, G.BLDG_OFFSET + np.minimum(cnt, G.BLDG_CAP), 0).astype(np.uint8)
     assert not band[~land].any()
-    prof = dict(driver="GTiff", dtype="uint8", count=1, width=G.COLS, height=G.ROWS, crs=G.CRS,
-                transform=AFF, nodata=0, tiled=True, blockxsize=G.BLOCK, blockysize=G.BLOCK,
-                compress="deflate", predictor=2, BIGTIFF="IF_SAFER")
-    with rasterio.open(OUT / "bldg.tif", "w", **prof) as dst:
-        dst.write(band, 1)
-    log(f"wrote bldg.tif {(OUT / 'bldg.tif').stat().st_size / 1e6:.1f} MB")
+    path = RB.write_band("bldg", band, OUT)
+    log(f"wrote bldg.tif {path.stat().st_size / 1e6:.1f} MB")
 
     # checks against NLCD developed (22-24) and the pop flag (PD flags bit 5)
     with rasterio.open(OUT / "landcover.tif") as r:

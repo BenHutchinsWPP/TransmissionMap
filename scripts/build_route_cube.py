@@ -14,13 +14,15 @@ to data/build/route/fixtures/ for assets/route/cube.validate.test.ts. Cube and f
 are assembled in sibling staging directories and promoted together only on success;
 previous destinations remain as uniquely named backups. Explicit --output-dir and
 --fixtures-dir destinations allow parity checks before replacing an active cube.
-Deps: scripts/route_grid.py (grid, tiles, code tables); rasterio, numpy (venv).
+Deps: scripts/route_grid.py (grid, tiles, code tables); scripts/route_band.py (band file and metadata
+names); rasterio, numpy (venv).
 Run: venv/bin/python scripts/build_route_cube.py
 """
 import argparse, base64, hashlib, json, os, sys, tempfile, time, uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 from geo_common import sha256_file  # noqa: E402
 
@@ -32,10 +34,9 @@ MAX_BYTES = 100 * 1024 * 1024
 COG_OPTS = dict(COMPRESS="DEFLATE", PREDICTOR="NO", INTERLEAVE="PIXEL", BLOCKSIZE=G.BLOCK,
                 BIGTIFF="NO", OVERVIEWS="NONE")
 
-# source file per band, in band order: route_grid.PD_BANDS / OSM_BANDS name the bands; every
-# PD band's file is data/build/route/250m/<name>.tif, the OSM flags band is osmflags.tif
-PD_SRC = dict(G.PD_BANDS)
-OSM_SRC = {b: ("osmflags" if n == "flags" else n) for b, n in G.OSM_BANDS.items()}
+# band number -> source file stem in data/build/route/250m/ (route_band.py)
+PD_SRC = RB.PD_FILES
+OSM_SRC = RB.OSM_FILES
 
 
 MIRROR_ROOT = Path(os.environ.get("HIFLD_MIRROR") or ROOT / "data/raw/hifld-mirror").parent
@@ -64,7 +65,7 @@ def raster_runtime():
 
 
 def load_metadata():
-    names = ("bands", "flags", "slope", "restrict", "costbands", "bldg", "wetland", "buildings", "aviation", "nfhl")
+    names = RB.CUBE_METAS
     meta = {n: json.loads((SRC / f"{n}_meta.json").read_text()) for n in names}
     buildings = meta["buildings"]
     expected = {name: b for b, name in G.PD_BANDS.items() if name in ("built", "nonres", "bldgunk")}

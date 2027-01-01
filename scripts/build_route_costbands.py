@@ -11,7 +11,8 @@ landval: NASS Census of Agriculture 2022 county "AG LAND, INCL BUILDINGS - ASSET
 a withheld (D) county, or one absent from NASS (CT planning regions, VA independent cities, ...), takes its
 state's NASS value (state rows of the bulk file qs.census2022.txt.gz), else the median of the state's
 numeric counties. Encoded with route_grid.landval_encode. Polygons use the centre rule.
-Deps: scripts/route_grid.py; numpy, rasterio, geopandas, shapely.
+Deps: scripts/route_grid.py, scripts/route_band.py (band write and checked read); numpy, rasterio,
+geopandas, shapely.
 
 Usage: venv/bin/python scripts/build_route_costbands.py
 Run under systemd-run MemoryMax with TMPDIR/CPL_TMPDIR=tmp/build-tmp.
@@ -26,13 +27,13 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
-import rasterio
 import shapely
 from scipy.ndimage import distance_transform_edt
 from rasterio.features import rasterize
 from rasterio.transform import Affine
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,20 +53,12 @@ def log(*a):
 
 
 def write(name, arr):
-    assert arr.dtype == np.uint8 and arr.shape == SHAPE
-    prof = dict(driver="GTiff", dtype="uint8", count=1, width=G.COLS, height=G.ROWS, crs=G.CRS,
-                transform=AFF, nodata=0, tiled=True, blockxsize=G.BLOCK, blockysize=G.BLOCK,
-                compress="deflate", predictor=2, BIGTIFF="IF_SAFER")
-    with rasterio.open(OUT / f"{name}.tif", "w", **prof) as dst:
-        dst.write(arr, 1)
-    log(f"wrote {name}.tif {(OUT / f'{name}.tif').stat().st_size / 1e6:.1f} MB")
+    path = RB.write_band(name, arr, OUT)
+    log(f"wrote {name}.tif {path.stat().st_size / 1e6:.1f} MB")
 
 
 def verify(name):
-    with rasterio.open(OUT / f"{name}.tif") as r:
-        assert r.transform == AFF and (r.height, r.width) == SHAPE and r.crs.to_epsg() == 5070, name
-        assert r.dtypes[0] == "uint8" and r.nodata == 0, name
-        a = r.read(1)
+    a = RB.read_band(name, OUT)
     log(f"{name}: transform/shape/CRS/dtype/nodata == grid OK")
     return a
 
@@ -141,8 +134,7 @@ _st = None
 def _state():
     global _st
     if _st is None:
-        with rasterio.open(OUT / "state.tif") as r:
-            _st = r.read(1)
+        _st = RB.read_band("state", OUT)
     return _st
 
 

@@ -5,7 +5,8 @@ Role: writes data/build/route/250m/floodplain.tif (uint8 0/1, DEFLATE, 512 tiles
 floodplain_meta.json. A cell is 1 where >= 50 % of its valid 30 m source pixels are floodplain
 (GDAL `average` over 0/1 with NoData excluded, then >= 0.5); cells with no valid pixel are 0.
 build_route_restrict.py ORs the band into flags2 bit 2.
-Deps: scripts/route_grid.py (grid); gdalwarp CLI, numpy, rasterio (imported lazily).
+Deps: scripts/route_grid.py (grid), scripts/route_band.py (band write, checked read of state.tif);
+gdalwarp CLI, numpy, rasterio (imported lazily).
 Input: EPA EnviroAtlas Estimated floodplain CONUS (fetch_route_inputs.py step `flood`) under
 data/raw/route/floodplain/unzipped/.
 
@@ -21,6 +22,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,8 +83,7 @@ def main():
         flag = is_flood(frac).astype(np.uint8)
         del frac
 
-        with rasterio.open(ROOT / "data/build/route/250m/state.tif") as r:
-            land = r.read(1) > 0
+        land = RB.read_band("state", OUT) > 0
         n_land = int(land.sum())
         n_flood = int((flag.astype(bool) & land).sum())
         share = n_flood / n_land
@@ -101,12 +102,7 @@ def main():
             if got != want:
                 bad.append(name)
 
-        prof = dict(driver="GTiff", dtype="uint8", count=1, width=W, height=H, crs=G.CRS,
-                    transform=Affine.from_gdal(*G.transform()), nodata=0, tiled=True,
-                    blockxsize=G.BLOCK, blockysize=G.BLOCK, compress="deflate", predictor=2,
-                    BIGTIFF="IF_SAFER")
-        with rasterio.open(tmp_out, "w", **prof) as dst:
-            dst.write(flag, 1)
+        RB.write_staged("floodplain", flag, tmp_out)
         meta = {
             "built": date.today().isoformat(), "grid": G.grid_json(),
             "source": "EPA EnviroAtlas Estimated floodplain CONUS (Woznicki et al. 2019, Sci. Total Environ. 647:942-953, doi 10.1016/j.scitotenv.2018.07.353)",

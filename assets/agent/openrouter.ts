@@ -10,7 +10,9 @@
 //                              checks a key's balance against it, so a 402
 //                              that says what the key can afford is retried
 //                              once with 90% of that. Returns
-//                              {ok: true, message, cost} or {ok: false, code}.
+//                              {ok: true, message, cost, truncated?} (truncated
+//                              when the reply stopped at its token limit) or
+//                              {ok: false, code}.
 //         listToolModels()     GET /models once per session (~775 KB),
 //                              filtered to models that take `tools`, sorted
 //                              by price, `:free` variants last and marked;
@@ -60,7 +62,7 @@ export type ChatErrorCode =
   | 'bad-response'; // a 200 whose body is not a chat completion
 
 export type ChatOutcome =
-  | { ok: true; message: Extract<ChatMessage, { role: 'assistant' }>; cost: number }
+  | { ok: true; message: Extract<ChatMessage, { role: 'assistant' }>; cost: number; truncated?: true }
   | { ok: false; code: ChatErrorCode; status?: number };
 
 function statusCode(status: number): ChatErrorCode {
@@ -125,7 +127,7 @@ export async function chat(messages: ChatMessage[], tools: ToolSchema[], opts: C
   const res = r;
   if (!res.ok) return { ok: false, code: statusCode(res.status), status: res.status };
   let body: {
-    choices?: { message?: { content?: unknown; tool_calls?: unknown } }[];
+    choices?: { message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[];
     usage?: { cost?: unknown };
     error?: unknown;
   };
@@ -138,6 +140,7 @@ export async function chat(messages: ChatMessage[], tools: ToolSchema[], opts: C
   return {
     ok: true,
     cost,
+    ...(body.choices?.[0]?.finish_reason === 'length' && { truncated: true as const }),
     message: { role: 'assistant', content: typeof m.content === 'string' ? m.content : null, ...(calls.length && { tool_calls: calls }) },
   };
 }

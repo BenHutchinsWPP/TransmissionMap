@@ -19,15 +19,19 @@ whose centre it holds (centre rule, no all-touched). Pixels with no DEM are skip
 valid DEM pixel (and slope.tif 0) stays 0. Land = state.tif > 0, as build_route_slope.py assemble.
 Windows are 750 m-lattice aligned, so cell/pixel assignment needs no halo. Per-window parts go to
 data/build/route/250m/aviation_parts/ (skipped on rerun); `assemble` writes the tif + meta.
+The parts' method.json names the method and the SHA-256 of the four NTAD files (`parts_key`), which must equal the
+manifest's; parts of other files are refused. `adopt-parts` binds, once, parts whose method.json names no files.
 Deps: venv python with rasterio, numpy, shapely, pyproj; route_aviation.py, route_grid.py,
-build_route_slope.py (DEM cache paths, US-land mask), disk_guard.py.
+route_band.py (band write, checked read of state.tif), build_route_slope.py (DEM cache paths, US-land mask),
+disk_guard.py.
 Run: TMPDIR=<scratch dir on an external disk> CPL_TMPDIR=$TMPDIR \\
-       venv/bin/python scripts/build_route_aviation.py [windows|assemble|check|all] [--workers N]
+       venv/bin/python scripts/build_route_aviation.py [windows|assemble|adopt-parts|check|all] [--workers N]
 """
 import argparse, hashlib, json, multiprocessing, os, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 os.environ.setdefault("GDAL_CACHEMAX", "128")
@@ -58,6 +62,7 @@ MARGIN_M = 5.0               # datum margin, subtracted from AGL before binning
 REACH_M = 40000.0            # every surface lies within this of the facility point (checked at run time)
 BINS_AGL = (61.0, 46.0, 30.0)  # code 2 >= 61, 3 >= 46, 4 >= 30, 5 below
 METHOD_VERSION = "aviation-v2"
+NTAD_FILES = ("facilities", "runways", "runway_ends", "adds_airports")
 CODES = {"0": "nodata (outside CONUS land, or land without DEM)", "1": "evaluated: outside the notice extent, no surface below 61 m AGL",
          "2": "77.9(b) notice extent: lowest surface >= 61 m AGL, or none",
          "3": "lowest surface AGL [46, 61) m", "4": "lowest surface AGL [30, 46) m",
@@ -130,6 +135,60 @@ def covered(fac, e_by):
         if A.notice_basis(f, e_by.get(f["SITE_NO"], [])):
             out.append(f)
     return out
+
+
+# ---------------------------------------------------------------- the parts' source
+
+def source_files():
+    return [NTAD_DIR / f"{k}.jsonl" for k in NTAD_FILES]
+
+
+def source():
+    """{file stem: SHA-256} of the NTAD files on disk; stops when one is missing or differs from the manifest."""
+    man_p = NTAD_DIR / "ntad_manifest.json"
+    gone = [p.name for p in (man_p, *source_files()) if not p.exists()]
+    if gone:
+        sys.exit(f"{NTAD_DIR}: {gone} missing; run `fetch_route_inputs.py ntad`")
+    layers = json.loads(man_p.read_text())["layers"]
+    have = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files()}
+    bad = [k for k, h in have.items() if layers.get(k, {}).get("sha256") != h]
+    if bad:
+        sys.exit(f"{NTAD_DIR}: {bad} differ from {man_p.name}; run `fetch_route_inputs.py ntad`")
+    return have
+
+
+def parts_key():
+    return {**method(), "source": source()}
+
+
+def check_parts():
+    """parts_key(); stops when method.json holds another key, or is absent beside finished parts."""
+    mp, key = PARTS / "method.json", parts_key()
+    have = json.loads(mp.read_text()) if mp.exists() else None
+    if have == key or (have is None and not any(PARTS.glob("w_*[0-9].npz"))):
+        return key
+    if have == method():
+        sys.exit(f"{PARTS} does not name its source; run `adopt-parts` if nothing was fetched since it was built, else move it aside")
+    sys.exit(f"{PARTS} was built with another method or from another source; move it aside")
+
+
+def adopt_parts():
+    """Bind parts whose method.json names no source to the source on disk. The band's metadata must name that source,
+    and no part may be older than the source files or newer than the metadata."""
+    mp, meta_p = PARTS / "method.json", OUT_DIR / "aviation_meta.json"
+    if not mp.exists() or json.loads(mp.read_text()) != method():
+        sys.exit(f"adopt-parts: {mp} is absent, names a source already or holds another method")
+    key = parts_key()
+    meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
+    if meta.get("ntad_sha256") != key["source"]:
+        sys.exit(f"adopt-parts: {meta_p} is absent or names another source than the one on disk; move {PARTS} aside")
+    newest, built = max(p.stat().st_mtime for p in source_files()), meta_p.stat().st_mtime
+    bad = sorted(p.name for p in PARTS.glob("w_*[0-9].npz") if not newest <= p.stat().st_mtime <= built)
+    if bad:
+        sys.exit(f"adopt-parts: {len(bad)} parts are older than the source or newer than {meta_p.name}, e.g. {bad[:3]}; "
+                 f"move {PARTS} aside")
+    mp.write_text(json.dumps(key, indent=1))
+    log(f"adopted {PARTS}: {key['source']}")
 
 
 # ---------------------------------------------------------------- rasterising (pure given surfaces)
@@ -296,11 +355,11 @@ def process_window(win):
 
 
 def run_windows(workers):
+    key = check_parts()
     PARTS.mkdir(parents=True, exist_ok=True)
     mp = PARTS / "method.json"
-    if mp.exists() and json.loads(mp.read_text()) != method():
-        sys.exit(f"{PARTS} was built with another method; move it aside")
-    mp.write_text(json.dumps(method(), indent=1))
+    if not mp.exists():
+        mp.write_text(json.dumps(key, indent=1))
     wins = list(G.windows(WINDOW_M))
     todo = [w for w in wins if not part_path(w[0], w[1]).exists()]
     log(f"windows: {len(wins)} total, {len(todo)} to do, {workers} workers")
@@ -317,17 +376,8 @@ def run_windows(workers):
 
 # ---------------------------------------------------------------- assemble + checks
 
-def write_tif(path, arr):
-    prof = dict(driver="GTiff", width=G.COLS, height=G.ROWS, count=1, dtype="uint8", nodata=0, crs=S.DST_CRS,
-                transform=Affine.from_gdal(*G.transform()), compress="deflate", tiled=True,
-                blockxsize=G.BLOCK, blockysize=G.BLOCK)
-    tmp = path.with_suffix(".tmp.tif")
-    with rasterio.open(tmp, "w", **prof) as dst:
-        dst.write(arr, 1)
-    tmp.rename(path)
-
-
 def assemble():
+    check_parts()
     disk_guard.require_free(OUT_DIR, int(0.5 * 2**30))
     wins = list(G.windows(WINDOW_M))
     missing = [w for w in wins if not part_path(w[0], w[1]).exists()]
@@ -346,12 +396,11 @@ def assemble():
         over += int(z["over"])
         nfac_max = max(nfac_max, int(z["nfac"]))
         notes.update(json.loads(str(z["notes"])))
-    with rasterio.open(OUT_DIR / "state.tif") as ds:
-        land = ds.read(1) > 0
+    land = RB.read_band("state", OUT_DIR) > 0
     with rasterio.open(OUT_DIR / "slope.tif") as ds:
         slope_ok = ds.read(1) > 0
     out = finalize(code, valid, land, slope_ok)
-    write_tif(OUT_DIR / "aviation.tif", out)
+    RB.write_band("aviation", out, OUT_DIR)
     hist = np.bincount(out.ravel(), minlength=7)
     gaps = np.concatenate(gaps) if gaps else np.array([])
     log("class counts: " + ", ".join(f"{i}: {int(hist[i])}" for i in range(7)))
@@ -417,10 +466,12 @@ def check():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["windows", "assemble", "check", "all"])
+    ap.add_argument("step", choices=["windows", "assemble", "adopt-parts", "check", "all"])
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     t0 = time.time()
+    if a.step == "adopt-parts":
+        adopt_parts()
     if a.step in ("windows", "all"):
         disk_guard.require_free(OUT_DIR, int(0.5 * 2**30))
         run_windows(min(a.workers, 4))

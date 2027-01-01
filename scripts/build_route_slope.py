@@ -24,7 +24,8 @@ Method per window (route_grid.windows, 60 km, each with a 750 m halo):
      Horn slope at 250 m, interior kept.
 Per-window float results go to data/build/route/250m/slope_parts/ (skipped on rerun);
 `assemble` writes both tifs and runs the acceptance checks.
-Deps: venv python with rasterio + numpy; scripts/route_grid.py.
+Deps: venv python with rasterio + numpy; scripts/route_grid.py, scripts/route_band.py (band write,
+checked read of state.tif).
 Run: TMPDIR=tmp/build-tmp CPL_TMPDIR=tmp/build-tmp venv/bin/python scripts/build_route_slope.py
        [fetch|bench|windows|assemble|all] [--workers N]
 """
@@ -33,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 os.environ.setdefault("GDAL_CACHEMAX", "128")
@@ -368,16 +370,6 @@ def classify(a):
     return out
 
 
-def write_tif(path, arr):
-    prof = dict(driver="GTiff", width=G.COLS, height=G.ROWS, count=1, dtype="uint8", nodata=0,
-                crs=DST_CRS, transform=Affine.from_gdal(*G.transform()), compress="deflate",
-                tiled=True, blockxsize=G.BLOCK, blockysize=G.BLOCK)
-    tmp = path.with_suffix(".tmp.tif")
-    with rasterio.open(tmp, "w", **prof) as dst:
-        dst.write(arr, 1)
-    tmp.rename(path)
-
-
 def box_mean_bin(b, w, s, e, n):
     x0, y0, x1, y1 = transform_bounds("EPSG:4326", DST_CRS, w, s, e, n, densify_pts=21)
     c0, r0 = G.cell_of(x0, y1)
@@ -436,13 +428,12 @@ def assemble():
         if "mean" in z:
             mean[r:r + h, c:c + w] = z["mean"]
             coarse[r:r + h, c:c + w] = z["coarse"]
-    with rasterio.open(OUT_DIR / "state.tif") as r:
-        land = r.read(1) > 0
+    land = RB.read_band("state", OUT_DIR) > 0
     log(f"land mask (state.tif > 0): {land.sum()} cells")
-    for name, arr in (("slope.tif", mean), ("slope_coarse.tif", coarse)):
+    for band, arr in (("slope", mean), ("slope_coarse", coarse)):
         b = classify(arr)
         b[~land] = 0
-        write_tif(OUT_DIR / name, b)
+        name = RB.write_band(band, b, OUT_DIR).name
         hist = np.bincount(b.ravel(), minlength=9)
         log(f"{name}: land cells without slope {int((land & (b == 0)).sum())}, "
             f"slope cells off land {int((~land & (b > 0)).sum())}")

@@ -5,8 +5,8 @@ b6 whpclass, b8 state on the 250 m EPSG:5070 grid.
 Role: writes single-band uint8 GeoTIFFs (DEFLATE, 512 tiles, nodata 0) to
 data/build/route/250m/{landcover,protect,agency,wildfire,whpclass,state}.tif plus
 bands_meta.json (sources, licences, cnt_max, agency rule), then prints the acceptance checks.
-Deps: scripts/route_grid.py (grid transform, code tables); numpy, rasterio, fiona, geopandas
-(the repo venv). Inputs: NLCD 2025 (data/raw/route/nlcd), PAD-US gpkg and PoPWest rasters
+Deps: scripts/route_grid.py (grid transform, code tables), scripts/route_band.py (band write,
+checked read of state.tif); numpy, rasterio, fiona, geopandas (the repo venv). Inputs: NLCD 2025 (data/raw/route/nlcd), PAD-US gpkg and PoPWest rasters
 (data/build/route/inputs, data/raw/route/popwest), WHP 2023 (data/raw/wildfire_hazard),
 data/build/us_states.gpkg.
 
@@ -37,6 +37,7 @@ from rasterio.transform import Affine
 from rasterio.warp import reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,13 +68,8 @@ def log(*a):
 
 def write(name, arr):
     OUT.mkdir(parents=True, exist_ok=True)
-    assert arr.dtype == np.uint8 and arr.shape == SHAPE
-    prof = dict(driver="GTiff", dtype="uint8", count=1, width=G.COLS, height=G.ROWS,
-                crs=G.CRS, transform=AFF, nodata=0, tiled=True, blockxsize=G.BLOCK,
-                blockysize=G.BLOCK, compress="deflate", predictor=2, BIGTIFF="IF_SAFER")
-    with rasterio.open(OUT / f"{name}.tif", "w", **prof) as dst:
-        dst.write(arr, 1)
-    log(f"wrote {name}.tif {(OUT / f'{name}.tif').stat().st_size / 1e6:.1f} MB")
+    path = RB.write_band(name, arr, OUT)
+    log(f"wrote {name}.tif {path.stat().st_size / 1e6:.1f} MB")
 
 
 def warp(src_path, resampling, dtype, src_nodata=None, dst_nodata=None, fill=0):
@@ -490,7 +486,7 @@ def main():
         if "state" in names or not (OUT / "state.tif").exists():
             state = build_state()
         else:
-            state = rasterio.open(OUT / "state.tif").read(1)
+            state = RB.read_band("state", OUT)
     if "easement" in names and not {"protect", "agency"} & set(names):
         build_easement()
     if "preserve" in names and not {"protect", "agency"} & set(names):

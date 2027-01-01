@@ -5,7 +5,8 @@ on the 250 m EPSG:5070 grid.
 Role: writes uint8 GeoTIFFs (DEFLATE, 512 tiles, nodata 0) to data/build/route/250m/
 {flags,osmflags,maxkv}.tif plus flags_meta.json (per-bit source, licence, vintage), then prints
 the acceptance checks. OSM-derived bits live only in osmflags/maxkv (ODbL); flags.tif is PD + CC BY.
-Deps: scripts/route_grid.py (transform, shape, bit tables); numpy, rasterio, geopandas, pyogrio;
+Deps: scripts/route_grid.py (transform, shape, bit tables), scripts/route_band.py (band write,
+checked read of state.tif); numpy, rasterio, geopandas, pyogrio;
 the osmium CLI. Inputs: tribal_lands.gpkg (TIGER AIANNH), BIA LAR, PAD-US DOD
 (data/build/route/inputs), FAA airports/runways, crithab polygons + CRITHAB_LINE (_Archive zip), Section 368, the HIFLD mirror NID dams + FCC ASR towers, WorldPop 1 km counts,
 the North America PBF, transmission_lines_na.gpkg, transmission_hifld.gpkg, hifld_natgas_lines.gpkg,
@@ -42,6 +43,7 @@ from rasterio.warp import reproject, transform_bounds
 from rasterio.windows import from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_band as RB  # noqa: E402
 import route_grid as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,13 +81,8 @@ def log(*a):
 
 def write(name, arr):
     OUT.mkdir(parents=True, exist_ok=True)
-    assert arr.dtype == np.uint8 and arr.shape == SHAPE
-    prof = dict(driver="GTiff", dtype="uint8", count=1, width=G.COLS, height=G.ROWS, crs=G.CRS,
-                transform=AFF, nodata=0, tiled=True, blockxsize=G.BLOCK, blockysize=G.BLOCK,
-                compress="deflate", predictor=2, BIGTIFF="IF_SAFER")
-    with rasterio.open(OUT / f"{name}.tif", "w", **prof) as dst:
-        dst.write(arr, 1)
-    log(f"wrote {name}.tif {(OUT / f'{name}.tif').stat().st_size / 1e6:.1f} MB")
+    path = RB.write_band(name, arr, OUT)
+    log(f"wrote {name}.tif {path.stat().st_size / 1e6:.1f} MB")
 
 
 def read5070(path, layer=None, where=None, columns=None, bbox=CONUS_BBOX):
@@ -176,9 +173,7 @@ def structure_points():
     rows, cols = np.asarray(rows), np.asarray(cols)
     ingrid = (rows >= 0) & (rows < G.ROWS) & (cols >= 0) & (cols < G.COLS)
     keep = ingrid.copy()
-    sp = OUT / "state.tif"
-    with rasterio.open(sp) as r:  # a missing state.tif raises
-        land = r.read(1) > 0
+    land = RB.read_band("state", OUT) > 0
     keep[ingrid] = land[rows[ingrid], cols[ingrid]]
     counts.update(points=len(pts), kept=int(keep.sum()), dropped_off_grid=int((~ingrid).sum()),
                   dropped_off_land=int((ingrid & ~keep).sum()), land_mask_applied=True)
@@ -406,8 +401,7 @@ def build_osm():
 
 # ---------------------------------------------------------------- checks
 def checks(pd_counts, osm_bits, maxkv):
-    with rasterio.open(OUT / "state.tif") as r:
-        state = r.read(1)
+    state = RB.read_band("state", OUT)
     land = state > 0
     n = int(land.sum())
     log(f"CONUS land cells (state>0): {n}")
@@ -497,8 +491,7 @@ def build_adj():
         log(f"adj classes (bits 0-1, 4-6) byte-identical to previous adj.tif: {same}")
         assert same, "adj >= 230 kV or 100-229 kV class changed"
         del prev
-    with rasterio.open(OUT / "state.tif") as r:
-        land = r.read(1) > 0
+    land = RB.read_band("state", OUT) > 0
     nland = int(land.sum())
     shares, shares100, shares_kv = {}, {}, {}
     for c in range(4):
