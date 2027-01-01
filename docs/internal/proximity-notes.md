@@ -8,7 +8,9 @@ layout, tests, benchmarks and the checklist for changing the tool.
 - Entry points: Tools ▸ Proximity opens the drawer's **Proximity** tab through
 `assets/ui/proximity-open.ts`, which loads the lazy chunk `assets/ui/proximity/ui-proximity.ts`
 (the tab, its grids and the CSV downloads) and `assets/ui/proximity/proximity-map.ts` (the map
-layers). The pure core is `assets/proximity/`.
+layers). `assets/ui/proximity/prox-run.ts` holds one run: the points, the threshold, the groups and
+their order, the pairs, the pairs CSV being built and the marked rows; the tab passes it the two
+workers and draws its value. The pure core is `assets/proximity/`.
 
 Core contract: `assets/proximity/types.ts` (ProximityResult, PairsResult), `MAX_PAIRS` in `proximity.ts`, and
 `assets/proximity/proximity.ts` (`proximityGroups`, `proximityPairs`).
@@ -65,7 +67,8 @@ The unit tests run in `npm test` (`vitest.config.ts` includes `assets/**/*.test.
 - `assets/proximity/geodesic.test.ts`: holds the geodesic to GeographicLib's published
   vectors and to the sphere-ratio bounds.
 - `assets/proximity/bubbles.test.ts`, `pairs-open.test.ts`, `pairs-worker.test.ts`,
-  `assets/ui/proximity/ui-proximity.test.ts`, `assets/ui/proximity/proximity-map.test.ts`.
+  `assets/ui/proximity/ui-proximity.test.ts`, `assets/ui/proximity/proximity-map.test.ts`,
+  `assets/ui/proximity/prox-run.test.ts` (one run's sequences over fake workers, no DOM).
 
 Run them alone with:
 

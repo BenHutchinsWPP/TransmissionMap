@@ -3,7 +3,8 @@
 //       points, names its columns (user-data-csv.ts pickCsvPoints, with an optional ID
 //       column), sets a distance threshold (ft / mi / m / km, converted once to km,
 //       0.01–1,000 km) and sees which points lie within it of another, grouped
-//       transitively (proximity/proximity.ts). Two views over the same file:
+//       transitively (proximity/proximity.ts). prox-run.ts holds the run (points, groups, pairs,
+//       pairs CSV progress, marked rows); this file draws it. Two views over the same file:
 //         Groups  only points in a group, ordered by group, nearest distance, CSV row.
 //         Pairs   every pair within the threshold (proximity/pairs-open.ts worker, on
 //                 demand, with a progress line and Cancel; stops at MAX_PAIRS and says so).
@@ -31,7 +32,7 @@
 //   Seam for the map half: proxState(), onProxResult(cb), onProxRow(cb) (a row click: select), onProxFly(cb) (the row's ↗
 //   button: select, then zoom), focusPoint(i); the map half is proximity-map.ts (bubbles and points on the map,
 //   started on first open). A row click marks the row and outlines its point; only the ↗ button moves the camera.
-// Deps: utils/utils-dom.ts (h), drawer.ts (openPane, panel, drawerPadding; closing runs drop()), proximity-map.ts, proximity-rows.ts, proximity/proximity.ts, proximity/pairs-open.ts,
+// Deps: utils/utils-dom.ts (h), drawer.ts (openPane, panel, drawerPadding; closing runs drop()), prox-run.ts, proximity-map.ts, proximity-rows.ts, proximity/proximity.ts, proximity/pairs-open.ts,
 //       user-data/user-data-csv.ts (pickCsvPoints), user-data/user-data-export.ts (toCsv, downloadFile),
 //       proximity/csv-open.ts, proximity/sample-open.ts (workers), state.ts (map bounds), constants.ts (DATA),
 //       registry/sources.ts (HIFLD_CREDIT),
@@ -47,7 +48,8 @@ import { on } from '../../state-bus.js';
 import { openPane, panel, drawerPadding } from '../drawer.js';
 import { startProximityMap } from './proximity-map.js';
 import { rankOf, viewOrder, rangeTsvOf, numberFormat, type ProxCol, type Sort } from './proximity-rows.js';
-import { proximityGroups, MAX_PAIRS, type ProximityResult, type PairsResult } from '../../proximity/proximity.js';
+import { MAX_PAIRS, type ProximityResult, type PairsResult } from '../../proximity/proximity.js';
+import { createProxRun, type RunPoints } from './prox-run.js';
 import { runPairs, cancelPairs } from '../../proximity/pairs-open.js';
 import { runPairsCsv, cancelCsv } from '../../proximity/csv-open.js';
 import { CSV_CHUNK, MAX_CSV_BYTES, type PairsCsvInput } from '../../proximity/pairs-csv.js';
@@ -97,14 +99,7 @@ export function internIds(values: readonly string[]): Int32Array {
   return out;
 }
 
-/** Group > 0 points ordered by group, nearest distance, then CSV row. */
-export function groupOrder(r: ProximityResult, rowNo: Int32Array): Int32Array {
-  const idx: number[] = [];
-  for (let i = 0; i < r.group.length; i++) if (r.group[i] > 0) idx.push(i);
-  const near = (i: number) => Number.isNaN(r.nearestKm[i]) ? Infinity : r.nearestKm[i];
-  idx.sort((a, b) => r.group[a] - r.group[b] || near(a) - near(b) || rowNo[a] - rowNo[b]);
-  return Int32Array.from(idx);
-}
+export { groupOrder } from './prox-run.js';
 
 function uniqueNames(names: readonly string[]): string[] {
   const used = new Set<string>();
@@ -116,15 +111,11 @@ function uniqueNames(names: readonly string[]): string[] {
   });
 }
 
-interface Loaded {
+interface Loaded extends RunPoints {
   fileName: string;
   cols: { key: string; title: string }[];
   feats: GeoJSON.Feature<GeoJSON.Point>[];
-  lon: Float64Array;
-  lat: Float64Array;
-  rowNo: Int32Array;
   names: string[];
-  ids: Int32Array | null;
   idText: string[] | null;
   skipped: number;
   /** the HIFLD sample, not a file: named and credited by the tab */
@@ -173,20 +164,10 @@ interface Ui {
 
 let ui: Ui | null = null;
 let flyRow: (k: number) => void = () => {};
-let focusedPair = -1;
-let data: Loaded | null = null;
-let res: ProximityResult | null = null;
-let km: number | null = null;
+const run = createProxRun<Loaded>({ runPairs, cancelPairs, runPairsCsv, cancelCsv }, what => { if (what === 'run') render(); else renderStatus(); });
 let unit: Unit = 'ft';
-let order: Int32Array = new Int32Array(0);
 let view: 'groups' | 'pairs' = 'groups';
-let pairs: PairsResult | null = null;
-let pairState: 'idle' | 'running' | 'done' | 'failed' | 'cancelled' = 'idle';
-let found = 0;
-let pairSeq = 0;
-let running: Promise<PairsResult | null> | null = null;
 let msgKey: { key: string; params?: Record<string, string | number> } | null = null;
-let focused = -1;
 /** Sort and filters of each view; kept across a threshold or unit change, reset on a new file and on close. */
 interface ViewState { sort: Sort; filters: Map<string, string> }
 const fresh = (): Record<'groups' | 'pairs', ViewState> => ({ groups: { sort: null, filters: new Map() }, pairs: { sort: null, filters: new Map() } });
@@ -209,9 +190,6 @@ function flushPending() {
   pendingFilters.clear();
   if (ui) refreshView();
 }
-let dlBusy = false;
-let csvRows = -1;
-let csvTotal = 0;
 let sampleBusy = false;
 let sampleSeq = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -227,6 +205,7 @@ const distNum = (kmv: number) => Number.isNaN(kmv) ? '' : Math.round(kmv / UNIT_
 
 // ─── Seam for the map half ───────────────────────────────────────────────────
 export function proxState(): ProxState | null {
+  const { data, res, km } = run.now();
   return data && res && km !== null
     ? { lon: data.lon, lat: data.lat, km, unit, result: res, names: data.names, rowNo: Int32Array.from(data.rowNo, v => v + 1) }
     : null;
@@ -247,8 +226,8 @@ const notify = () => { const s = proxState(); for (const cb of [...resultCbs]) c
 
 /** Mark a point's row in the Groups view and bring it into view. */
 export function focusPoint(i: number): void {
-  const prev = focused;
-  focused = i;
+  const prev = run.now().focused;
+  run.mark(i);
   if (!ui) return;
   openPane('prox', drop);
   if (view !== 'groups') { setView('groups'); return; }
@@ -288,15 +267,10 @@ function drop() {
   clearTimeout(timer);
   dropPending();
   copyNote = null; vstate = fresh(); colsKey = null; rowsKey = ''; cols = []; shown = new Int32Array(0); viewBusy = false; pairBase = null; heads.clear();
-  pairSeq++;
+  run.close();
   sampleSeq++;
-  cancelPairs();
-  cancelCsv();
   cancelSample();
-  running = null;
-  data = null; res = null; km = null; pairs = null; pairState = 'idle'; msgKey = null; focused = -1; focusedPair = -1;
-  dlBusy = false; csvRows = -1; sampleBusy = false;
-  order = new Int32Array(0);
+  msgKey = null; sampleBusy = false;
   view = 'groups';
   seen?.disconnect();
   seen = null;
@@ -385,8 +359,7 @@ function build(): Ui {
   prog.append(progText);
   const cancel = button('td-btn px-cancel', prog, () => {
     sampleSeq++; sampleBusy = false; cancelSample();
-    cancelCsv(); csvRows = -1;
-    if (pairState === 'running') { pairSeq++; cancelPairs(); running = null; pairState = 'cancelled'; view = 'groups'; }
+    if (run.cancel()) view = 'groups';
     render();
   });
   const gridEl = h('div', 'px-grid');
@@ -395,15 +368,15 @@ function build(): Ui {
   const grid = new Tabulator(gridEl, {
     ...GRID_RANGE_DEFAULTS,
     height: '100%', layout: 'fitData', index: '_i',
-    rowFormatter: (row) => { const k = (row.getData() as { _i: number })._i; row.getElement().classList.toggle('px-focus', k === (view === 'groups' ? focused : focusedPair)); },
+    rowFormatter: (row) => { const k = (row.getData() as { _i: number })._i, n = run.now(); row.getElement().classList.toggle('px-focus', k === (view === 'groups' ? n.focused : n.focusedPair)); },
     columns: [], data: [],
   });
   const pick = (k: number): number | undefined => {
+    const { pairs, focused, focusedPair } = run.now();
     const p = view === 'groups' ? k : pairs?.a[k];
     if (p === undefined) return undefined;
-    const prev = view === 'groups' ? focused : focusedPair;
-    if (view === 'groups') focused = k; else { focusedPair = k; focused = p; }
-    markRows(grid, prev, k);
+    if (view === 'groups') run.mark(k); else run.mark(p, k);
+    markRows(grid, view === 'groups' ? focused : focusedPair, k);
     for (const cb of [...rowCbs]) cb(p);
     return p;
   };
@@ -472,13 +445,9 @@ async function load(file: File) {
 }
 
 function adopt(d: Loaded) {
-  cancelPairs();
-  cancelCsv();
-  pairSeq++;
-  running = null; pairs = null; pairState = 'idle'; focused = -1; focusedPair = -1;
+  sampleSeq++; sampleBusy = false; cancelSample();
   dropPending(); vstate = fresh();
-  data = d;
-  compute();
+  compute(d);
 }
 
 // ─── The sample: HIFLD substations in the view ───────────────────────────────
@@ -524,65 +493,28 @@ function schedule() {
   timer = setTimeout(compute, 250);
 }
 
-function compute() {
+/** A new run over `d`: the points just read, or the ones held (a threshold or unit change). */
+function compute(d: Loaded | null = run.now().data) {
   clearTimeout(timer);
-  if (!ui || !data) return;
-  pairSeq++;
-  cancelPairs();
-  cancelCsv();
-  running = null; pairs = null; pairState = 'idle'; focused = -1; focusedPair = -1;
-  const km1 = thresholdKm(Number(ui.th.value), unit);
-  if (km1 === null || ui.th.value.trim() === '') {
-    km = null; res = null; order = new Int32Array(0);
-    say('px.range');
-    render();
-    notify();
-    return;
-  }
-  km = km1;
-  say(null);
-  try {
-    res = proximityGroups(data.lon, data.lat, km, data.ids ? { ids: data.ids } : undefined);
-  } catch { res = null; say('px.range'); }
-  order = res ? groupOrder(res, data.rowNo) : new Int32Array(0);
-  if (view === 'pairs' && res) void ensurePairs();
+  if (!ui || !d) return;
+  run.start(d, ui.th.value.trim() === '' ? null : thresholdKm(Number(ui.th.value), unit));
+  say(run.now().res ? null : 'px.range');
+  if (view === 'pairs') run.findPairs();
   render();
   notify();
-}
-
-function ensurePairs(): Promise<PairsResult | null> {
-  if (!data || !res || km === null) return Promise.resolve(null);
-  if (pairs) return Promise.resolve(pairs);
-  if (running) return running;
-  const my = ++pairSeq;
-  pairState = 'running';
-  found = 0;
-  const p = runPairs(data.lon, data.lat, km, {
-    ...(data.ids ? { ids: data.ids } : {}), max: MAX_PAIRS,
-    onProgress: n => { if (my === pairSeq) { found = n; renderStatus(); } },
-  }).then(o => {
-    if (my !== pairSeq) return null;
-    running = null;
-    if (o.ok) { pairs = o.result; pairState = 'done'; } else pairState = o.reason === 'cancelled' ? 'cancelled' : 'failed';
-    render();
-    return pairs;
-  });
-  running = p;
-  render();
-  return p;
 }
 
 function setView(v: 'groups' | 'pairs') {
   flushPending();
   view = v;
-  if (v === 'pairs') void ensurePairs();
+  if (v === 'pairs') run.findPairs();
   render();
 }
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
 function render() {
   if (!ui) return;
-  const u = ui;
+  const u = ui, { data, res, csvBusy } = run.now();
   u.privacy.textContent = t('px.privacy');
   u.choose.textContent = t('px.choose');
   u.fileName.textContent = data?.sample ? t('px.sampleName') : data?.fileName ?? '';
@@ -602,7 +534,7 @@ function render() {
   u.dlGroups.setAttribute('aria-label', t('px.dlGroups').replace(/^↓\s*/, ''));
   u.dlPairs.setAttribute('aria-label', t('px.dlPairs').replace(/^↓\s*/, ''));
   u.dlGroups.disabled = !res;
-  u.dlPairs.disabled = !res || dlBusy;
+  u.dlPairs.disabled = !res || csvBusy;
   u.cancel.textContent = t('px.cancel');
   u.root.querySelector('.px-views')!.setAttribute('aria-label', t('px.viewAria'));
   u.legend.textContent = t('px.legend');
@@ -613,8 +545,9 @@ function render() {
 
 /** The sample's credit: its text and the HIFLD link, made from the registry's credit anchor as nodes (no HTML is set). */
 function renderCredit(u: Ui) {
-  u.credit.hidden = !data?.sample;
-  if (!data?.sample) { u.credit.replaceChildren(); return; }
+  const sample = !!run.now().data?.sample;
+  u.credit.hidden = !sample;
+  if (!sample) { u.credit.replaceChildren(); return; }
   const m = /href="(https:[^"]+)">([^<]+)</.exec(HIFLD_CREDIT);
   const a = m ? Object.assign(document.createElement('a'), { href: m[1], textContent: m[2], target: '_blank', rel: 'noopener noreferrer' }) : null;
   u.credit.replaceChildren(t('px.sampleCredit') + ' ', ...(a ? [a] : []), ' · DHS CISA');
@@ -622,7 +555,7 @@ function renderCredit(u: Ui) {
 
 function renderStatus() {
   if (!ui) return;
-  const u = ui;
+  const u = ui, { data, res, pairs, pairState, found, csv, csvBusy } = run.now();
   u.status.textContent = '';
   if (data && res) {
     const near = res.group.reduce((n, g) => n + (g > 0 ? 1 : 0), 0);
@@ -630,12 +563,11 @@ function renderStatus() {
       ? t('px.status', { points: fmt(data.feats.length), skipped: fmt(data.skipped + res.skipped), near: fmt(near), groups: fmt(res.groups) })
       : t('px.noGroups', { points: fmt(data.feats.length) });
   }
-  const csvRun = csvRows >= 0;
-  const showProg = sampleBusy || csvRun || (pairState === 'running' && (view === 'pairs' || dlBusy));
+  const showProg = sampleBusy || !!csv || (pairState === 'running' && (view === 'pairs' || csvBusy));
   u.prog.hidden = !showProg;
   u.progText.textContent = !showProg ? ''
     : sampleBusy ? t('px.sampleLoading')
-    : csvRun ? t('px.csvBuilding', { n: fmt(csvRows), total: fmt(csvTotal) })
+    : csv ? t('px.csvBuilding', { n: fmt(csv.rows), total: fmt(csv.total) })
     : t('px.pairsFinding', { n: fmt(found) });
   if (view === 'pairs' && pairState === 'failed') u.status.textContent += ` ${t('px.pairsFailed')}`;
   if (view === 'pairs' && pairs?.truncated && res) {
@@ -831,7 +763,10 @@ let colsGen = 0;
 let rowsKey = '';
 let gridSeq = 0;
 
-const baseRows = (): Int32Array => view === 'pairs' ? (pairBase ??= Int32Array.from({ length: pairs?.a.length ?? 0 }, (_, k) => k)) : order;
+const baseRows = (): Int32Array => {
+  const { pairs, order } = run.now();
+  return view === 'pairs' ? (pairBase ??= Int32Array.from({ length: pairs?.a.length ?? 0 }, (_, k) => k)) : order;
+};
 let pairBase: Int32Array | null = null;
 
 function refreshView() {
@@ -842,11 +777,12 @@ function refreshView() {
 function renderGrid() {
   if (!ui) return;
   const u = ui, g = u.grid, my = ++gridSeq;
-  const d = data, r = res, p = pairs;
+  const { data: d, res: r, pairs: p } = run.now();
   const showPairs = view === 'pairs';
   u.gridEl.hidden = !r || (showPairs && !p);
   void u.built.then(async () => {
-    if (ui !== u || data !== d || res !== r || pairs !== p || my !== gridSeq) return;
+    const n = run.now();
+    if (ui !== u || n.data !== d || n.res !== r || n.pairs !== p || my !== gridSeq) return;
     if (!d || !r || (showPairs && !p)) {
       if (colsKey) { heads.clear(); g.setColumns([]); }
       colsKey = null; rowsKey = ''; shown = new Int32Array(0); cols = []; viewBusy = false;
@@ -891,6 +827,7 @@ function renderGrid() {
 
 // ─── CSV downloads ───────────────────────────────────────────────────────────
 function stem(): string {
+  const { data } = run.now();
   const base = data?.sample ? 'hifld-substations-sample' : (data?.fileName ?? 'points').replace(/\.[^.]*$/, '');
   return base.replace(/[^\w.-]+/g, '_').slice(0, 60) || 'points';
 }
@@ -913,7 +850,7 @@ function csvParts(n: number, fields: string[], rowAt: (k: number) => Record<stri
 
 function groupsCsv(d: Loaded, r: ProximityResult): string[] {
   const fields = uniqueNames(['row', 'latitude', 'longitude', ...d.cols.map(c => c.title), 'group', 'group_size', `nearest_${unit}`]);
-  const nc = d.cols.length + 3;
+  const nc = d.cols.length + 3, { order } = run.now();
   return csvParts(order.length, fields, k => {
     const i = order[k];
     const rec: Record<string, unknown> = { [fields[0]]: d.rowNo[i] + 1, [fields[1]]: d.lat[i], [fields[2]]: d.lon[i] };
@@ -939,32 +876,19 @@ export function pairsCsvInput(d: Loaded, r: ProximityResult, p: PairsResult, u: 
 }
 
 async function downloadGroups() {
+  const { data, res } = run.now();
   if (!data || !res) return;
   downloadFile(new Blob(groupsCsv(data, res), { type: 'text/csv;charset=utf-8' }), `${stem()}-proximity-groups.csv`, 'text/csv');
 }
 
-/** One at a time (a second click while it runs is ignored); progress and Cancel from either view. */
+/** Progress and Cancel show in either view; a click while one is being built starts nothing. */
 async function downloadPairs() {
-  if (dlBusy || !data || !res) return;
-  const d = data, r = res, u = unit;
-  dlBusy = true;
+  const u = unit, name = `${stem()}-proximity-pairs.csv`;
+  const built = run.pairsCsv((d, r, p) => pairsCsvInput(d, r, p, u));
   render();
-  try {
-    const p = await ensurePairs();
-    if (!p || data !== d || res !== r) return;
-    csvRows = 0;
-    csvTotal = p.a.length;
-    renderStatus();
-    const o = await runPairsCsv(pairsCsvInput(d, r, p, u), {
-      limit: MAX_CSV_BYTES, onProgress: n => { if (data === d) { csvRows = n; renderStatus(); } },
-    });
-    if (data !== d || res !== r) return;
-    if (o.ok) { say(null); downloadFile(o.blob, `${stem()}-proximity-pairs.csv`, 'text/csv'); }
-    else if (o.reason === 'tooBig') say('px.csvTooBig', { mb: fmt(Math.round(o.bytes / 1048576)) });
-    else if (o.reason === 'failed') say('px.pairsFailed');
-  } finally {
-    dlBusy = false;
-    csvRows = -1;
-    render();
-  }
+  const o = await built;
+  if (!o) return;
+  if (o.ok) { say(null); downloadFile(o.blob, name, 'text/csv'); }
+  else if (o.reason === 'tooBig') say('px.csvTooBig', { mb: fmt(Math.round(o.bytes / 1048576)) });
+  else if (o.reason === 'failed') say('px.pairsFailed');
 }

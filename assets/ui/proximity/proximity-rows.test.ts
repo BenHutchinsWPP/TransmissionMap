@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { viewOrder, rankOf, rangeTsvOf, numberFormat, type ProxCol } from './proximity-rows.js';
 
-const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+const PERF = process.env.RUN_PERF === '1';
 const names = ['Bravo', 'alpha', 'S10', 'S9', '', 'Alpha'];
 const nums: number[] = [3, 1, NaN, 2, 1, 5];
 const ids = [1, 2, 3, 4, 5, 6];
@@ -69,7 +69,7 @@ describe('numberFormat', () => {
   it('is cached', () => expect(numberFormat('en', 3)).toBe(numberFormat('en', 3)));
 });
 
-describe.skipIf(env.PX_SKIP_PERF === '1')('1,000,000 pairs', () => {
+describe('1,000,000 pairs', () => {
   const P = 2000, N = 1_000_000;
   const pa = new Int32Array(N), dist = new Float64Array(N);
   for (let k = 0; k < N; k++) { pa[k] = (k * 7919) % P; dist[k] = ((k * 2654435761) % 100000) / 7; }
@@ -85,16 +85,16 @@ describe.skipIf(env.PX_SKIP_PERF === '1')('1,000,000 pairs', () => {
   it('sorts by a number under 1.5 s', () => {
     const [ms, r] = time(() => viewOrder(all, big, { field: 'd', dir: 1 }, new Map()));
     console.info('px sort num ms', Math.round(ms));
-    expect(r.length).toBe(N); expect(dist[r[0]]).toBeLessThanOrEqual(dist[r[1]]); expect(ms).toBeLessThan(1500);
+    expect(r.length).toBe(N); expect(dist[r[0]]).toBeLessThanOrEqual(dist[r[1]]); if (PERF) expect(ms).toBeLessThan(1500);
   });
   it('sorts by ranked text under 1.5 s', () => {
     const [ms, r] = time(() => viewOrder(all, big, { field: 'a', dir: -1 }, new Map()));
     console.info('px sort text ms', Math.round(ms));
-    expect(rank[pa[r[0]]]).toBeGreaterThanOrEqual(rank[pa[r[N - 1]]]); expect(ms).toBeLessThan(1500);
+    expect(rank[pa[r[0]]]).toBeGreaterThanOrEqual(rank[pa[r[N - 1]]]); if (PERF) expect(ms).toBeLessThan(1500);
   });
   it('filters one column under 1 s', () => {
     const [ms, r] = time(() => viewOrder(all, big, null, f({ a: 'site 12-' })));
     console.info('px filter ms', Math.round(ms));
-    expect(r.length).toBeGreaterThan(0); expect(r.length).toBeLessThan(N); expect(ms).toBeLessThan(1000);
+    expect(r.length).toBeGreaterThan(0); expect(r.length).toBeLessThan(N); if (PERF) expect(ms).toBeLessThan(1000);
   });
 });

@@ -6,7 +6,7 @@
 //       `limit` it returns { ok: false, bytes } and builds nothing more. Pure, so the CSV worker
 //       (csv-worker.ts) runs it off the main thread and a test runs it without one.
 //       The point arrays are read by index: a pair k is points a[k] and b[k].
-// Deps: utils/utils.ts (csvCell; no imports of its own). Used by csv-worker.ts and ui-proximity.ts (types, constants).
+// Deps: utils/utils.ts (csvCell; no imports of its own). Used by csv-worker.ts, ui-proximity.ts (types, constants) and ui/proximity/prox-run.ts (type, limit).
 
 import { csvCell } from '../utils/utils.js';
 

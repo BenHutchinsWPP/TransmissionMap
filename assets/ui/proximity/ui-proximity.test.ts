@@ -294,6 +294,26 @@ describe('pairs', () => {
     waiting[1]({ ok: true, result: { a: Int32Array.of(0), b: Int32Array.of(1), km: Float64Array.of(0.1), truncated: false } });
     await vi.waitFor(() => expect(bodyRows()).toHaveLength(1));
   });
+
+  it('a late pairs answer from before a threshold change is dropped in the Groups view', async () => {
+    const waiting: Array<(o: unknown) => void> = [];
+    mocks.runPairs.mockImplementation(() => new Promise(res => { waiting.push(res); }));
+    await openWith();
+    await vi.waitFor(() => expect(bodyRows()).toHaveLength(5));
+    pairsBtn().click();
+    expect(waiting).toHaveLength(1);
+    q('.px-views .px-view:first-child').click();
+    await setThreshold('6000', 'ft');
+    expect(waiting).toHaveLength(1);           // Groups asks for no pairs
+    waiting[0]({ ok: true, result: { a: Int32Array.of(0, 0, 0), b: Int32Array.of(1, 2, 3), km: Float64Array.of(1, 1, 1), truncated: false } });
+    await flush();
+    pairsBtn().click();
+    await flush();
+    expect(waiting).toHaveLength(2);           // the old answer was not kept
+    expect(bodyRows()).toHaveLength(0);
+    waiting[1]({ ok: true, result: { a: Int32Array.of(0), b: Int32Array.of(1), km: Float64Array.of(0.1), truncated: false } });
+    await vi.waitFor(() => expect(bodyRows()).toHaveLength(1));
+  });
 });
 
 describe('CSV downloads', () => {
@@ -528,6 +548,19 @@ describe('review fixes', () => {
       done(ok);
       await flush();
       expect(px.proxState()).toBeNull();
+    });
+
+    it('a file picked while the sample loads stays', async () => {
+      let done: (o: unknown) => void = () => {};
+      mocks.runSample.mockImplementation(() => new Promise(r => { done = r; }));
+      px.openProximity();
+      q<HTMLButtonElement>('.px-sample').click();
+      await openWith();
+      expect(q('.px-filename').textContent).toContain('sites.csv');
+      expect(q<HTMLButtonElement>('.px-sample').disabled).toBe(false);
+      done(ok);
+      await flush();
+      expect(q('.px-filename').textContent).toContain('sites.csv');
     });
 
     it('writes nothing to storage', async () => {
