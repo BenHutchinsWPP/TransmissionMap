@@ -3,7 +3,8 @@
 # (served as data.wpptx.org). Object keys are the repo-relative paths.
 #
 # What it uploads: the data/layers files `validate_build.py --list-expected`
-# names (what assets/constants.ts fetches), the data/releases/*.zip packs and the
+# names (what assets/constants.ts fetches from the data host; the live feeds, which
+# CI publishes to the live host, are left out), the data/releases/*.zip packs and the
 # data/analysis files its index.json names (index.json, columns/, each dataset
 # directory). Any other file under data/analysis aborts the run, listed.
 #

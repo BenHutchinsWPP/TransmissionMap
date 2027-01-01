@@ -5,6 +5,7 @@ once, from one merged and deduped input; its name matches what
 assets/constants.ts fetches; its columns match the tile manifest; and each
 re-tiled archive carries the zoom range the frontend expects.
 """
+import contextlib
 import gzip
 import json
 import os
@@ -34,6 +35,20 @@ from region_join import REGION_FIELDS
 
 MANIFEST = Path(__file__).resolve().parent / "tile_manifest.yaml"
 RETILE_BY_BASE = {s["base"]: s for s in RETILE}
+TILE_COMMANDS = MANIFEST.parent / "fixtures" / "tile_commands.json"
+
+
+def _options(cmd):
+    """A recorded command's options in sorted order, each flag with its value, without the paths."""
+    args = [a for a in cmd[1:] if not a.startswith("<") and a not in ("-o", "-t")]
+    options = []
+    for arg in args:
+        if arg.startswith("-") or not options:
+            options.append((arg,))
+        else:
+            options[-1] += (arg,)
+    # GDAL's GeoJSONSeq driver does not support RFC7946: the file is the same with or without it.
+    return sorted(o for o in options if o != ("-lco", "RFC7946=NO"))
 
 
 class TestGlobalTileConfig(unittest.TestCase):
@@ -157,17 +172,17 @@ class TestGlobalTileConfig(unittest.TestCase):
 
         def fake(cmd, desc, dry_run=False):
             calls.append(cmd)
+            Path(cmd[cmd.index("-o") + 1]).touch()
 
         with tempfile.TemporaryDirectory() as tmp, \
-             mock.patch.object(build_global_tiles, "run_cmd", fake), \
-             mock.patch.object(Path, "stat", return_value=mock.Mock(st_size=1)):
+             mock.patch.object(build_global_tiles, "run_cmd", fake):
             build_global_tiles.finish_transmission(Path(tmp) / "w.pmtiles", Path(tmp))
+            self.assertEqual(os.listdir(tmp), [f"{TRANSMISSION_BASE}.pmtiles"])
         [cmd] = calls
         self.assertEqual(cmd[0], "tile-join")
         self.assertIn("-pk", cmd)
         self.assertEqual(cmd[cmd.index("-x") + 1], "minz")
         self.assertEqual(cmd.count("-o"), 1)
-        self.assertTrue(cmd[cmd.index("-o") + 1].endswith(f"/{TRANSMISSION_BASE}.pmtiles"))
 
     def test_transmission_dry_run_logs_one_output(self):
         with self.assertLogs(build_global_tiles.log, level="INFO") as cm, \
@@ -217,6 +232,18 @@ class TestSelectParity(unittest.TestCase):
                 self.assertIn(base, manifest)
                 skip = set(REGION_FIELDS) | ({"minz"} if base == TRANSMISSION_BASE else set())
                 self.assertEqual(set(select) - skip, set(manifest[base] or []) - skip)
+
+    def test_one_region_and_the_world_tile_with_the_same_options(self):
+        # Catches a one-region map that shows other zooms, precision or thinning than
+        # the served one. test_osm_tile_recipe.py holds the recorded commands to the code.
+        builds = json.loads(TILE_COMMANDS.read_text(encoding="utf-8"))
+        for base in [*RETILE_BY_BASE, TRANSMISSION_BASE]:
+            one, world = ({tool: [_options(c) for c in builds[b][base] if c[0] == tool]
+                           for tool in ("ogr2ogr", "tippecanoe")} for b in ("one_region", "world"))
+            for tool, runs in (("ogr2ogr", len(REGION_CODES)), ("tippecanoe", 1)):
+                with self.subTest(base=base, tool=tool):
+                    self.assertEqual(len(one[tool]), 1)
+                    self.assertEqual(world[tool], one[tool] * runs)
 
 
 @unittest.skipUnless(shutil.which("ogr2ogr"), "ogr2ogr is not installed")
@@ -271,19 +298,29 @@ class TestKeepMergedTransmission(unittest.TestCase):
                 self.assertEqual(f.read(), seq.read_text())
             self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])
 
-    def _run(self, fn, *args):
+    def _run(self, fn, *args, fail=0):
+        """The steps `fn` takes, in order; tile tool number `fail` stops the build."""
         calls = []
+
+        def tool(cmd, _desc, dry_run=False):
+            calls.append(("tile",))
+            if calls.count(("tile",)) == fail:
+                raise SystemExit(1)
+            Path(cmd[cmd.index("-o") + 1]).touch()
+
+        def merge(_srcs, merged, *_):
+            merged.touch()
+            return 1, 1
+
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(build_global_tiles, "BUILD_DIR", Path(tmp)), \
                 mock.patch.object(build_global_tiles, "LAYERS_DIR", Path(tmp)), \
-                mock.patch.object(build_global_tiles, "_merge_deduped", return_value=(1, 1)), \
+                mock.patch.object(build_global_tiles, "_merge_deduped", merge), \
                 mock.patch.object(build_global_tiles, "keep_merged",
-                                  side_effect=lambda s, d: calls.append(("keep", Path(d)))), \
+                                  side_effect=lambda s, d: calls.append(("keep", Path(d), s.stat()))), \
                 mock.patch.object(build_global_tiles, "_tag_regions",
                                   side_effect=lambda *a: calls.append(("tag",))), \
-                mock.patch.object(build_global_tiles, "run_cmd",
-                                  side_effect=lambda *a, **k: calls.append(("tile",))
-                                  or (_ for _ in ()).throw(StopIteration)), \
+                mock.patch.object(build_global_tiles, "run_cmd", tool), \
                 mock.patch.object(build_global_tiles, "_report"):
             for code in REGION_CODES[:1]:
                 (Path(tmp) / f"transmission_lines_{code}.gpkg").touch()
@@ -291,25 +328,108 @@ class TestKeepMergedTransmission(unittest.TestCase):
                 for p in (build_global_tiles._retile_inputs(spec) if "src_stem" in spec
                           else [Path(tmp) / f"{spec['src']}_{REGION_CODES[0]}.gpkg"]):
                     p.touch()
-            with self.assertLogs("global_tiles", "INFO"), self.assertRaises(StopIteration):
+            with self.assertLogs("global_tiles", "INFO"), \
+                    self.assertRaises(SystemExit) if fail else contextlib.nullcontext():
                 fn(*args)
             return calls, Path(tmp)
 
-    def test_kept_after_tag_transmission(self):
-        calls, tmp = self._run(build_global_tiles.retile_transmission)
-        self.assertEqual(calls[1][1], build_global_tiles.TRANSMISSION_KEPT)
-        self.assertEqual([c[0] for c in calls], ["tag", "keep", "tile"])
+    def test_kept_after_the_tiles_transmission(self):
+        calls, _ = self._run(build_global_tiles.retile_transmission)
+        self.assertEqual([c[0] for c in calls], ["tag", "tile", "tile", "keep"])
+        self.assertEqual(calls[3][1], build_global_tiles.TRANSMISSION_KEPT)
 
-    def test_kept_after_tag_retile_and_polygons(self):
+    def test_kept_after_the_tiles_retile_and_polygons(self):
         for fn, spec in ((build_global_tiles.retile, RETILE[0]),
                          (build_global_tiles.tile_polygons, TILE_POLYGONS[0])):
             calls, tmp = self._run(fn, spec)
-            self.assertEqual([c[0] for c in calls], ["tag", "keep", "tile"], spec["base"])
-            self.assertEqual(calls[1][1], tmp / "world" / f"{spec['base']}.geojsonl.gz")
+            self.assertEqual([c[0] for c in calls], ["tag", "tile", "keep"], spec["base"])
+            self.assertEqual(calls[2][1], tmp / "world" / f"{spec['base']}.geojsonl.gz")
+
+    def test_a_failed_tile_step_leaves_the_kept_input(self):
+        for fail, fn, *args in ((1, build_global_tiles.retile_transmission),
+                                (2, build_global_tiles.retile_transmission),
+                                (1, build_global_tiles.retile, RETILE[0]),
+                                (1, build_global_tiles.tile_polygons, TILE_POLYGONS[0])):
+            with self.subTest(fn=fn.__name__, fail=fail):
+                calls, _ = self._run(fn, *args, fail=fail)
+                self.assertEqual([c[0] for c in calls], ["tag"] + ["tile"] * fail)
 
     def test_kept_file_is_under_data_build(self):
         self.assertEqual(build_global_tiles.TRANSMISSION_KEPT.relative_to(build_global_tiles.ROOT),
                          Path("data/build/world/transmission_world.geojsonl.gz"))
+
+
+class TestFinishedFilesOnly(unittest.TestCase):
+    """A world file is replaced only by a finished one: a build that stops
+    halfway leaves the file that was there."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.build, self.layers = Path(tmp.name) / "build", Path(tmp.name) / "layers"
+        self.build.mkdir()
+        self.layers.mkdir()
+        for name, value in (("BUILD_DIR", self.build), ("LAYERS_DIR", self.layers), ("keep_merged", mock.DEFAULT),
+                            ("_tag_regions", mock.DEFAULT), ("_merge_deduped", lambda *_: (1, 1))):
+            patch = mock.patch.object(build_global_tiles, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def check_archive(self, build, base):
+        out = self.layers / f"{base}.pmtiles"
+        for fail, content in ((True, "old"), (False, "new")):
+            def tool(cmd, _desc, dry_run=False):
+                Path(cmd[cmd.index("-o") + 1]).write_text("ne" if fail else "new")
+                if fail:
+                    raise SystemExit(1)
+
+            out.write_text("old")
+            with self.subTest(fail=fail), mock.patch.object(build_global_tiles, "run_cmd", tool), \
+                    self.assertLogs("global_tiles", "INFO"):
+                build_global_tiles.log.info("start")
+                if fail:
+                    with self.assertRaises(SystemExit):
+                        build()
+                else:
+                    build()
+                    self.assertEqual([p.name for p in self.layers.glob(f"{base}.*pmtiles")], [out.name])
+                self.assertEqual(out.read_text(), content)
+
+    def test_retile(self):
+        spec = next(s for s in RETILE if s["src_ext"] == ".gpkg")
+        with mock.patch.object(build_global_tiles, "_retile_inputs", return_value=[self.build]):
+            self.check_archive(lambda: build_global_tiles.retile(spec), spec["base"])
+
+    def test_tile_polygons(self):
+        spec = TILE_POLYGONS[0]
+        (self.build / f"{spec['src']}_na.gpkg").touch()
+        self.check_archive(lambda: build_global_tiles.tile_polygons(spec), spec["base"])
+
+    def test_finish_transmission(self):
+        self.check_archive(lambda: build_global_tiles.finish_transmission(self.build / "w.pmtiles", self.layers),
+                           TRANSMISSION_BASE)
+
+    def test_concat_geojson(self):
+        base = "osm_datacenters"
+        src, out = (self.layers / f"{base}{code}.geojson.gz" for code in ("_na", ""))
+        feature = {"type": "Feature", "properties": {"fid": 11}, "geometry": None}
+        for path, features in ((src, [feature]), (out, [])):
+            with gzip.open(path, "wt") as f:
+                json.dump({"type": "FeatureCollection", "features": features}, f)
+        old = out.read_bytes()
+
+        def half(_obj, f):
+            f.write('{"type"')
+            raise OSError("disk full")
+
+        with mock.patch("region_join.tag_features"), self.assertLogs("global_tiles", "INFO"):
+            with mock.patch.object(json, "dump", half), self.assertRaises(OSError):
+                build_global_tiles.concat_geojson(base)
+            self.assertEqual(out.read_bytes(), old)
+            build_global_tiles.concat_geojson(base)
+        with gzip.open(out, "rt") as f:
+            self.assertEqual(json.load(f)["features"], [feature])
+        self.assertEqual(sorted(p.name for p in self.layers.iterdir()), sorted([src.name, out.name]))
 
 
 class TestConcatDedupe(unittest.TestCase):
@@ -433,6 +553,86 @@ class TestStalenessCheck(unittest.TestCase):
         expected = set([s["base"] for s in RETILE] + [TRANSMISSION_BASE]
                        + [s["base"] for s in TILE_POLYGONS] + list(CONCAT_GEOJSON))
         self.assertEqual(covered, expected)
+
+
+class TestMissingContinent(unittest.TestCase):
+    """A world layer built without one continent's file would publish a map with that continent empty."""
+    GONE = "transmission_lines_eu.gpkg"
+    BUILDERS = ("retile", "retile_transmission", "tile_polygons", "concat_geojson")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.build, self.layers = Path(tmp.name) / "build", Path(tmp.name) / "layers"
+        self.built = []
+        for d in (self.build, self.layers):
+            d.mkdir()
+        for name, value in (("BUILD_DIR", self.build), ("LAYERS_DIR", self.layers),
+                            *((b, lambda *_, b=b: self.built.append(b)) for b in self.BUILDERS)):
+            patch = mock.patch.object(build_global_tiles, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch("toolchain.require_tippecanoe")
+        patch.start()
+        self.addCleanup(patch.stop)
+        # The file names process_continental_osm.py and the extracts write.
+        for c in REGION_CODES:
+            for name in ("substation_osm_{}.csv", "generator_osm_{}.csv", "pipeline_routes_{}.gpkg",
+                         "transmission_lines_{}.gpkg", "substation_polygons_{}.gpkg", "plant_polygons_{}.gpkg"):
+                self.write(self.build / name.format(c), 1_000_000)
+            for name in CONCAT_GEOJSON:
+                self.write(self.layers / f"{name}_{c}.geojson.gz", 1_000_000)
+
+    @staticmethod
+    def write(path, age):
+        path.write_bytes(b"x")
+        os.utime(path, (age, age))
+
+    def test_a_missing_file_stops_the_build_before_the_first_layer(self):
+        for gone in (self.build / self.GONE, self.layers / "osm_datacenters_an.geojson.gz"):
+            with self.subTest(gone.name):
+                gone.unlink()
+                with self.assertRaises(SystemExit) as stop:
+                    build_global_tiles.main([])
+                self.assertIn(gone.name, str(stop.exception.code))  # a text code exits 1 and is printed
+                self.assertEqual(self.built, [])
+                self.write(gone, 1_000_000)
+
+    def test_a_complete_set_builds_every_layer(self):
+        self.assertEqual(build_global_tiles.main([]), 0)
+        self.assertEqual(set(self.built), set(self.BUILDERS))
+
+    def test_only_asks_for_the_files_of_the_named_layers(self):
+        (self.build / self.GONE).unlink()
+        self.assertEqual(build_global_tiles.main(["--only", "osm_generators"]), 0)
+        self.assertEqual(self.built, ["retile"])
+        with self.assertRaises(SystemExit) as stop:
+            build_global_tiles.main(["--only", TRANSMISSION_BASE])
+        self.assertIn(self.GONE, str(stop.exception.code))
+        self.assertEqual(self.built, ["retile"])
+
+    def test_check_reports_a_missing_file(self):
+        for label, outs, _ in build_global_tiles._build_plan():
+            for out in outs:
+                self.write(out, 2_000_000)
+        self.assertEqual(build_global_tiles.main(["--check"]), 0)
+        (self.build / self.GONE).unlink()
+        with self.assertLogs("global_tiles", "WARNING") as logs:
+            self.assertEqual(build_global_tiles.main(["--check"]), 1)
+        self.assertIn(self.GONE, "\n".join(logs.output))
+
+    def test_a_listed_file_may_be_absent(self):
+        (self.build / self.GONE).unlink()
+        with mock.patch.object(build_global_tiles, "MAY_BE_ABSENT", frozenset({self.GONE})):
+            self.assertEqual(build_global_tiles.main([]), 0)
+        self.assertEqual(set(self.built), set(self.BUILDERS))
+
+    def test_dry_run_only_warns(self):
+        (self.build / self.GONE).unlink()
+        with self.assertLogs("global_tiles", "WARNING") as logs:
+            self.assertEqual(build_global_tiles.main(["--dry-run"]), 0)
+        self.assertIn(self.GONE, "\n".join(logs.output))
+        self.assertEqual(set(self.built), set(self.BUILDERS))
 
 
 class TestCapOutputMw(unittest.TestCase):

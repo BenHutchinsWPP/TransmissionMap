@@ -34,7 +34,7 @@ PBF_GLOB    := $(RAW_OSM)/*.osm.pbf
 HIFLD_DIR   := data/raw/hifld
 EIA_DIR     := data/raw/eia
 
-.PHONY: help install pipeline region-tags continental-osm continental-all global-tiles land regions natgas wind solar geo hydro-pts popden mines wildfire-dev nws-alerts-dev weather-live-dev outages-dev seismic boundaries fema-nri nws-zones boem-wind validate stable-ids route-cube route-structures route-buildings route-buildings-national route-wetland route-cube-assemble route-constraints line-parquet columns-parquet columns-check geometry-check region-domains eia930-bas test-pipeline admin-lines census-boundaries world-boundaries tiles releases data-manifest publish-r2 web clean clean-build distclean check
+.PHONY: help install pipeline region-tags continental-osm continental-all global-tiles land regions natgas wind solar geo hydro-pts popden mines wildfire-dev wildfire-samples wildfire-line-index fire-history nws-alerts-dev weather-live-dev outages-dev seismic boundaries fema-nri nws-zones boem-wind validate stable-ids route-cube route-structures route-buildings route-buildings-national route-wetland route-cube-assemble route-constraints line-parquet columns-parquet columns-check geometry-check region-domains eia930-bas test-pipeline admin-lines census-boundaries world-boundaries tiles releases data-manifest publish-r2 web clean clean-build distclean check
 
 help:
 	@echo "TransmissionMap targets:"
@@ -42,7 +42,7 @@ help:
 	@echo "  make pipeline    OSM PBF → SHP/CSV in $(BUILD)/"
 	@echo "  make continental-osm REGION=<region>  build all OSM layers for a continent (e.g. REGION=eu / REGION=oceania)"
 	@echo "  make continental-all build all OSM layers for all 8 continental extracts"
-	@echo "  make global-tiles    merge and dedupe the continental intermediates into one world tileset per layer (transmission is then cut into six voltage-class archives)"
+	@echo "  make global-tiles    merge and dedupe the continental intermediates into one world tileset per layer"
 	@echo "  make land        build PAD-US + Tribal land layers → $(BUILD)/{padus,tribal_lands}.gpkg (no OSM needed)"
 	@echo "  make regions     build NERC/BA/Retail region layers → $(BUILD)/ (manual parquet input)"
 	@echo "  make natgas      build HIFLD natural gas pipelines + points → $(BUILD)/ (manual parquet input)"
@@ -58,12 +58,15 @@ help:
 	@echo "  make fema-nri    fetch FEMA National Risk Index (counties) → data/layers/fema_nri.json (joined onto county_boundaries)"
 	@echo "  make nws-zones   build shared NWS zone PMTiles (public + fire weather zones) → data/layers/nws_zones.pmtiles"
 	@echo "  make boem-wind   build BOEM offshore wind leases → data/layers/boem_wind_leases.geojson.gz"
+	@echo "  make wildfire-samples  write the invented sample of every wildfire view → data/layers/ (development only; replaces real builds)"
+	@echo "  make wildfire-line-index  power lines the wildfire feed measures distances to → $(BUILD)/job/wildfire_lines_<YYYYMMDD>.json.gz (after global-tiles)"
+	@echo "  make fire-history  miles of US power line inside past fire perimeters; counts only, ARGS=\"-o OUT\" writes, --recent FILE... adds 2025-2026 (after global-tiles)"
 	@echo "  make admin-lines build Natural Earth border lines (weather overlay) → data/layers/admin_lines.geojson.gz"
 	@echo "  make census-boundaries build US states + ZCTA boundaries (Census) → $(BUILD)/{us_states,us_zcta}.gpkg"
 	@echo "  make world-boundaries  build countries + admin-1 boundaries (geoBoundaries CGAZ) → $(BUILD)/{countries,admin1_boundaries}.gpkg"
 	@echo "  make validate    sanity-check build inputs (rows/CRS) + data/layers outputs vs constants.ts + tile/release manifest agreement"
 	@echo "  make stable-ids  check every served layer's stable feature ids: 0 missing, 0 duplicate (ARGS=\"--only <id> --max-tiles N\"; ARGS=--lines checks data/analysis/; ARGS=--attrs holds tile attributes to the build input)"
-	@echo "  make route-cube  routing cube: bands, restrict, slope, flags, costbands, structures, wetland, observed buildings, then 17 pd / 3 osm bands (staged before activation; heavy; log in tmp/logs/route-cube.log)"
+	@echo "  make route-cube  routing cube: bands, restrict, slope, flags, costbands, structures, wetland, observed buildings, aviation, nfhl, then 19 pd / 3 osm bands (staged before activation; heavy; log in tmp/logs/route-cube.log)"
 	@echo "  make route-buildings  observed footprint bands from a completed regional cache; first run ARGS='--fetch --bbox WEST SOUTH EAST NORTH' (log in tmp/logs/route-buildings.log)"
 	@echo "  make route-buildings-national ARGS='--source-dir PATH --work-dir PATH'  observed footprint shares from all 49 CONUS state archives (log in tmp/logs/route-buildings-national.log)"
 	@echo "  make route-screening  national aviation observations for route reports: NTAD JSON into an immutable generation in the route cache (ARGS=\"--output-dir PATH\" for a trial, --link to point data/route/report/screening at it; log in tmp/logs/route-screening.log)"
@@ -155,29 +158,22 @@ pipeline:
 	@echo "=== 8/9  HIFLD transmission lines ==="
 	@$(PY) $(SCRIPTS)/extract_hifld_lines.py
 	@echo "=== 9/9  Land layers (Census TIGER Tribal + USGS PAD-US) ==="
-	@$(PY) $(SCRIPTS)/extract_tribal_lands.py || \
-	    echo "  [skip] tribal lands — place input at data/raw/aiannh/tl_2026_us_aiannh.zip (see script header)"
-	@$(PY) $(SCRIPTS)/extract_bia_tribal.py || \
-	    echo "  [skip] bia tribal lands — place input at data/raw/bia/bia_aian_national_lar.geojson (see script header)"
-	@$(PY) $(SCRIPTS)/extract_padus.py || \
-	    echo "  [skip] PAD-US — place input at data/raw/padus/PADUS4_1Geodatabase.gdb (see script header)"
-	@$(PY) $(SCRIPTS)/extract_crithab.py || \
-	    echo "  [skip] crithab — place input at data/raw/crithab/crithab_all_layers.zip (see script header)"
+	$(call with_input,extract_tribal_lands.py,tribal lands,data/raw/aiannh/tl_2026_us_aiannh.zip)
+	$(call with_input,extract_bia_tribal.py,bia tribal lands,data/raw/bia/bia_aian_national_lar.geojson)
+	$(call with_input,extract_padus.py,PAD-US,data/raw/padus/PADUS4_1Geodatabase.gdb)
+	$(call with_input,extract_crithab.py,crithab,$(CRITHAB_SHP))
 	@echo "=== Natural gas pipelines (HIFLD) ==="
-	@$(PY) $(SCRIPTS)/extract_hifld_natgas.py || \
-	    echo "  [skip] natgas — place parquet at data/raw/hifld/natgas/ (see script header)"
+	$(call with_input,extract_hifld_natgas.py,natgas,$(NATGAS_IN))
 	@echo "=== Petroleum pipelines (EIA) ==="
 	@$(PY) $(SCRIPTS)/extract_petroleum_pipelines.py || \
 	    echo "  [skip] petroleum pipelines — EIA download failed (see script header)"
 	@echo "=== Region boundaries (HIFLD) ==="
-	@$(PY) $(SCRIPTS)/extract_regions.py || \
-	    echo "  [skip] regions — place parquet at data/raw/hifld/regions/ (see script header)"
+	$(call with_input,extract_regions.py,regions,$(REGIONS_IN))
 	@echo "=== Balancing Authorities (EIA) ==="
 	@$(PY) $(SCRIPTS)/extract_eia_ba.py || \
 	    echo "  [skip] eia-ba — ArcGIS download failed (see script header)"
 	@echo "=== Planned transmission (Our Grid Future) ==="
-	@$(PY) $(SCRIPTS)/extract_ogf.py || \
-	    echo "  [skip] OGF — place ZIP at data/raw/ogf/OurGridFuture_PlannedTx_Detailed_08202026.zip (see script header)"
+	$(call with_input,extract_ogf.py,OGF,data/raw/ogf/OurGridFuture_PlannedTx_Detailed_08202026.zip $(BUILD)/nerc_regions.gpkg)
 	@echo "=== WestTEC 10-Year Horizon (West-Wide Transmission Study) ==="
 	@$(PY) $(SCRIPTS)/extract_westtec.py || \
 	    echo "  [skip] WestTEC — place ZIPs at data/raw/westtec/ (see script header)"
@@ -212,8 +208,7 @@ continental-all:
 
 # ── One world tileset per layer ────────────────────────────────────────────
 # Merges and dedupes the continental intermediates and tiles each layer once
-# into the planet-wide archives the map reads. Transmission is then cut into
-# six voltage-class archives.
+# into the planet-wide archives the map reads.
 # Download packs stay per-continent. See docs/hosting-plan.md.
 #   make global-tiles
 #   make global-tiles LAYER=osm_substations_points
@@ -223,18 +218,36 @@ global-tiles:
 # Helper: copy a GeoPackage from one stem to another.
 # Usage: $(call cp_shp,src_stem,dst_stem)
 define cp_shp
-@[ -f "$(BUILD)/$(1).gpkg" ] && cp "$(BUILD)/$(1).gpkg" "$(BUILD)/$(2).gpkg" \
-    && echo "  $(1).gpkg -> $(2).gpkg" || true
+@if [ -f "$(BUILD)/$(1).gpkg" ]; then cp "$(BUILD)/$(1).gpkg" "$(BUILD)/$(2).gpkg" \
+    && echo "  $(1).gpkg -> $(2).gpkg"; fi
 endef
+
+# Helper: run a script when every path it needs exists, else print a [skip] line.
+# A script that fails stops make.
+# Usage: $(call with_input,script.py,label,path path ...)
+define with_input
+@missing=; for f in $(3); do [ -e "$$f" ] || { missing=$$f; break; }; done; \
+if [ -n "$$missing" ]; then echo "  [skip] $(2) — input absent: $$missing (see script header)"; \
+else $(PY) $(SCRIPTS)/$(1); fi
+endef
+CRITHAB_SHP := data/raw/crithab/crithab_poly.shp
+NATGAS_IN := $(patsubst %,data/raw/hifld/natgas/%.parquet, \
+    natural-gas-interstate-and-intrastate-pipelines hydrocarbon-gas-liquid-pipelines \
+    liquified-natural-gas-lng-import-and-export-terminals natural-gas-trading-hubs \
+    strategic-petroleum-reserves natural-gas-underground-storage natural-gas-processing-plants \
+    pol-terminals above-ground-lng-storage-facilities peak-shaving-facilities \
+    border-crossings---natural-gas)
+REGIONS_IN := $(patsubst %,data/raw/hifld/regions/%.parquet, \
+    nerc-regions control-areas retail-service-territories)
 
 _rename:
 	$(call cp_shp,power_line_lines_processed,transmission_lines)
 	$(call cp_shp,pipeline_lines_processed,pipeline_routes)
 	@if [ -f $(BUILD)/pipeline_feature_points_processed.csv ]; then \
-	    cp $(BUILD)/pipeline_feature_points_processed.csv $(BUILD)/pipeline_points.csv; \
+	    cp $(BUILD)/pipeline_feature_points_processed.csv $(BUILD)/pipeline_points.csv && \
 	    echo "  pipeline_feature_points_processed.csv -> pipeline_points.csv"; \
 	elif [ -f $(BUILD)/pipeline_feature_points.csv ]; then \
-	    cp $(BUILD)/pipeline_feature_points.csv $(BUILD)/pipeline_points.csv; \
+	    cp $(BUILD)/pipeline_feature_points.csv $(BUILD)/pipeline_points.csv && \
 	    echo "  pipeline_feature_points.csv -> pipeline_points.csv"; \
 	fi
 
@@ -245,8 +258,7 @@ land:
 	@$(PY) $(SCRIPTS)/extract_tribal_lands.py
 	@$(PY) $(SCRIPTS)/extract_bia_tribal.py
 	@$(PY) $(SCRIPTS)/extract_padus.py
-	@$(PY) $(SCRIPTS)/extract_crithab.py || \
-	    echo "  [skip] crithab — place input at data/raw/crithab/crithab_all_layers.zip (see script header)"
+	$(call with_input,extract_crithab.py,crithab,$(CRITHAB_SHP))
 
 # ── Region boundary layers (NERC, Balancing Authorities, Retail Territories) ───
 # Inputs: data/raw/hifld/regions/*.parquet (download from SeerAI/HIFLD)
@@ -375,11 +387,30 @@ wildfire-dev:
 	@$(PY) $(SCRIPTS)/fetch_wildfire_live.py \
 		-o data/layers/wildfire_live.geojson.gz
 
+# ── Wildfire samples (local dev) ─────────────────────────────────────────────
+# Development only, run by a person. Writes the invented sample of every
+# wildfire view in scripts/fixtures/ to data/layers/, live times moved to now.
+# Overwrites real builds of the same names there, wildfire_live.geojson.gz
+# included; `make wildfire-dev` fetches the live feed again.
+wildfire-samples:
+	@$(PY) $(SCRIPTS)/wildfire_samples.py
+
+# ── Wildfire line index: an input of the feed job, not a map layer ───────────
+# Reads the merged world transmission input `make global-tiles` keeps. Stdlib only.
+wildfire-line-index:
+	@$(PY) $(SCRIPTS)/build_wildfire_line_index.py $(ARGS)
+
+# ── Fire history: line miles inside past fire perimeters ─────────────────────
+# Counts first; ARGS="-o data/layers/fire_history_lines.geojson.gz" writes, and --fires-out adds the fire outlines.
+# --recent FILE... in ARGS adds the preliminary fires of 2025 and 2026 from NIFC WFIGS perimeter files.
+fire-history:
+	@$(PY) $(SCRIPTS)/build_wildfire_history_lines.py $(ARGS)
+
 # ── Active NWS weather alerts live layer (local dev) ─────────────────────────
 # Fetches api.weather.gov active alerts, curates to an allowlisted set of
 # polygon-bearing events (see scripts/fetch_nws_alerts.py) →
 # data/layers/nws_alerts.geojson. Pass --input to the script directly for
-# offline use. In production this runs via .github/workflows/nws-alerts.yml.
+# offline use. In production this runs via .github/workflows/alerts-outages.yml.
 nws-alerts-dev:
 	@$(PY) $(SCRIPTS)/fetch_nws_alerts.py \
 		-o data/layers/nws_alerts.geojson
@@ -497,7 +528,7 @@ stable-ids:
 route-cube:
 	@if [ ! -d "$(VENV)" ]; then echo "ERROR: venv missing. Run 'make install' first."; exit 1; fi
 	@mkdir -p tmp/logs tmp/build-tmp
-	@systemd-run --user --scope -q -E TMPDIR=$(CURDIR)/tmp/build-tmp -E CPL_TMPDIR=$(CURDIR)/tmp/build-tmp -p MemoryMax=16G -p MemorySwapMax=0 sh -c '$(PY) $(SCRIPTS)/build_route_bands.py && $(PY) $(SCRIPTS)/build_route_flood.py && $(PY) $(SCRIPTS)/build_route_restrict.py && $(PY) $(SCRIPTS)/build_route_slope.py all && $(PY) $(SCRIPTS)/build_route_flags.py && $(PY) $(SCRIPTS)/build_route_costbands.py && $(PY) $(SCRIPTS)/build_route_structures.py && $(PY) $(SCRIPTS)/build_route_wetland.py && $(PY) $(SCRIPTS)/build_route_buildings_national.py --work-dir "$${STRUCTURES_DIR:-$(CURDIR)/data/raw/route/usa_structures}/_footprints" && $(PY) $(SCRIPTS)/build_route_cube.py' > tmp/logs/route-cube.log 2>&1; rc=$$?; head -20 tmp/logs/route-cube.log; echo ...; tail -20 tmp/logs/route-cube.log; exit $$rc
+	@systemd-run --user --scope -q -E TMPDIR=$(CURDIR)/tmp/build-tmp -E CPL_TMPDIR=$(CURDIR)/tmp/build-tmp -p MemoryMax=16G -p MemorySwapMax=0 $(PY) $(SCRIPTS)/route_band.py > tmp/logs/route-cube.log 2>&1; rc=$$?; head -20 tmp/logs/route-cube.log; echo ...; tail -20 tmp/logs/route-cube.log; exit $$rc
 
 route-buildings:
 	@mkdir -p tmp/logs tmp/build-tmp
@@ -562,7 +593,7 @@ test-pipeline:
 	@echo "with PyYAML (the manifest checks):"
 	@python3 -m unittest discover -s scripts -p "test_*.py"
 	@echo "with the venv (numpy/scipy/pandas pins):"
-	@if [ -x venv/bin/python ]; then venv/bin/python -m unittest scripts/test_dedup_points.py; fi
+	@if [ -x venv/bin/python ]; then venv/bin/python -m unittest scripts/test_dedup_points.py scripts/test_route_band.py scripts/test_wildfire_*.py; fi
 
 # ── Tiles: data/build/ → data/layers/ ──────────────────────────────────────
 tiles: validate

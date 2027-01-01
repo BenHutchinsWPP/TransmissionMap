@@ -1,4 +1,4 @@
-"""Tests for the `ntad` step of scripts/fetch_route_inputs.py (stdlib only; ntad_get is mocked, no network)."""
+"""Tests for the `ntad` step of scripts/fetch_route_inputs.py (stdlib only; arcgis_table.get is mocked, no network)."""
 
 import json
 import os
@@ -11,6 +11,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import arcgis_table as A  # noqa: E402
 import fetch_route_inputs as F  # noqa: E402
 
 URL = "http://fake/Layer/0"
@@ -42,8 +43,8 @@ def rows(n):
 
 class PagingTest(unittest.TestCase):
     def fetch(self, layer, d):
-        with mock.patch.object(F, "ntad_get", layer):
-            return F.ntad_fetch_layer(URL, Path(d) / "x.jsonl", False)
+        with mock.patch.object(A, "get", layer):
+            return A.Layer(URL).jsonl(Path(d) / "x.jsonl", geometry=False)
 
     def test_all_pages_and_string_ids(self):
         with tempfile.TemporaryDirectory() as d:
@@ -84,10 +85,10 @@ class HttpRetryTest(unittest.TestCase):
             calls.append(1)
             raise OSError("down")
 
-        with mock.patch("urllib.request.urlopen", boom), mock.patch.object(F, "NTAD_RETRY_SLEEP", 0):
-            with self.assertRaisesRegex(RuntimeError, "failed after 4 attempts"):
-                F.ntad_get(URL, f="json")
-        self.assertEqual(len(calls), F.NTAD_TRIES)
+        with mock.patch("urllib.request.urlopen", boom), mock.patch("time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, f"failed after {len(A.WAITS) + 1} attempts"):
+                A.get(URL, f="json")
+        self.assertEqual(len(calls), len(A.WAITS) + 1)
 
 
 class NflTest(unittest.TestCase):
@@ -124,7 +125,7 @@ class StepTest(unittest.TestCase):
             return fakes[next(k for k in fakes if k in url)](url, **q)
 
         env = {"NTAD_DIR": str(d)}
-        with mock.patch.object(F, "ntad_get", get), mock.patch.dict(os.environ, env), \
+        with mock.patch.object(A, "get", get), mock.patch.dict(os.environ, env), \
                 mock.patch.object(F, "log", lambda *a: None), \
                 mock.patch("disk_guard.require_free") as guard:
             F.ntad()

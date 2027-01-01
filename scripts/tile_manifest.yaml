@@ -46,6 +46,7 @@ layers:
   - id: osm_plants_points
     src: data/build/plant_osm.csv
     format: geojson
+    precision: 6
     id_field: fid
     select: [fid, name, source, output_mw, operator, start_date]
 
@@ -58,11 +59,13 @@ layers:
   - id: osm_substations_points
     src: data/build/substation_osm.csv
     format: pmtiles
+    precision: 6
     id_field: fid
     native_id: true
     select: [fid, name, nominal_kv, operator, sub_type]
-    min_zoom: 0
-    # z13 keeps every substation (nothing is dropped at any zoom).
+    # z4 up, as build_global_tiles.py: below that one tile holds most substations.
+    min_zoom: 4
+    # z13 keeps every substation (nothing is dropped from z4 up).
     max_zoom: 13
     flags: [-r1, --no-tile-size-limit, --no-feature-limit, --preserve-input-order]
 
@@ -77,18 +80,21 @@ layers:
   - id: osm_generators
     src: data/build/generator_osm.csv
     format: pmtiles
+    precision: 6
     id_field: fid
     native_id: true
     select: [fid, name, source, gen_method, gen_type, output_mw, operator]
     min_zoom: 7
-    # max_zoom 13 keeps every feature, none dropped.
+    # The archive ends at z13: no --extend-zooms-if-still-dropping, as
+    # build_global_tiles.py.
     max_zoom: 13
     max_tile_bytes: 2000000
-    flags: [--drop-densest-as-needed, --extend-zooms-if-still-dropping]
+    flags: [--drop-densest-as-needed]
 
   - id: osm_datacenters
     src: data/build/datacenter_osm.csv
     format: geojson
+    precision: 6
     id_field: fid
     select: [fid, name, operator, website, addr_city, addr_state, start_date, im3_sqft, im3_ref]
 
@@ -109,6 +115,7 @@ layers:
   - id: osm_pipelines_points
     src: data/build/pipeline_points.csv
     format: geojson
+    precision: 6
     id_field: fid
     where: "pipeline != 'valve'"
 
@@ -124,6 +131,7 @@ layers:
     # carries its id; mirrors build_global_tiles.py.
     max_zoom: 11
     simplification: 4
+    max_tile_bytes: 1000000
     flags: [--simplify-only-low-zooms, --drop-densest-as-needed, --coalesce-densest-as-needed]
 
   - id: hifld_natgas_points
@@ -321,6 +329,7 @@ layers:
     min_zoom: 2
     max_zoom: 12
     simplification: 5
+    max_tile_bytes: 1000000
     # One archive, osm_transmission_lines.pmtiles: build_tiles.py drops `minz`
     # from the finished tiles through build_global_tiles.py's
     # finish_transmission, the same step `make global-tiles` runs.
@@ -328,9 +337,8 @@ layers:
     flags:
       # Simplify the low zooms only, so maxzoom keeps every vertex the tile grid
       # can hold — one screen pixel of accuracy at z15, where a line meets a
-      # substation bus. Mirrors process_continental_osm.py.
+      # substation bus. Mirrors build_global_tiles.py.
       - --simplify-only-low-zooms
-      - --maximum-tile-bytes=1000000
       - -j
       - '{"*":["any",["<=","minz",2],["all",[">=","$zoom",3],["<=","minz",3]],["all",[">=","$zoom",4],["<=","minz",4]],["all",[">=","$zoom",5],["<=","minz",5]],["all",[">=","$zoom",6],["<=","minz",6]],["all",[">=","$zoom",7],["<=","minz",7]],[">=","$zoom",8]]}'
 
@@ -431,3 +439,20 @@ built_elsewhere:
   - id: nrel_hydrothermal_points  # scripts/build_hydrothermal_pts.sh (`make hydro-pts`)
     id_field: UID
     select: [UID, name, state, county, temp_c, min_depth_m, max_depth_m, heat_mwt, reference]
+  # Built by scripts/build_wildfire_board.py from the wildfire feed. The hand-written sample
+  # of invented fires, scripts/fixtures/wildfire_board.geojson, comes from
+  # `make wildfire-samples`.
+  - id: wildfire_board
+    id_field: fire_id
+    select: [fire_id, status, band, measured_from, nearest_mi, nearest_kv, acres, contained_pct, quiet, small, order, fire, owner, earlier_mi, earlier_utc, state, data_utc, near_key, countries, admin1, ba, nerc]
+  # Built by scripts/build_wildfire_ahead.py from the weather alert feed. The hand-written sample,
+  # scripts/fixtures/wildfire_ahead.geojson, comes from `make wildfire-samples`.
+  - id: wildfire_ahead
+    id_field: alert_id
+    select: [alert_id, product, office, starts_utc, ends_utc, issued_utc, mi_200, mi_500, ba_miles, states, ba, nerc]
+  # Built by scripts/build_wildfire_history_lines.py (`make fire-history`). Its region fields (states, counties, ba,
+  # nerc) are written by the script's tag_features call. The hand-written sample is
+  # scripts/fixtures/fire_history_sample.geojson. `source` is "MTBS" or, for the fires `--recent` adds, "NIFC".
+  - id: fire_history_lines
+    id_field: id
+    select: [id, line_id, line, nominal_kv, operator, year, fire, fire_id, fire_acres, source, miles, miles_inside, spans, lines_date]

@@ -4,6 +4,17 @@ Map of this folder; each file's header comment is the source of truth.
 
 - `scripts/tile_inputs.py` — the rows tippecanoe read for a layer (kept world file or manifest `src`); shared by `stable_ids.py` and the columns builder
 - `scripts/build_columns_parquet.py` — `make columns-parquet`: one attribute-only Parquet per tiled dataset in `data/analysis/columns/`, listed in `index.json` `columns` (dev-only; `docs/pipeline.md` § *Columns files*)
+- `scripts/wildfire_snapshot.py FEED… -o DIR` — a dated, gzipped copy of the fire facts of the wildfire or alert feed file, by allow-list (`docs/layers/nws-alerts.md` § Fire alert snapshots)
+- `scripts/wildfire_fires.py` — one entry per fire from the wildfire feed's perimeter and incident records (`assemble`, `record_key`), and `write_fixed_gz`, gzipped JSON with the same bytes for the same content; imported by the wildfire jobs
+- `scripts/wildfire_change.py` — which fires are new or gone since the last mark, 06:00 or 18:00 Pacific (`mark_time`, `mark_file`, `presence`), from the snapshots of `wildfire_snapshot.py`; for the wildfire board
+- `scripts/wildfire_near_fields.py` — the nearest power line of every fire record (`add_near`), from the distances `scripts/wildfire_near.py` measures (shapely); imported by the wildfire feed (`docs/layers/wildfire-live.md` § Nearest power line)
+- `scripts/build_wildfire_board.py --feed F -o OUT [--index I [--snapshots DIR]]` — the wildfire board, one table row per fire within 30 mi of a mapped line, from the wildfire feed file's near fields; with the line index, a count of satellite heat with no fire report; with the snapshots too, each fire's change since the last mark (development draft; `docs/layers/wildfire-board.md`)
+- `scripts/wildfire_heat.py` — the places of satellite heat beside a mapped line that no listed fire explains (`heat_places`), with distances to lines from `scripts/wildfire_near.py`; imported by the wildfire board
+- `scripts/wildfire_samples.py [--out DIR]` — `make wildfire-samples`: the invented sample of every wildfire view from `scripts/fixtures/`, live times moved to now, for a dev server
+- `scripts/build_wildfire_line_index.py` — `make wildfire-line-index`: North American overhead lines of 100 kV and up and of unknown voltage, thinned to 50 m, for the wildfire feed's distances (a job input, not a map layer)
+- `scripts/build_wildfire_zone_miles.py --index I [--zones Z] -o OUT` — miles of mapped line of 200 and 500 kV and up in each NWS forecast and fire weather zone, with balancing areas, NERC regions and outline (shapely; a job input, not a map layer)
+- `scripts/build_wildfire_ahead.py --feed F --zone-miles T -o OUT` — the Near-term view's file, one feature per Red Flag Warning or Fire Weather Watch, with the miles of mapped line in its zones from the zone table (development draft; `docs/layers/wildfire-ahead.md`)
+- `scripts/build_wildfire_history_lines.py [-o OUT]` — `make fire-history`: how many miles of each mapped US line of 100 kV and up lie inside each recorded MTBS fire perimeter (with `--recent FILE...`, also the NIFC WFIGS perimeters of 2025 and 2026), one feature per line, fire and state (shapely, pyproj; development draft)
 - `scripts/check_columns_parquet.py` — `make columns-check`: holds each file to its archive's max-zoom tiles; `--emit-reference DIR`, `--mutate`
 - `scripts/check_geometry_parquet.py` — `make geometry-check`: holds the geometry files to the kept build input and the served tiles; `--only`, `--mutate`
 - `scripts/build_global_tiles.py` — builds one planet-wide artifact per layer (what
@@ -19,7 +30,11 @@ Map of this folder; each file's header comment is the source of truth.
   (live feeds), `build_*.{sh,py}` (rasters/tiles/releases), `osm_common.py`
   (incl. `dedup_points`, the node-vs-polygon dedup of the plant, generator and
   data center extracts) + `geo_common.py` (incl. `sha256_file`) shared
+- `scripts/arcgis_table.py` — one ArcGIS layer read whole or a `RuntimeError` (paging, retry, count and id checks, `.part` file): rows, GeoJSON or resumable JSONL; used by `fetch_route_inputs.py`, `extract_eia_ba.py` and `extract_fema_nri.py`
 - `scripts/build_region_domains.py` — `make region-domains`; re-run after a boundary refresh and commit its output
+- `scripts/build_wecc_zone_shapes.py` — the shapes of the Grid Operations region shading: the EIA BA layer's
+  polygons joined by WECC region, with Mexico cut at the Baja California admin-1 line:
+  `venv/bin/python scripts/build_wecc_zone_shapes.py`; commit its output
 - `scripts/stable_ids.py` — `make stable-ids`: decodes each served archive at its max zoom and
   fails on a missing or duplicate stable id; ids are built in the extracts (`docs/pipeline.md` § *Stable ids*)
 - `scripts/region_join.py` — region tags (`|TX|NM|`, `|none|`): which states, counties,
@@ -30,6 +45,7 @@ Map of this folder; each file's header comment is the source of truth.
   committed admin-1 short codes; never renumber (links filter on them)
 - `scripts/build_route_constraints.py` — `make route-constraints`: the Routing constraints layer's tiles, one paletted PNG PMTiles per concern from the cube's `pd_` files (and `osm_` files for the OpenStreetMap entries, credited ODbL), into `data/route/constraints/` (never under `data/layers/`; published by `publish_r2.sh --only route`); rules and colours from `scripts/route_constraints.json`
 - `scripts/route_grid.py` — the routing cube's grid and every band code table;
+  `scripts/route_band.py` the table of band builders, the one band writer and checked reader, and the chain `make route-cube` runs (`--print` lists it);
   `scripts/fetch_route_inputs.py` its raw inputs; `scripts/build_route_{bands,restrict,slope,flags,costbands,structures}.py`
   build the 250 m bands and `scripts/build_route_cube.py` stacks them into `data/route/250m/` (`make route-cube`,
   `make route-cube-assemble`); `scripts/build_route_report_data.py` the crossing-report GeoParquet
@@ -62,6 +78,9 @@ Map of this folder; each file's header comment is the source of truth.
 - `make columns-parquet` — columns files for the tiled datasets into `data/analysis/columns/` (`ARGS="--only <ds>"`; capped at 14 GB, log in `tmp/logs/columns-parquet.log`); run after the tiles
 - `make columns-check` — hold the columns files to the tiles (`ARGS="--emit-reference DIR"` or `"--only <ds> --mutate"`; log in `tmp/logs/columns-check.log`)
 - `make geometry-check` — hold the geometry files to the kept input and the tiles (`ARGS="--only <ds>"` or `"--mutate"`; log in `tmp/logs/geometry-check.log`)
+- `make wildfire-samples` — the invented wildfire samples into `data/layers/`, over real builds of the same names, `wildfire_live.geojson.gz` included
+- `make wildfire-line-index` — the wildfire feed's line index into `data/build/job/wildfire_lines_<YYYYMMDD>.json.gz`; prints rows, size, `error_m` and overhead miles by state; run after `make global-tiles` rebuilds transmission
+- `make fire-history` — count line miles inside past fire perimeters; `ARGS="-o data/layers/fire_history_lines.geojson.gz"` writes the file, within the script's row and size limits; `--recent FILE...` adds 2025 and 2026 from NIFC WFIGS; run after `make global-tiles` rebuilds transmission
 - `make stable-ids` — check every served layer's stable feature ids: 0 missing, 0 duplicate (`ARGS="--only <id> --max-tiles N"`); run after a tile or extract rebuild
 - `make data-manifest` — build per-layer provenance → `data/layers/manifest.json` (Data Credits dialog); runs cleanly with no `data/` present, emitting null facts rather than failing
 

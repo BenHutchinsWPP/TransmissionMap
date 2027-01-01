@@ -7,6 +7,10 @@ extracts in .osm.pbf format. This script downloads, verifies md5 checksums, and
 optionally filters energy infrastructure tags using osmium-tool into compact
 regional .osm.pbf files.
 
+Both steps write to a `.part` file and rename it when it is complete, so a file
+under its .osm.pbf name is a finished one. A download that cannot finish exits 1;
+the next run starts it again from zero.
+
 Regions supported:
   - north-america      (https://download.geofabrik.de/north-america-latest.osm.pbf)
   - europe             (https://download.geofabrik.de/europe-latest.osm.pbf)
@@ -145,33 +149,16 @@ def fetch_md5(md5_url: str) -> Optional[str]:
         return None
 
 
-def get_remote_file_size(url: str) -> int:
-    try:
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "TransmissionMap/1.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return int(resp.headers.get("Content-Length", 0))
-    except Exception:
-        return 0
-
-
 def download_file(url: str, dest_path: str, max_retries: int = 50, dry_run: bool = False):
     if dry_run:
         log.info(f"[dry-run] Would download {url} -> {dest_path}")
         return
 
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-    expected_size = get_remote_file_size(url)
-
-    if os.path.exists(dest_path):
-        current_size = os.path.getsize(dest_path)
-        if expected_size > 0 and current_size == expected_size:
-            log.info(f"File already fully downloaded ({current_size / (1024*1024*1024):.2f} GB): {dest_path}")
-            return
-        elif expected_size > 0 and current_size > expected_size:
-            log.warning(f"Local file larger than expected ({current_size} > {expected_size}); redownloading...")
-            os.remove(dest_path)
-        elif current_size > 0:
-            log.info(f"Resuming download of {dest_path} ({current_size / (1024*1024*1024):.2f} GB / {expected_size / (1024*1024*1024):.2f} GB)...")
+    # Retries resume this file; an earlier run's may be of another day's extract.
+    temp_path = dest_path + ".part"
+    if os.path.exists(temp_path):
+        os.remove(temp_path)
 
     log.info(f"Downloading {url} -> {dest_path}")
 
@@ -179,11 +166,11 @@ def download_file(url: str, dest_path: str, max_retries: int = 50, dry_run: bool
     if shutil.which("curl"):
         for attempt in range(1, max_retries + 1):
             cmd = [
-                "curl", "-L", "-C", "-",
+                "curl", "--fail", "-L", "-C", "-",
                 "--retry", "5",
                 "--retry-delay", "5",
                 "-A", "TransmissionMap/1.0 (local data pipeline)",
-                "-o", dest_path,
+                "-o", temp_path,
                 url,
             ]
             res = subprocess.run(cmd)
@@ -192,8 +179,10 @@ def download_file(url: str, dest_path: str, max_retries: int = 50, dry_run: bool
             # Common curl transient error codes: 18 (partial file), 28 (timeout), 56 (recv error)
             log.warning(f"curl exited with code {res.returncode} (attempt {attempt}/{max_retries}); resuming in 5s...")
             time.sleep(5)
+        else:
+            log.error(f"Download of {url} did not finish in {max_retries} attempts")
+            sys.exit(1)
     else:
-        temp_path = dest_path + ".part"
         req = urllib.request.Request(url, headers={"User-Agent": "TransmissionMap/1.0 (local data pipeline)"})
         with urllib.request.urlopen(req) as resp, open(temp_path, "wb") as out:
             total_size = int(resp.headers.get("Content-Length", 0))
@@ -211,8 +200,11 @@ def download_file(url: str, dest_path: str, max_retries: int = 50, dry_run: bool
                     mb_tot = total_size / (1024 * 1024)
                     print(f"\r  {mb_down:.1f}/{mb_tot:.1f} MB ({percent:.1f}%)", end="", flush=True)
         print()
-        os.rename(temp_path, dest_path)
+        if total_size > 0 and downloaded != total_size:
+            log.error(f"Download of {url} ended at {downloaded} of {total_size} bytes")
+            sys.exit(1)
 
+    os.replace(temp_path, dest_path)
     log.info(f"Saved {dest_path}")
 
 
@@ -229,14 +221,17 @@ def filter_energy_tags(input_pbf: str, output_pbf: str, dry_run: bool = False, f
         log.info(f"Filtered extract already exists: {output_pbf}")
         return
 
+    temp_path = output_pbf + ".part"
     cmd = [
         "osmium", "tags-filter", input_pbf,
         *ENERGY_TAG_EXPRESSIONS,
-        "-o", output_pbf,
+        "-o", temp_path,
+        "-f", "pbf",
         "--overwrite",
     ]
     log.info(f"Filtering energy infrastructure tags: {' '.join(cmd)}")
     subprocess.run(cmd, check=True)
+    os.replace(temp_path, output_pbf)
     log.info(f"Created filtered extract: {output_pbf}")
 
 

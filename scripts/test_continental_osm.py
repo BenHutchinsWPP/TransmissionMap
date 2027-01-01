@@ -1,13 +1,16 @@
 """Smoke tests for process_continental_osm.py's continental region mappings and
 codes, and the stable `fid` its continental layers select."""
+import contextlib
+import io
 import json
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from process_continental_osm import (
     CONTINENTAL_REGIONS,
-    get_region_code,
     resolve_region,
 )
 from build_global_tiles import TRANSMISSION_ZOOM_LADDER
@@ -55,22 +58,6 @@ class TestContinentalOsmMappings(unittest.TestCase):
         self.assertEqual(resolve_region("ca"), "central-america")
         self.assertEqual(resolve_region("cam"), "central-america")
 
-    def test_get_region_code_2letter_and_3letter(self):
-        self.assertEqual(get_region_code("europe", "2letter"), "eu")
-        self.assertEqual(get_region_code("europe", "3letter"), "eur")
-
-        self.assertEqual(get_region_code("asia", "2letter"), "as")
-        self.assertEqual(get_region_code("asia", "3letter"), "asi")
-
-        self.assertEqual(get_region_code("africa", "2letter"), "af")
-        self.assertEqual(get_region_code("africa", "3letter"), "afr")
-
-        self.assertEqual(get_region_code("south-america", "2letter"), "sa")
-        self.assertEqual(get_region_code("south-america", "3letter"), "sam")
-
-        self.assertEqual(get_region_code("antarctica", "2letter"), "an")
-        self.assertEqual(get_region_code("antarctica", "3letter"), "ant")
-
 
 class TestTransmissionZoomLadder(unittest.TestCase):
     """The ladder replaces tippecanoe's byte-budget thinning, so a rung that
@@ -99,7 +86,6 @@ class TestContinentalStableIds(unittest.TestCase):
 
     def test_every_continental_select_carries_fid(self):
         import process_continental_osm as pco
-        from build_global_tiles import NATIVE_ID_FLAGS
         cmds = []
         with mock.patch.object(Path, "exists", return_value=True), \
              mock.patch.object(Path, "mkdir"), \
@@ -107,13 +93,57 @@ class TestContinentalStableIds(unittest.TestCase):
             pco.build_continental_tiles("na", dry_run=True)
         selects = [c[c.index("-select") + 1].split(",") for c in cmds if "-select" in c]
         # Every continental layer but pipeline points, which keeps all columns.
-        self.assertEqual(len(selects), 7)
+        self.assertEqual(len(selects), 4)
         for select in selects:
             self.assertIn("fid", select)
             self.assertNotIn("osm_id", select)
-        for cmd in (c for c in cmds if c[0] == "tippecanoe"):
-            for flag in NATIVE_ID_FLAGS:
-                self.assertIn(flag, cmd)
+        # --only accepts exactly the layers the stage writes.
+        self.assertEqual([Path(c[3]).name for c in cmds],
+                         [f"{layer}_na.geojson" for layer in pco.CONTINENTAL_LAYERS])
+
+
+class TestContinentalEnrich(unittest.TestCase):
+    def test_enrich_names_its_own_region(self):
+        import process_continental_osm as pco
+        cmds = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(pco, "BUILD_DIR", Path(tmp)), \
+             mock.patch.object(pco, "run_cmd", lambda cmd, **kw: cmds.append(cmd)):
+            pco.enrich_continental_tags("eu", dry_run=True)
+        self.assertEqual(len(cmds), 1)
+        self.assertEqual(cmds[0][-3:], [tmp, "--suffix", "_eu"])
+
+
+class TestContinentalOptions(unittest.TestCase):
+    def run_main(self, *argv):
+        """main()'s exit status (None when it finishes) and the region codes it extracted."""
+        import process_continental_osm as pco
+        codes = []
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()), \
+             mock.patch.multiple(pco, find_region_pbf=lambda _: Path(tmp) / "x.osm.pbf",
+                                 extract_continental_plants=lambda pbf, code, **kw: codes.append(code),
+                                 **{d: Path(tmp) for d in ("BUILD_DIR", "LAYERS_DIR", "RELEASES_DIR", "RAW_DIR")}), \
+             mock.patch.object(sys, "argv", ["process_continental_osm.py", *argv, "--dry-run"]):
+            try:
+                pco.main()
+            except SystemExit as e:
+                return e.code, codes
+        return None, codes
+
+    def test_only_the_stages_it_runs_are_offered(self):
+        self.assertEqual(self.run_main("--region", "eu", "--stage", "enrich"), (2, []))
+
+    def test_only_refuses_a_layer_the_tiles_stage_does_not_build(self):
+        import process_continental_osm as pco
+        with mock.patch.object(pco, "ONLY_LAYERS", set()):
+            for layer in ("osm_substations_points", "osm_generators", "osm_pipelines_lines"):
+                self.assertEqual(self.run_main("--region", "eu", "--stage", "tiles", "--only", layer), (2, []))
+            self.assertEqual(
+                self.run_main("--region", "eu", "--stage", "tiles", "--only", "osm_plants_points"), (None, []))
+
+    def test_file_names_always_use_the_two_letter_code(self):
+        self.assertEqual(self.run_main("--region", "eu", "--stage", "extract", "--code-style", "3letter"), (2, []))
+        self.assertEqual(self.run_main("--region", "eur", "--stage", "extract"), (None, ["eu"]))
 
 
 if __name__ == "__main__":

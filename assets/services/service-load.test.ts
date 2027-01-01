@@ -196,6 +196,25 @@ describe('loadArcgisFeatures', () => {
     expect(g.ok).toBe(false);
   });
 
+  it('shares one layer-info request between an overtaken view and the next, and queries only the next', async () => {
+    const spec: ServiceSpec = { kind: 'arcgis-feature', url: uniqueUrl(), host: 'example.gov', layer: '0' };
+    const calls: URL[] = [];
+    vi.stubGlobal('fetch', (input: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const url = new URL(input);
+      calls.push(url);
+      init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      setTimeout(() => resolve(json(isQuery(url) ? { type: 'FeatureCollection', features: pts(2) } : info())), 10);
+    }));
+    const ctl = new AbortController();
+    const overtaken = loadArcgisFeatures(spec, [0, 0, 1, 1], ctl.signal);
+    ctl.abort();
+    const next = loadArcgisFeatures(spec, [5, 5, 6, 6], new AbortController().signal);
+    expect(await next).toMatchObject({ ok: true, result: { truncated: false, features: { length: 2 } } });
+    expect((await overtaken).ok).toBe(false);
+    expect(calls.filter(u => !isQuery(u))).toHaveLength(1);
+    expect(calls.filter(isQuery).map(u => u.searchParams.get('geometry'))).toEqual(['5,5,6,6']);
+  });
+
   it('reports an error envelope on a query page', async () => {
     mockFetch(u => isQuery(u) ? { error: { code: 400, message: 'Unable to complete operation.' } } : info());
     const r = await loadArcgisFeatures({ kind: 'arcgis-feature', url: uniqueUrl(), host: 'example.gov', layer: '0' }, bbox);

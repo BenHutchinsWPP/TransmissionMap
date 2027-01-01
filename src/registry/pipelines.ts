@@ -53,7 +53,9 @@ export const pipelineLayers: LayerDef[] = [
   },
   // Hidden: crude/refined-oil delivery has no grid-planning value (oil peakers
   // are truck-fed; crude feeds refineries, not generators). Map builders still
-  // add these layers (hidden); uncomment to restore.
+  // add these layers (hidden). To restore one, uncomment it and give it a
+  // clickPriority, a popup renderer, a search row and, for the facilities, a
+  // place in the natgasPts facet (src/colors/facets.ts).
   /*
   {
     // Petroleum facilities (POL terminals + SPR) — shares the HIFLD points source,
@@ -130,7 +132,6 @@ export const pipelineLayers: LayerDef[] = [
     data:          { kind: "geojson", key: "osm_pipelines_points", credit: OSM_CREDIT, id: OSM_FID },
     swatch:        "#64748b",
     defaultOn:     false,
-    pipelineLayer: true,
     mapLayerIds:   ["osm-pipelines-points"],
     clickPriority: { "osm-pipelines-points": 860 },
     regions:       ["global"],

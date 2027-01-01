@@ -106,5 +106,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    # Transmission ships per continent; NA is the representative default.
-    main(sys.argv[1:] or [str(Path("data/layers/osm_transmission_lines_na.pmtiles"))])
+    main(sys.argv[1:] or [str(Path("data/layers/osm_transmission_lines.pmtiles"))])

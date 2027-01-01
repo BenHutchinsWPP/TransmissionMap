@@ -1,0 +1,143 @@
+{
+ "note": "Cut from WFIGS sample replies: only the requested fields, geometries cut to one ring of at most 5 points. Adapted: incidents[1] has the IrwinID (in lower case, with braces) and UniqueFireIdentifier of perimeters[0]; attr_CpxID/attr_CpxName of perimeters[0] and CpxID/CpxName of incidents[1] are made up, the same complex in different letter case. Every other value is as sampled.",
+ "perimeters": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -105.143780776894,
+       38.0118568036745
+      ],
+      [
+       -105.143846685761,
+       38.011839281354
+      ],
+      [
+       -105.143877156505,
+       38.0119052661004
+      ],
+      [
+       -105.143807062329,
+       38.0119268989211
+      ],
+      [
+       -105.143780776894,
+       38.0118568036745
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "attr_IncidentName": "Aspen Acres",
+    "attr_FireCause": "Human",
+    "attr_FireDiscoveryDateTime": 1782734686000,
+    "attr_POOState": "US-CO",
+    "attr_IncidentSize": 102004,
+    "attr_PercentContained": 96,
+    "poly_GISAcres": 102003.46033741273,
+    "poly_PolygonDateTime": 1785648600000,
+    "attr_IrwinID": "{1CDF5E5A-F22E-4352-A582-C2A47663B93D}",
+    "attr_UniqueFireIdentifier": "2026-COCUX-001160",
+    "attr_IncidentTypeCategory": "WF",
+    "attr_CpxID": "{5E0B7A2C-1D34-4F6A-9C8E-2B71D4A0F9E3}",
+    "attr_CpxName": "EXAMPLE COMPLEX"
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -84.5198860149999,
+       36.630378868
+      ],
+      [
+       -84.519649981,
+       36.6304649670001
+      ],
+      [
+       -84.5192852009999,
+       36.6303616480001
+      ],
+      [
+       -84.518856048,
+       36.629931152
+      ],
+      [
+       -84.5198860149999,
+       36.630378868
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "attr_IncidentName": "BSP - FY26 BISO RX - Newtie King",
+    "attr_FireCause": "Undetermined",
+    "attr_FireDiscoveryDateTime": 1773490366000,
+    "attr_POOState": "US-KY",
+    "attr_IncidentSize": 136,
+    "attr_PercentContained": null,
+    "poly_GISAcres": 136.64159251920665,
+    "poly_PolygonDateTime": null,
+    "attr_IrwinID": "{66D1E29D-4AD6-4BD7-9294-0B24A8CB1ABF}",
+    "attr_UniqueFireIdentifier": "2026-TNBSP-260062",
+    "attr_IncidentTypeCategory": "RX",
+    "attr_CpxID": null,
+    "attr_CpxName": null
+   }
+  }
+ ],
+ "incidents": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -118.959245653031,
+     44.4186077614949
+    ]
+   },
+   "properties": {
+    "UniqueFireIdentifier": "2026-ORMAF-026009",
+    "IncidentName": "2026 BLUE MT PILE BURNING RX",
+    "IncidentTypeCategory": "RX",
+    "FireDiscoveryDateTime": 1767369600000,
+    "PercentContained": null,
+    "IncidentSize": 1215.3,
+    "POOState": "US-OR",
+    "ModifiedOnDateTime_dt": 1797547074203,
+    "IrwinID": "{D8C5C872-5637-482E-80C7-5423EFD602DA}",
+    "CpxID": null,
+    "CpxName": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -109.793010506445,
+     32.6610051200242
+    ]
+   },
+   "properties": {
+    "UniqueFireIdentifier": "2026-COCUX-001160",
+    "IncidentName": "2026 SAFFORD PILES RX",
+    "IncidentTypeCategory": "RX",
+    "FireDiscoveryDateTime": 1767304740000,
+    "PercentContained": null,
+    "IncidentSize": 474,
+    "POOState": "US-AZ",
+    "ModifiedOnDateTime_dt": 1797373444043,
+    "IrwinID": "{1cdf5e5a-f22e-4352-a582-c2a47663b93d}",
+    "CpxID": "{5e0b7a2c-1d34-4f6a-9c8e-2b71d4a0f9e3}",
+    "CpxName": "Example Complex"
+   }
+  }
+ ]
+}

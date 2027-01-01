@@ -368,6 +368,8 @@ def fast_convert(pbf_files, settings, enabled_features, output_dir, all_na=False
                 cmd = ["osmium", "tags-filter", str(pbf_path)] + os_filters \
                     + ["-o", str(filtered), "--overwrite"]
                 log.info("  osmium tags-filter (%d patterns) ...", len(os_filters))
+                # The sidecar vouches for a complete file, so it exists only after one.
+                sidecar.unlink(missing_ok=True)
                 if not _run(cmd, "osmium tags-filter", check=False):
                     log.error("  osmium tags-filter failed for %s", stem)
                     sys.exit(1)
@@ -454,7 +456,10 @@ def fast_convert(pbf_files, settings, enabled_features, output_dir, all_na=False
                         str(out), str(work_pbf), layer,
                         "-sql", f'SELECT * FROM "{layer}" WHERE {sql_where}',
                     ]
-                    _run(cmd, f"ogr2ogr {safe}/{layer}", check=False)
+                    # -overwrite cannot replace the empty file a run without disk space leaves.
+                    for old in out.parent.glob(out.stem + ".*"):
+                        old.unlink()
+                    _run(cmd, f"ogr2ogr {safe}/{layer}")
 
         if work_pbf != filtered:
             work_pbf.unlink(missing_ok=True)

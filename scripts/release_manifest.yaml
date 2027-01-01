@@ -156,6 +156,9 @@ layers:
 
   # ── Land ──────────────────────────────────────────────────────────────────
 
+  fire-history-lines:
+    skip: true  # development draft, derived from OpenStreetMap lines and MTBS and NIFC perimeters; no pack
+
   padus-protected-lands:
     skip: true  # too large to redistribute; users download from the USGS ScienceBase link
 

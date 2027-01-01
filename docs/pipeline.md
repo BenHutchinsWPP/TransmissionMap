@@ -273,7 +273,7 @@ grows with the sample, not the input. `--only <id>` checks one layer; a layer wi
 
 The tile builds need tippecanoe ≥ 2.55.0, the release from which every feature keeps
 its own attribute strings at every zoom; `make check` prints the version on PATH, and
-`build_tiles.py`, `build_global_tiles.py` and `process_continental_osm.py` refuse an
+`build_tiles.py` and `build_global_tiles.py` refuse an
 older one (`scripts/toolchain.py`). Every build calls `tippecanoe` by name, so the copy
 first on PATH is the one that runs.
 
@@ -287,7 +287,7 @@ uploads them to `data.wpptx.org`.
 
 | dataset | input |
 |---|---|
-| `osm_transmission_lines` | `data/build/world/transmission_world.geojsonl.gz` — the merged, deduped, untagged world input `build_global_tiles.py` keeps (`keep_merged`) |
+| `osm_transmission_lines` | `data/build/world/transmission_world.geojsonl.gz` — the merged, deduped, region-tagged world input `build_global_tiles.py` keeps (`keep_merged`) |
 | `hifld_transmission_lines` | `data/build/transmission_hifld.gpkg`, through the tile build's own `ogr2ogr -lco COORDINATE_PRECISION=6` |
 | `osm_substations_polygons` | the world OSM substation polygons, from the same kept merge (`geometry: polygon`) |
 | `osm_plants_polygons` | the world OSM plant polygons, from the same kept merge (`geometry: polygon`) |
@@ -312,7 +312,11 @@ uploads them to `data.wpptx.org`.
 Reading the kept merge, not the continental GeoPackages, is what makes the ids and the
 1e-6° coordinates exactly the ones the tiles were built from. So run
 `make global-tiles LAYER=osm_transmission_lines` before `make line-parquet` whenever the
-continental inputs change; the builder warns when one is newer than the kept file.
+continental inputs change; the builder warns when one is newer than the kept file. Rebuild the
+wildfire feed's line index (`make wildfire-line-index`) whenever `make global-tiles` rebuilds transmission,
+and the fire history rows (`make fire-history`, a development draft) likewise. Run `make data-manifest` after
+`make global-tiles` and before either: both read the date of the lines from `data/layers/manifest.json`, which is that of the
+raw OSM extracts on disk, so those must be the ones the lines were built from.
 
 Files per dataset (`<ds>/`; the layout rules live in `scripts/geoparquet_common.py`):
 

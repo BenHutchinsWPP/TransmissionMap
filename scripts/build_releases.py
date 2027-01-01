@@ -24,15 +24,21 @@ layers. `files:` (multi-source entries) is supported for layers like WECC
 Paths that legitimately bundle more than one geometry file into a single map
 layer's pack.
 
+Each pack is built in a temp folder inside the output folder, and its ZIPs are
+moved into place once all of them are written. A pack that fails keeps its
+previous ZIPs, the others are still built, and the run exits 1. A pack whose
+source file is absent is counted as missing and does not change the exit code.
+
 Requires pandoc for .md → .txt conversion; falls back to raw .md if not found.
 
 Usage:
-  python scripts/build_releases.py [--layer LAYER_ID] [--out DIR]
+  python scripts/build_releases.py [--layer LAYER_ID] [--code CODE] [--out DIR]
 """
 
 import argparse
 import gzip
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -389,7 +395,7 @@ def main() -> None:
 
     codes = [args.code] if args.code else CONTINENT_CODES
 
-    ok = skipped = missing = 0
+    ok = skipped = missing = failed = 0
 
     for layer_id, entry in layers.items():
         if entry.get("skip") or (args.code and not entry.get("continental")):
@@ -405,20 +411,25 @@ def main() -> None:
                 continue
 
             try:
-                if "tif" in spec:
-                    outs = [build_raster_zip(pack_id, spec, disclaimer, out_dir)]
-                else:
-                    outs = build_vector_zips(pack_id, spec, disclaimer, out_dir)
-                for out in outs:
-                    size = out.stat().st_size / 1_000_000
-                    log.info("  → %s  (%.1f MB)", out.relative_to(ROOT), size)
+                # Inside out_dir, so the rename stays on one disk.
+                with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+                    if "tif" in spec:
+                        outs = [build_raster_zip(pack_id, spec, disclaimer, Path(tmp))]
+                    else:
+                        outs = build_vector_zips(pack_id, spec, disclaimer, Path(tmp))
+                    for out in outs:
+                        size = out.stat().st_size / 1_000_000
+                        os.replace(out, out_dir / out.name)
+                        log.info("  → %s  (%.1f MB)", Path(args.out) / out.name, size)
                 ok += 1
             except Exception as exc:
                 log.error("  ERROR: %s", exc)
-                missing += 1
+                failed += 1
 
     log.info("")
-    log.info("Done: %d built, %d skipped, %d missing/failed", ok, skipped, missing)
+    log.info("Done: %d built, %d skipped, %d missing, %d failed", ok, skipped, missing, failed)
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

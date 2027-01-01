@@ -92,6 +92,17 @@ describe('renderServices', () => {
     expect(serviceStatus('a')).toEqual({ state: 'ok' });
   });
 
+  it('draws areas and images beneath the infrastructure, points above it', () => {
+    map.layers.push({ id: 'osm-substations-polygons-fill', type: 'fill', source: 's' } as LayerSpecification,
+      { id: 'osm-transmission-lines-hv', type: 'line', source: 't' } as LayerSpecification,
+      { id: 'user-1-fill', type: 'fill', source: 'user-1' } as LayerSpecification);
+    approved.add('https://other.org/data.geojson');
+    state.services = [xyz(), gj()];
+    renderServices();
+    expect(map.layers.map(l => l.id)).toEqual(['base', 'svc-a-raster', 'osm-substations-polygons-fill',
+      'osm-transmission-lines-hv', 'svc-g-circle', 'user-1-fill']);
+  });
+
   it('updates paint and visibility in place', () => {
     state.services = [xyz()];
     renderServices();

@@ -6,7 +6,8 @@ import { isVetted } from './service-hosts.js';
 
 const CATEGORIES = ['energy', 'environment', 'hazards', 'land', 'transport', 'boundaries', 'imagery', 'weather'];
 interface Entry { id: string; title: string; category: string; kind: ServiceKind; url: string; layer?: string;
-  version?: '1.1.1' | '1.3.0'; style: unknown; minzoom?: number; credit: string; licence: string; source: string; host: string; description: string }
+  version?: '1.1.1' | '1.3.0'; style: unknown; minzoom?: number; credit: string; licence: string; source: string; host: string; description: string;
+  popup?: { field: string; label: string; format?: string; values?: Record<string, string> }[]; refreshMinutes?: number }
 const ENTRIES = LIBRARY as unknown as Entry[];
 
 describe('service library', () => {
@@ -44,6 +45,17 @@ describe('service library', () => {
     it('carries credit, licence, description and a known category', () => {
       expect(CATEGORIES).toContain(e.category);
       for (const f of [e.credit, e.licence, e.title, e.description]) expect(f.trim().length).toBeGreaterThan(0);
+    });
+
+    it('names popup fields with a label and a known format', () => {
+      for (const f of e.popup ?? []) {
+        expect(f.field.trim() && f.label.trim()).toBeTruthy();
+        expect([undefined, 'date', 'acres', 'percent', 'round']).toContain(f.format);
+      }
+    });
+
+    it('refreshes no more than every 5 minutes, if at all', () => {
+      if (e.refreshMinutes !== undefined) expect(e.refreshMinutes).toBeGreaterThanOrEqual(5);
     });
 
     it('names its source page: an https link with no credentials, or UNKNOWN', () => {

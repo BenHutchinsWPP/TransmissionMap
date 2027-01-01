@@ -16,7 +16,9 @@ the pipeline writes, read from code rather than the manifest `select:`:
   * US datasets without one (and the built-elsewhere hydrothermal points) —
     their Makefile REGION_TAG_FILES entry, with its `--fields` case or the
     usa scope's fields;
-  * mines — extract_mines.py's tag_features(…, "usa", …) call.
+  * mines and fire_history_lines — their script's tag_features(…, "usa", …) call;
+  * other built-elsewhere datasets whose `select:` names region fields (the
+    wildfire board) — the region fields that select keeps.
 A tagged dataset with no schema entry fails, as does a schema region field the
 pipeline does not write. Datasets without a `select:` may declare region fields
 only. A built-elsewhere entry's `select:` records the properties its script
@@ -40,9 +42,14 @@ EXTRACT_MINES = ROOT / "scripts" / "extract_mines.py"
 BUILT_ELSEWHERE_SCRIPTS = {
     "mines": EXTRACT_MINES,
     "dc_moratoriums": ROOT / "scripts" / "moratoriums" / "build_layer.py",
+    "wildfire_board": ROOT / "scripts" / "build_wildfire_board.py",
+    "wildfire_ahead": ROOT / "scripts" / "build_wildfire_ahead.py",
+    "fire_history_lines": ROOT / "scripts" / "build_wildfire_history_lines.py",
 }
-# Built-elsewhere datasets with no properties literal to compare: the served file is edited by hand,
-# or a shell script's KEEP map writes it.
+# Built-elsewhere datasets whose script tags the region fields itself, outside its properties literal.
+SELF_TAGGED = ("mines", "fire_history_lines")
+# Built-elsewhere datasets whose select: is not read from a script: the served file is edited by hand, or a shell
+# script's KEEP map writes it.
 HAND_MAINTAINED = {"wecc_paths", "nrel_hydrothermal_points"}
 REGION = set(region_join.REGION_FIELDS)
 
@@ -51,7 +58,7 @@ def schema_fields() -> dict[str, set[str]]:
     src = SCHEMA_TS.read_text()
     start = src.index("export const FIELD_SCHEMA")
     body = src[src.index("{", start):]
-    body = re.sub(r"'[^']*'|\"[^\"]*\"|//[^\n]*", "''", body)
+    body = re.sub(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|//[^\n]*", "''", body)
     fields: dict[str, set[str]] = {}
     depth, dataset = 0, None
     for m in re.finditer(r"(\w+)\s*:|([{}])", body):
@@ -100,8 +107,9 @@ def makefile_region_tags() -> dict[str, set[str]]:
     return {f: custom.get(f, usa) for f in files}
 
 
-def mines_region_fields() -> set[str]:
-    call = re.search(r"tag_features\(([^,]+,\s*\"(\w+)\"[^)]*)\)", EXTRACT_MINES.read_text())
+def script_region_fields(script: Path) -> set[str]:
+    """The region fields `script` writes: its tag_features call's `fields=`, else its scope's."""
+    call = re.search(r"tag_features\(([^,]+,\s*\"(\w+)\"[^)]*)\)", script.read_text())
     scope = call.group(2)
     m = re.search(r"fields=\(?([^)]*)", call.group(1))
     return set(re.findall(r"\"(\w+)\"", m.group(1))) if m else set(region_join.SCOPES[scope])
@@ -126,10 +134,12 @@ def pipeline_region_fields(manifest: dict) -> dict[str, set[str]]:
                 out[ds] = tags[src]
     for e in manifest.get("built_elsewhere", []):
         ds = e["id"]
-        if ds == "mines":
-            out[ds] = mines_region_fields()
+        if ds in SELF_TAGGED:
+            out[ds] = script_region_fields(BUILT_ELSEWHERE_SCRIPTS[ds])
         elif ds in by_stem:
             out[ds] = tags[by_stem[ds]]
+        elif REGION & set(e.get("select") or ()):
+            out[ds] = REGION & set(e["select"])
     return out
 
 
@@ -165,7 +175,9 @@ class FieldSchemaInTiles(unittest.TestCase):
     def test_the_pipeline_sources_are_read(self):
         self.assertEqual(makefile_region_tags()["transmission_hifld.gpkg"], {"states", "counties", "ba", "nerc"})
         self.assertEqual(makefile_region_tags()["generator_eia.csv"], set(region_join.SCOPES["usa"]))
-        self.assertEqual(mines_region_fields(), set(region_join.SCOPES["usa"]))
+        self.assertEqual(script_region_fields(EXTRACT_MINES), set(region_join.SCOPES["usa"]))
+        self.assertEqual(script_region_fields(BUILT_ELSEWHERE_SCRIPTS["fire_history_lines"]),
+                         {"states", "counties", "ba", "nerc"})
         self.assertEqual(world_region_fields()["osm_datacenters"], set(bgt.GLOBAL_FIELDS))
 
     def test_every_non_region_field_is_selected(self):

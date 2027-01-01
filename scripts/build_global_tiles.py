@@ -25,6 +25,11 @@ retail inside the US) by region_join.py, before tippecanoe or the dump. The
 tagged input of every RETILE, TILE_POLYGONS and transmission layer is kept
 gzipped at data/build/world/<base>.geojsonl.gz.
 
+Each output is written beside its final name (`<base>.tmp.pmtiles`,
+`<name>.geojson.gz.part`) and renamed when finished, so a build that stops
+leaves the previous file whole. `make validate` names an unfinished file until
+the layer's next build replaces it.
+
 Usage:
   python scripts/build_global_tiles.py                 # everything
   python scripts/build_global_tiles.py --only osm_substations_points
@@ -74,8 +79,7 @@ CSV_OPEN_OPTIONS = ["-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat"
                     "-oo", "KEEP_GEOM_COLUMNS=NO"]
 
 # Point and line layers re-tiled planet-wide from the continental intermediates,
-# one merged input and one tippecanoe pass each. Values follow
-# process_continental_osm.py's continental builds, with two world-only choices:
+# one merged input and one tippecanoe pass each. Two choices shape the archives:
 #  * No `--extend-zooms-if-still-dropping`: with no zoom cap it lets an archive
 #    advertise z14, so each spec's `max_zoom` is exactly what `pmtiles show`
 #    reports.
@@ -146,11 +150,11 @@ RETILE = [
     },
 ]
 
-# ── Transmission: one global re-tile, split by voltage ────────────────────────
+# ── Transmission: one global re-tile with a zoom ladder ───────────────────────
 #
 # Transmission follows the RETILE pattern (merge, dedupe, one tippecanoe pass)
-# with a zoom ladder and a voltage split on top. Three things fall out of tiling
-# the planet in a single pass:
+# with a zoom ladder on top. Three things fall out of tiling the planet in a
+# single pass:
 #
 #  1. **Dedupe.** Geofabrik's continental extracts overlap — europe-latest and
 #     asia-latest both cover western Russia, Türkiye and the Caucasus. Merging
@@ -269,8 +273,21 @@ def _build_plan() -> List[tuple]:
               [BUILD_DIR / f"{spec['src']}_{c}.gpkg" for c in REGION_CODES])
              for spec in TILE_POLYGONS]
     plan += [(base, [LAYERS_DIR / f"{base}.geojson.gz"],
-              _inputs(base + "_{code}.geojson.gz")) for base in CONCAT_GEOJSON]
+              [LAYERS_DIR / f"{base}_{c}.geojson.gz" for c in REGION_CODES])
+             for base in CONCAT_GEOJSON]
     return plan
+
+
+# Names of continental files a complete build may lack: a polygon extract writes
+# no file for a continent with no features. As checked on 2026-12-24, every layer
+# had all eight files, so the set is empty.
+MAY_BE_ABSENT: frozenset = frozenset()
+
+
+def missing_inputs(wanted: Optional[set] = None) -> List[str]:
+    """Continental files the `wanted` layers (default: all) are built from that do not exist."""
+    return [p.name for label, _, ins in _build_plan() if not wanted or label in wanted
+            for p in ins if p.name not in MAY_BE_ABSENT and not p.exists()]
 
 
 def stale_layers() -> List[str]:
@@ -385,6 +402,8 @@ def _merge_deduped(srcs: List[Path], out: Path, select: List[str],
             open(out, "w", encoding="utf-8") as sink:
         for src in srcs:
             seq = Path(tmp) / (src.stem + ".geojsonl")
+            # No RFC7946 option, unlike build_tiles.py: GDAL's GeoJSONSeq driver
+            # does not support it, and writes the same file with or without it.
             run_cmd(
                 ["ogr2ogr", "-f", "GeoJSONSeq", str(seq), str(src),
                  *(CSV_OPEN_OPTIONS if src.suffix == ".csv" else []),
@@ -436,10 +455,11 @@ def kept_path(base: str) -> Path:
 def keep_merged(seq: Path, dest: Path):
     """Keep a gzipped copy of the merged, deduped, region-tagged input.
 
-    Call it after _tag_regions. build_line_parquet.py reads the transmission copy,
-    so the line geometry files carry exactly the ids and the 1e-6° coordinates the
-    tiles were built from. Written beside the destination and renamed, so a
-    reader never sees half a file.
+    Call it after _tag_regions and once the tile tools have finished, so a failed
+    tile step leaves the kept input that matches the archive. build_line_parquet.py
+    reads the transmission copy, so the line geometry files carry exactly the ids
+    and the 1e-6° coordinates the tiles were built from. Written beside the
+    destination and renamed, so a reader never sees half a file.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -458,11 +478,13 @@ def finish_transmission(world: Path, out_dir: Path, base: str = TRANSMISSION_BAS
     US-only pipeline emits the same filename the frontend names.
     """
     out = out_dir / f"{base}.pmtiles"
+    part = out.with_suffix(".tmp.pmtiles")
     cmd = ["tile-join", "-f", "-pk"]
     for attr in TRANSMISSION_DROP_AFTER_TILING:
         cmd += ["-x", attr]
-    cmd += ["-o", str(out), str(world)]
+    cmd += ["-o", str(part), str(world)]
     run_cmd(cmd, f"tile-join {out.name}")
+    part.replace(out)
     log.info("  ✓ %s (%.1f MiB)", out.name, out.stat().st_size / 2**20)
 
 
@@ -481,10 +503,10 @@ def retile_transmission(dry_run: bool = False):
 
     if dry_run:
         log.info("  $ merge + dedupe %d GeoPackages", len(srcs))
-        log.info("  $ keep the tagged input -> %s", TRANSMISSION_KEPT.relative_to(ROOT))
         log.info("  $ tippecanoe z%d-%d %s", TRANSMISSION_MIN_ZOOM, TRANSMISSION_MAX_ZOOM,
                  " ".join(TRANSMISSION_TIPPECANOE_FLAGS + NATIVE_ID_FLAGS))
         log.info("  $ tile-join -> %s.pmtiles", TRANSMISSION_BASE)
+        log.info("  $ keep the tagged input -> %s", TRANSMISSION_KEPT.relative_to(ROOT))
         return
 
     with tempfile.TemporaryDirectory(prefix="global-tx-", dir=BUILD_DIR) as tmp:
@@ -492,7 +514,6 @@ def retile_transmission(dry_run: bool = False):
         read, kept = _merge_deduped(srcs, merged, TRANSMISSION_SELECT)
         _log_merge(read, kept)
         _tag_regions(merged, LINE_FIELDS)
-        keep_merged(merged, TRANSMISSION_KEPT)
 
         world = Path(tmp) / "transmission_world.pmtiles"
         run_cmd(
@@ -504,10 +525,10 @@ def retile_transmission(dry_run: bool = False):
              "--read-parallel", "--force", str(merged)],
             f"tippecanoe {world.name}",
         )
-        merged.unlink()
         log.info("  world archive %.1f MiB", world.stat().st_size / 2**20)
 
         finish_transmission(world, LAYERS_DIR)
+        keep_merged(merged, TRANSMISSION_KEPT)
 
 
 def retile(spec: dict, dry_run: bool = False):
@@ -519,6 +540,7 @@ def retile(spec: dict, dry_run: bool = False):
                     spec["src_ext"])
         return
     out = LAYERS_DIR / f"{base}.pmtiles"
+    part = out.with_suffix(".tmp.pmtiles")
     log.info("=== %s ← %d continental %s files, merged and re-tiled ===",
              base, len(srcs), spec["src_ext"])
     tip_args = [f"--minimum-zoom={spec['min_zoom']}", f"--maximum-zoom={spec['max_zoom']}",
@@ -529,26 +551,26 @@ def retile(spec: dict, dry_run: bool = False):
 
     if dry_run:
         log.info("  $ merge + dedupe %d files on %s", len(srcs), SEAM_KEY)
-        log.info("  $ keep the tagged input -> %s", kept_path(base).relative_to(ROOT))
         log.info("  $ tippecanoe %s %s", out.name, " ".join(tip_args))
+        log.info("  $ keep the tagged input -> %s", kept_path(base).relative_to(ROOT))
         return
 
     with tempfile.TemporaryDirectory(prefix="global-tiles-") as tmp:
         merged = Path(tmp) / f"{base}.geojsonl"
         read, kept = _merge_deduped(srcs, merged, spec["select"], spec.get("output_mw_cap"))
         _log_merge(read, kept)
-        # tippecanoe needs at least one feature, and --force truncates the target
-        # before it reads the input — so an empty merge leaves the archive as it was.
+        # tippecanoe needs at least one feature, so an empty merge leaves the archive as it was.
         if not kept:
             log.warning("[skip] %s — the merged input has no features", base)
             return
         _tag_regions(merged, spec["fields"])
-        keep_merged(merged, kept_path(base))
         run_cmd(
-            ["tippecanoe", "-o", str(out), "-l", base, "-t", tmp, *tip_args,
+            ["tippecanoe", "-o", str(part), "-l", base, "-t", tmp, *tip_args,
              "--read-parallel", "--force", str(merged)],
             f"tippecanoe {out.name}",
         )
+        keep_merged(merged, kept_path(base))
+    part.replace(out)
     _report(out)
 
 
@@ -560,6 +582,7 @@ def tile_polygons(spec: dict, dry_run: bool = False):
         log.warning("[skip] %s — no continental %s.gpkg built", base, src_stem)
         return
     out = LAYERS_DIR / f"{base}.pmtiles"
+    part = out.with_suffix(".tmp.pmtiles")
     log.info("=== %s ← %d continental layers ===", base, len(srcs))
     tip_args = [f"--minimum-zoom={spec['min_zoom']}", f"--maximum-zoom={spec['max_zoom']}",
                 # Footprints are the point of the layer — keep every one of them.
@@ -567,8 +590,8 @@ def tile_polygons(spec: dict, dry_run: bool = False):
 
     if dry_run:
         log.info("  $ merge + dedupe %d GeoPackages on %s", len(srcs), SEAM_KEY)
-        log.info("  $ keep the tagged input -> %s", kept_path(base).relative_to(ROOT))
         log.info("  $ tippecanoe %s %s", out.name, " ".join(tip_args))
+        log.info("  $ keep the tagged input -> %s", kept_path(base).relative_to(ROOT))
         return
 
     with tempfile.TemporaryDirectory(prefix="global-tiles-") as tmp:
@@ -576,12 +599,13 @@ def tile_polygons(spec: dict, dry_run: bool = False):
         read, kept = _merge_deduped(srcs, merged, spec["select"], spec.get("output_mw_cap"))
         _log_merge(read, kept)
         _tag_regions(merged, spec["fields"])
-        keep_merged(merged, kept_path(base))
         run_cmd(
-            ["tippecanoe", "-o", str(out), "-l", base, "-t", tmp, *tip_args,
+            ["tippecanoe", "-o", str(part), "-l", base, "-t", tmp, *tip_args,
              "--read-parallel", "--force", str(merged)],
             f"tippecanoe {out.name}",
         )
+        keep_merged(merged, kept_path(base))
+    part.replace(out)
     _report(out)
 
 
@@ -618,8 +642,10 @@ def concat_geojson(base: str, dry_run: bool = False):
     _log_merge(read, len(features))
     import region_join
     region_join.tag_features(features, "global", base, fields=GLOBAL_FIELDS)
-    with gzip.open(out, "wt", encoding="utf-8") as f:
+    part = out.with_name(out.name + ".part")
+    with gzip.open(part, "wt", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": features}, f)
+    part.replace(out)
     _report(out)
 
 
@@ -631,7 +657,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="print the plan, build nothing")
     ap.add_argument("--list", action="store_true", help="list buildable layers and exit")
     ap.add_argument("--check", action="store_true",
-                    help="report which world artifacts are behind their continental inputs and exit")
+                    help="report missing continental files and world artifacts behind their inputs, and exit")
     args = ap.parse_args(argv)
 
     everything = ([s["base"] for s in RETILE] + [TRANSMISSION_BASE]
@@ -642,11 +668,22 @@ def main(argv=None):
         return 0
 
     if args.check:
-        return 1 if log_staleness("staleness check") else 0
+        missing = missing_inputs()
+        if missing:
+            log.warning("missing continental files: %s", ", ".join(missing))
+        return 1 if log_staleness("staleness check") or missing else 0
 
     wanted = set(args.only) if args.only else None
     if wanted and (unknown := wanted - set(everything)):
         raise SystemExit(f"unknown layer(s): {', '.join(sorted(unknown))}")
+
+    if missing := missing_inputs(wanted):
+        message = (f"missing continental files: {', '.join(missing)}\n"
+                   "Build each continent first: make continental-osm REGION=<code>, or make continental-all.\n"
+                   "A file its extract has no features for belongs in MAY_BE_ABSENT (build_global_tiles.py).")
+        if not args.dry_run:
+            raise SystemExit(message)
+        log.warning(message)
 
     if not args.dry_run:
         from toolchain import require_tippecanoe

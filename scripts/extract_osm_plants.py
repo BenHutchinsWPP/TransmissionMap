@@ -74,10 +74,6 @@ _DEDUP_RADIUS_M = 500   # larger than generators since plants are big facilities
 # ---------------------------------------------------------------------------
 def extract_node_plants(pbf_path, tmp_dir):
     """Extract power=plant point nodes from the PBF."""
-    if not _has("ogr2ogr"):
-        log.warning("ogr2ogr not found; node plants will be skipped.")
-        return pd.DataFrame()
-
     out_shp = Path(tmp_dir) / "plant_nodes.shp"
     where = """other_tags LIKE '%"power"=>"plant"%'"""
 
@@ -86,7 +82,7 @@ def extract_node_plants(pbf_path, tmp_dir):
                     if local_osmconf.exists() else [])
 
     log.info("Extracting plant nodes via ogr2ogr ...")
-    ok = _run([
+    _run([
         "ogr2ogr", "-f", "ESRI Shapefile",
         "-lco", "ENCODING=UTF-8",
         "-overwrite",
@@ -94,17 +90,9 @@ def extract_node_plants(pbf_path, tmp_dir):
         str(out_shp), str(pbf_path),
         "points",
         "-sql", f'SELECT * FROM "points" WHERE {where}',
-    ], "ogr2ogr plant nodes", check=False)
+    ], "ogr2ogr plant nodes")
 
-    if not ok or not out_shp.exists():
-        log.warning("ogr2ogr plant node extraction failed or returned empty.")
-        return pd.DataFrame()
-
-    try:
-        gdf = gpd.read_file(str(out_shp))
-    except Exception as e:
-        log.warning("Cannot read plant node shapefile: %s", e)
-        return pd.DataFrame()
+    gdf = gpd.read_file(str(out_shp))
 
     rows = []
     for _, feat in gdf.iterrows():

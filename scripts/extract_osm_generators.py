@@ -80,10 +80,6 @@ def extract_node_generators(pbf_path, tmp_dir):
     Use ogr2ogr to extract node (point) generators from the PBF points layer.
     Returns a DataFrame matching the COLS schema.
     """
-    if not _has("ogr2ogr"):
-        log.warning("ogr2ogr not found; node generators will be skipped.")
-        return pd.DataFrame()
-
     out_shp = Path(tmp_dir) / "gen_nodes.shp"
     where = """other_tags LIKE '%"power"=>"generator"%'"""
 
@@ -92,7 +88,7 @@ def extract_node_generators(pbf_path, tmp_dir):
                     if local_osmconf.exists() else [])
 
     log.info("Extracting node generators via ogr2ogr ...")
-    ok = _run([
+    _run([
         "ogr2ogr", "-f", "ESRI Shapefile",
         "-lco", "ENCODING=UTF-8",
         "-overwrite",
@@ -100,17 +96,9 @@ def extract_node_generators(pbf_path, tmp_dir):
         str(out_shp), str(pbf_path),
         "points",
         "-sql", f'SELECT * FROM "points" WHERE {where}',
-    ], "ogr2ogr node generators", check=False)
+    ], "ogr2ogr node generators")
 
-    if not ok or not out_shp.exists():
-        log.warning("ogr2ogr node extraction failed.")
-        return pd.DataFrame()
-
-    try:
-        gdf = gpd.read_file(str(out_shp))
-    except Exception as e:
-        log.warning("Cannot read node shapefile: %s", e)
-        return pd.DataFrame()
+    gdf = gpd.read_file(str(out_shp))
 
     rows = []
     for _, feat in gdf.iterrows():

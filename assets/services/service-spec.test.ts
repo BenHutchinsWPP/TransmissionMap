@@ -1,6 +1,6 @@
 // service-spec.ts: kind sniffing from real service URLs, normalisation, every
 // refusal of the trust-boundary validators, and the compiled MapLibre specs.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   normaliseServiceUrl, parseServiceUrl, validateServiceSpec, validateStyle, validateLinkedService,
   validateLinkedServices, styleToLayers, tileTemplate, type LinkedService, type ServiceKind,
@@ -265,6 +265,20 @@ describe('styleToLayers', () => {
     expect(layers[0]).toMatchObject({ id: 'svc-s1-circle', type: 'circle', source: 'svc-s1', minzoom: 5, layout: { visibility: 'visible' } });
     expect((layers[0] as { paint: Record<string, unknown> }).paint['circle-color'])
       .toEqual(['match', ['get', 'PrimSource'], 'Coal', '#000000', 'Wind', '#00ff00', '#336699']);
+  });
+
+  it('asks NASA GIBS for one GOES scan time across all tiles, and no other WMS for a time', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-04T23:47:12Z') });
+    const wms = (host: string) => tileTemplate({ kind: 'wms', url: `https://${host}/wms`, host, layer: 'GOES-West_ABI_GeoColor' });
+    expect(wms('gibs.earthdata.nasa.gov')).toContain('&TIME=2026-12-04T21:40:00Z');
+    expect(wms('other.gov')).not.toContain('TIME=');
+    vi.useRealTimers();
+  });
+
+  it('leaves an area with no value unpainted', () => {
+    const { layers } = styleToLayers(svc({ style: { kind: 'fill', color: '#000', opacity: 1, by: { field: 'v', stops: [[0, '#000'], [9, '#f00']] } } }));
+    expect((layers[0].paint as Record<string, unknown>)['fill-color']).toEqual(['case', ['==', ['get', 'v'], null], 'rgba(0,0,0,0)',
+      ['interpolate', ['linear'], ['to-number', ['get', 'v'], 0], 0, '#000', 9, '#f00']]);
   });
 
   it('compiles stops to an interpolate and hides an invisible service', () => {

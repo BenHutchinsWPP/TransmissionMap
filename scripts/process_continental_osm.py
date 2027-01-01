@@ -2,14 +2,14 @@
 """
 process_continental_osm.py — Process OSM energy infrastructure across continental regions.
 
-Executes the full OSM extraction, tag enrichment, vector tiling (PMTiles / GeoJSON),
-and download pack release workflow for any or all Geofabrik continental extracts.
+Executes the full OSM extraction, tag enrichment, GeoJSON layer build and download pack
+release workflow for any or all Geofabrik continental extracts.
 Every continental intermediate carries `osm_type` and `fid`, the stable feature
 id (osm_common.osm_fid), which the continental layers and the world build select.
 
-Region code conventions:
-  - 2-letter (default): na, eu, as, sa, af, oc, ca, an
-  - 3-letter (optional): nam, eur, asi, sam, afr, oce, cam, ant
+Region codes:
+  - 2-letter, for --region and in file names: na, eu, as, sa, af, oc, ca, an
+  - 3-letter, accepted by --region only: nam, eur, asi, sam, afr, oce, cam, ant
 
 Usage:
   python scripts/process_continental_osm.py --list
@@ -20,7 +20,6 @@ Usage:
 """
 
 import argparse
-import tempfile
 import gzip
 import json
 import logging
@@ -31,8 +30,6 @@ import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
-
-from build_global_tiles import NATIVE_ID_FLAGS
 
 logging.basicConfig(
     level=logging.INFO,
@@ -138,6 +135,10 @@ for reg_key, reg_info in CONTINENTAL_REGIONS.items():
 # continent suffix, i.e. what assets/constants.ts names.
 ONLY_LAYERS: set = set()
 
+# The layers the tiles stage builds, one <id>_<code>.geojson.gz each.
+CONTINENTAL_LAYERS = ("osm_substations_polygons", "osm_plants_points", "osm_plants_polygons",
+                      "osm_datacenters", "osm_pipelines_points")
+
 
 def _skip_layer(layer_id: str) -> bool:
     if ONLY_LAYERS and layer_id not in ONLY_LAYERS:
@@ -148,11 +149,6 @@ def _skip_layer(layer_id: str) -> bool:
 
 def resolve_region(key: str) -> Optional[str]:
     return ALIAS_MAP.get(key.strip().lower())
-
-
-def get_region_code(region_key: str, code_style: str = "2letter") -> str:
-    info = CONTINENTAL_REGIONS[region_key]
-    return info["code3"] if code_style == "3letter" else info["code2"]
 
 
 def find_region_pbf(region_key: str) -> Optional[Path]:
@@ -212,6 +208,7 @@ def enrich_continental_tags(code: str, dry_run: bool = False):
         sys.executable,
         str(SCRIPTS_DIR / "enrich_osm_tags.py"),
         str(BUILD_DIR),
+        "--suffix", f"_{code}",
     ]
     run_cmd(cmd, desc=f"enrich_osm_tags ({code})", dry_run=dry_run)
 
@@ -329,90 +326,17 @@ def _build_geojson_layer(src: Path, out_gz: Path, select: Optional[List[str]] = 
         log.info("  ✓ Built %s (%d KiB)", out_gz.name, out_gz.stat().st_size // 1024)
 
 
-def _build_pmtiles_layer(src: Path, out_pmtiles: Path, layer_id: str,
-                         min_zoom: int, max_zoom: int, select: Optional[List[str]] = None,
-                         precision: int = 6, simplification: Optional[int] = None,
-                         max_tile_bytes: int = 500000, flags: Optional[List[str]] = None,
-                         dry_run: bool = False):
-    if _skip_layer(layer_id):
-        return
-    if not src.exists():
-        log.warning("  [skip] Source %s does not exist", src)
-        return
-
-    seq = out_pmtiles.with_suffix(".geojsonl")
-    src_opts = []
-    if src.suffix == ".csv":
-        src_opts = ["-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat",
-                    "-oo", "KEEP_GEOM_COLUMNS=NO"]
-
-    common_opts = []
-    if select:
-        common_opts += ["-select", ",".join(select)]
-    if precision:
-        common_opts += ["-lco", f"COORDINATE_PRECISION={precision}"]
-
-    cmd_seq = [
-        "ogr2ogr", "-f", "GeoJSONSeq", str(seq), str(src),
-        *src_opts, *common_opts, "-lco", "RFC7946=NO"
-    ]
-    run_cmd(cmd_seq, desc=f"ogr2ogr {seq.name}", dry_run=dry_run)
-
-    # tippecanoe needs at least one feature, and --force truncates the target
-    # before it reads the input — so an empty layer is skipped outright.
-    if not dry_run and (not seq.exists() or seq.stat().st_size == 0):
-        log.warning("  [skip] %s has no rows for %s — leaving %s as it was",
-                    src.name, layer_id, out_pmtiles.name)
-        seq.unlink(missing_ok=True)
-        return
-
-    tip = [
-        "tippecanoe", "-o", str(out_pmtiles), "-l", layer_id, "-t", tempfile.gettempdir(),
-        f"--minimum-zoom={min_zoom}",
-        f"--maximum-zoom={max_zoom}",
-        *(flags or []),
-        # `fid` becomes the feature id, as in the world build.
-        *(NATIVE_ID_FLAGS if select and "fid" in select else []),
-    ]
-    if simplification:
-        tip.append(f"--simplification={simplification}")
-    tip += [f"--maximum-tile-bytes={max_tile_bytes}", "--read-parallel", "--force", str(seq)]
-
-    run_cmd(tip, desc=f"tippecanoe {out_pmtiles.name}", dry_run=dry_run)
-    if not dry_run:
-        seq.unlink(missing_ok=True)
-        if out_pmtiles.exists():
-            log.info("  ✓ Built %s (%d KiB)", out_pmtiles.name, out_pmtiles.stat().st_size // 1024)
-
-
 def build_continental_tiles(code: str, dry_run: bool = False):
-    """Step 7: Build PMTiles and GeoJSON.gz for all continental OSM layers."""
-    log.info("=== [Stage: Tiles] Building PMTiles & GeoJSON for '%s' ===", code)
+    """Step 7: Build the GeoJSON.gz layers of one continent."""
+    log.info("=== [Stage: Tiles] Building GeoJSON for '%s' ===", code)
     LAYERS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Transmission Lines — no continental PMTiles.
-    #
-    # `build_global_tiles.py` re-tiles this layer planet-wide from the eight
-    # `transmission_lines_{code}.gpkg` files rather than joining per-continent
-    # archives, so a continental archive would have no consumer: the download
-    # packs are built from the GeoPackages, not the tiles. Re-tiling globally is
-    # what lets the build dedupe the Geofabrik seam overlaps and cut the layer
-    # into voltage classes; see docs/hosting-plan.md. The zoom ladder and the
-    # tippecanoe flags live there too, so this file no longer carries them.
+    # No archive here for the four layers build_global_tiles.py tiles planet-wide
+    # from the CSV and GeoPackage intermediates (transmission, substation points,
+    # generators, pipeline routes): the world build dedupes the Geofabrik seam
+    # overlaps in one merged input, and the download packs read the intermediates.
 
-    # 2. Substation Points PMTiles
-    _build_pmtiles_layer(
-        src=BUILD_DIR / f"substation_osm_{code}.csv",
-        out_pmtiles=LAYERS_DIR / f"osm_substations_points_{code}.pmtiles",
-        layer_id="osm_substations_points",
-        min_zoom=0,
-        max_zoom=13,
-        select=["fid", "name", "nominal_kv", "operator", "sub_type"],
-        flags=["-r1", "--no-tile-size-limit", "--no-feature-limit", "--preserve-input-order"],
-        dry_run=dry_run,
-    )
-
-    # 3. Substation Polygons GeoJSON.gz
+    # 1. Substation Polygons GeoJSON.gz
     _build_geojson_layer(
         src=BUILD_DIR / f"substation_polygons_{code}.gpkg",
         out_gz=LAYERS_DIR / f"osm_substations_polygons_{code}.geojson.gz",
@@ -421,20 +345,7 @@ def build_continental_tiles(code: str, dry_run: bool = False):
         dry_run=dry_run,
     )
 
-    # 4. Generators PMTiles
-    _build_pmtiles_layer(
-        src=BUILD_DIR / f"generator_osm_{code}.csv",
-        out_pmtiles=LAYERS_DIR / f"osm_generators_{code}.pmtiles",
-        layer_id="osm_generators",
-        min_zoom=7,
-        max_zoom=13,
-        max_tile_bytes=2000000,
-        select=["fid", "name", "source", "gen_method", "gen_type", "output_mw", "operator"],
-        flags=["--drop-densest-as-needed", "--extend-zooms-if-still-dropping"],
-        dry_run=dry_run,
-    )
-
-    # 5. Plant Points GeoJSON.gz
+    # 2. Plant Points GeoJSON.gz
     _build_geojson_layer(
         src=BUILD_DIR / f"plant_osm_{code}.csv",
         out_gz=LAYERS_DIR / f"osm_plants_points_{code}.geojson.gz",
@@ -442,7 +353,7 @@ def build_continental_tiles(code: str, dry_run: bool = False):
         dry_run=dry_run,
     )
 
-    # 6. Plant Polygons GeoJSON.gz
+    # 3. Plant Polygons GeoJSON.gz
     _build_geojson_layer(
         src=BUILD_DIR / f"plant_polygons_{code}.gpkg",
         out_gz=LAYERS_DIR / f"osm_plants_polygons_{code}.geojson.gz",
@@ -451,7 +362,7 @@ def build_continental_tiles(code: str, dry_run: bool = False):
         dry_run=dry_run,
     )
 
-    # 7. Data Centers GeoJSON.gz
+    # 4. Data Centers GeoJSON.gz
     _build_geojson_layer(
         src=BUILD_DIR / f"datacenter_osm_{code}.csv",
         out_gz=LAYERS_DIR / f"osm_datacenters_{code}.geojson.gz",
@@ -459,20 +370,7 @@ def build_continental_tiles(code: str, dry_run: bool = False):
         dry_run=dry_run,
     )
 
-    # 8. Pipeline Routes PMTiles
-    _build_pmtiles_layer(
-        src=BUILD_DIR / f"pipeline_routes_{code}.gpkg",
-        out_pmtiles=LAYERS_DIR / f"osm_pipelines_lines_{code}.pmtiles",
-        layer_id="osm_pipelines_lines",
-        min_zoom=2,
-        max_zoom=12,
-        simplification=4,
-        select=["fid", "name", "substance", "operator"],
-        flags=["--drop-densest-as-needed", "--coalesce-densest-as-needed"],
-        dry_run=dry_run,
-    )
-
-    # 9. Pipeline Points GeoJSON.gz
+    # 5. Pipeline Points GeoJSON.gz
     _build_geojson_layer(
         src=BUILD_DIR / f"pipeline_points_{code}.csv",
         out_gz=LAYERS_DIR / f"osm_pipelines_points_{code}.geojson.gz",
@@ -498,8 +396,8 @@ def build_continental_releases(code: str, dry_run: bool = False):
     )
 
 
-def process_region(region_key: str, stage: str = "all", code_style: str = "2letter", dry_run: bool = False):
-    code = get_region_code(region_key, code_style=code_style)
+def process_region(region_key: str, stage: str = "all", dry_run: bool = False):
+    code = CONTINENTAL_REGIONS[region_key]["code2"]
     pbf_path = find_region_pbf(region_key)
 
     if not pbf_path and stage in ("extract", "all"):
@@ -537,17 +435,19 @@ def main():
     )
     parser.add_argument("--region", "-r", type=str, help="Continent name or code (e.g. europe, eu, oc, all)")
     parser.add_argument("--all", action="store_true", help="Process all available continental extracts")
-    parser.add_argument("--stage", "-s", choices=["extract", "enrich", "tiles", "releases", "all"], default="all",
+    parser.add_argument("--stage", "-s", choices=["extract", "tiles", "releases", "all"], default="all",
                         help="Processing stage to run (default: all)")
-    parser.add_argument("--code-style", choices=["2letter", "3letter"], default="2letter",
-                        help="Continent code style in filenames (default: 2letter)")
     parser.add_argument("--only", action="append", metavar="LAYER",
                         help="restrict the tiles stage to this layer id (repeatable), "
-                             "e.g. --only osm_transmission_lines")
+                             "e.g. --only osm_plants_points")
     parser.add_argument("--dry-run", action="store_true", help="Print execution plan without running")
     parser.add_argument("--list", action="store_true", help="List all available continental regions & PBF files")
 
     args = parser.parse_args()
+    if unknown := set(args.only or []) - set(CONTINENTAL_LAYERS):
+        parser.error(f"--only: the continental tiles stage builds no {', '.join(sorted(unknown))} "
+                     f"(it builds {', '.join(CONTINENTAL_LAYERS)}); "
+                     "for a world archive run make global-tiles LAYER=<id>")
     ONLY_LAYERS.update(args.only or [])
 
     if args.list:
@@ -566,11 +466,8 @@ def main():
             sys.exit(1)
         regions_to_process = [resolved]
 
-    if args.stage in ("tiles", "all") and not args.dry_run:
-        from toolchain import require_tippecanoe
-        require_tippecanoe()
     for reg in regions_to_process:
-        success = process_region(reg, stage=args.stage, code_style=args.code_style, dry_run=args.dry_run)
+        success = process_region(reg, stage=args.stage, dry_run=args.dry_run)
         if not success:
             sys.exit(1)
 

@@ -1,0 +1,250 @@
+{
+ "one_region": {
+  "eia_generators": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/eia_generators.geojson.tmp", "<build>/generator_eia.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,plant_code,plant_name,technology,energy_source,nameplate_mw,nerc_region,ba_code,state,op_year,status,gen_status,retirement_year,utility_name,sector_name,pipelines,prime_mover,states,counties,ba,nerc,retail", "-lco", "RFC7946=YES"]
+  ],
+  "osm_plants_polygons": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons.geojson.tmp", "<build>/plant_polygons.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "osm_plants_points": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points.geojson.tmp", "<build>/plant_osm.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "hifld_substations": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/hifld_substations.geojson.tmp", "<build>/substation_hifld.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "hifld_id,name,max_kv,min_kv,kv_range,states,counties,ba,nerc,retail", "-lco", "RFC7946=YES"]
+  ],
+  "osm_substations_points": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/osm_substations_points.geojsonl.tmp", "<build>/substation_osm.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/osm_substations_points.tmp.pmtiles", "-l", "osm_substations_points", "-t", "<tmp>", "--minimum-zoom=4", "--maximum-zoom=13", "-r1", "--no-tile-size-limit", "--no-feature-limit", "--preserve-input-order", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/osm_substations_points.geojsonl"]
+  ],
+  "osm_substations_polygons": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons.geojson.tmp", "<build>/substation_polygons.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "osm_generators": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/osm_generators.geojsonl.tmp", "<build>/generator_osm.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/osm_generators.tmp.pmtiles", "-l", "osm_generators", "-t", "<tmp>", "--minimum-zoom=7", "--maximum-zoom=13", "--drop-densest-as-needed", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=2000000", "--read-parallel", "--force", "<layers>/osm_generators.geojsonl"]
+  ],
+  "osm_datacenters": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters.geojson.tmp", "<build>/datacenter_osm.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "railroads": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/railroads.geojsonl.tmp", "data/raw/railroads/narn_rail_lines.geojson", "-select", "FRAARCID,RROWNER1,NET,PASSNGR,TRACKS,DIVISION,SUBDIV,BRANCH,STATEAB", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/railroads.tmp.pmtiles", "-l", "railroads", "-t", "<tmp>", "--minimum-zoom=4", "--maximum-zoom=13", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--maximum-tile-features=400000", "--simplification=4", "--use-attribute-for-id=FRAARCID", "-TFRAARCID:int", "--maximum-tile-bytes=1000000", "--read-parallel", "--force", "<layers>/railroads.geojsonl"]
+  ],
+  "osm_pipelines_points": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points.geojson.tmp", "<build>/pipeline_points.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "osm_pipelines_lines": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/osm_pipelines_lines.geojsonl.tmp", "<build>/pipeline_routes.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/osm_pipelines_lines.tmp.pmtiles", "-l", "osm_pipelines_lines", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=11", "--simplify-only-low-zooms", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplification=4", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=1000000", "--read-parallel", "--force", "<layers>/osm_pipelines_lines.geojsonl"]
+  ],
+  "hifld_natgas_points": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/hifld_natgas_points.geojson.tmp", "<build>/hifld_natgas_points.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,fac_type,name,operator,state,status,detail,states,counties,ba,nerc,retail", "-lco", "RFC7946=YES"]
+  ],
+  "eia_crude_pipelines": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/eia_crude_pipelines.geojson.tmp", "<build>/eia_crude_pipelines.geojson", "-select", "name,operator", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "eia_product_pipelines": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/eia_product_pipelines.geojson.tmp", "<build>/eia_product_pipelines.geojson", "-select", "name,operator", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "hifld_natgas_lines": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/hifld_natgas_lines.geojsonl.tmp", "<build>/hifld_natgas_lines.gpkg", "-select", "fid,pipe_type,operator,name,states,counties,ba,nerc", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/hifld_natgas_lines.tmp.pmtiles", "-l", "hifld_natgas_lines", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=12", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplification=4", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/hifld_natgas_lines.geojsonl"]
+  ],
+  "countries": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/countries.geojson.tmp", "<build>/countries.gpkg", "-select", "name,iso_a3,color_idx", "-lco", "COORDINATE_PRECISION=5", "-simplify", "0.005", "-lco", "RFC7946=YES"]
+  ],
+  "admin1_boundaries": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/admin1_boundaries.geojson.tmp", "<build>/admin1_boundaries.gpkg", "-select", "code,name,iso_a3,country,color_idx", "-lco", "COORDINATE_PRECISION=5", "-simplify", "0.01", "-lco", "RFC7946=YES"]
+  ],
+  "us_states": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/us_states.geojson.tmp", "<build>/us_states.gpkg", "-select", "geoid,stusps,name,color_idx", "-lco", "COORDINATE_PRECISION=5", "-simplify", "0.005", "-lco", "RFC7946=YES"]
+  ],
+  "us_zcta": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/us_zcta.geojsonl.tmp", "<build>/us_zcta.gpkg", "-select", "zcta5,color_idx", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/us_zcta.tmp.pmtiles", "-l", "us_zcta", "-t", "<tmp>", "--minimum-zoom=4", "--maximum-zoom=11", "--detect-shared-borders", "--coalesce-densest-as-needed", "--extend-zooms-if-still-dropping", "--drop-densest-as-needed", "--simplification=6", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/us_zcta.geojsonl"]
+  ],
+  "nerc_regions": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/nerc_regions.geojson.tmp", "<build>/nerc_regions.gpkg", "-select", "code,sub_nm,region,state,website", "-lco", "COORDINATE_PRECISION=5", "-simplify", "0.005", "-lco", "RFC7946=YES"]
+  ],
+  "control_areas": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/control_areas.geojson.tmp", "<build>/control_areas.gpkg", "-select", "id,name,state,color_idx,tot_cap,peak_ld,min_ld,avail_cap,year,website", "-lco", "COORDINATE_PRECISION=5", "-simplify", "0.005", "-lco", "RFC7946=YES"]
+  ],
+  "eia_ba": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/eia_ba.geojson.tmp", "<build>/eia_ba.gpkg", "-select", "name,abbrev,area_sqmi,color", "-lco", "COORDINATE_PRECISION=5", "-simplify", "0.001", "-lco", "RFC7946=YES"]
+  ],
+  "retail_territories": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/retail_territories.geojsonl.tmp", "<build>/retail_territories.gpkg", "-select", "id,name,type,state,customers,retail_mwh,sumr_peak,wntr_peak,hold_co,ctrl_area,year", "-lco", "COORDINATE_PRECISION=5", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/retail_territories.tmp.pmtiles", "-l", "retail_territories", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=10", "--detect-shared-borders", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplification=6", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/retail_territories.geojsonl"]
+  ],
+  "tribal_lands": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/tribal_lands.geojson.tmp", "<build>/tribal_lands.gpkg", "-select", "name,area_type,recognized,acres_land,acres_wtr,geoid", "-lco", "COORDINATE_PRECISION=5", "-lco", "RFC7946=YES"]
+  ],
+  "bia_tribal_lands": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/bia_tribal_lands.geojson.tmp", "<build>/bia_tribal_lands.geojson", "-select", "LARID,LARNAME,AGENCY", "-lco", "COORDINATE_PRECISION=5", "-lco", "RFC7946=YES"]
+  ],
+  "padus": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/padus.geojsonl.tmp", "<build>/padus.gpkg", "-select", "fid,name,desig,mng_agency,mng_type,own_agency,own_type,gap,access,state,acres,yr_est", "-lco", "COORDINATE_PRECISION=5", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/padus.tmp.pmtiles", "-l", "padus", "-t", "<tmp>", "--minimum-zoom=3", "--maximum-zoom=10", "--detect-shared-borders", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplification=10", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=600000", "--read-parallel", "--force", "<layers>/padus.geojsonl"]
+  ],
+  "crithab": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/crithab.geojsonl.tmp", "<build>/crithab.gpkg", "-select", "entity_id,comname,sciname,spcode,status,listing_st,unitname,subunitnam,effectdate", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/crithab.tmp.pmtiles", "-l", "crithab", "-t", "<tmp>", "--minimum-zoom=3", "--maximum-zoom=13", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplification=4", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/crithab.geojsonl"]
+  ],
+  "hifld_transmission_lines": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/hifld_transmission_lines.geojsonl.tmp", "<build>/transmission_hifld.gpkg", "-select", "ID,VOLTAGE,VOLT_CLASS,OWNER,TYPE,STATUS,SUB_1,SUB_2,states,counties,ba,nerc", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/hifld_transmission_lines.tmp.pmtiles", "-l", "hifld_transmission_lines", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=11", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplification=4", "--maximum-tile-bytes=1000000", "--read-parallel", "--force", "<layers>/hifld_transmission_lines.geojsonl"]
+  ],
+  "osm_transmission_lines": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/osm_transmission_lines.geojsonl.tmp", "<build>/transmission_lines.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/osm_transmission_lines.tmp.pmtiles", "-l", "osm_transmission_lines", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=12", "--simplify-only-low-zooms", "-j", "{\"*\":[\"any\",[\"<=\",\"minz\",2],[\"all\",[\">=\",\"$zoom\",3],[\"<=\",\"minz\",3]],[\"all\",[\">=\",\"$zoom\",4],[\"<=\",\"minz\",4]],[\"all\",[\">=\",\"$zoom\",5],[\"<=\",\"minz\",5]],[\"all\",[\">=\",\"$zoom\",6],[\"<=\",\"minz\",6]],[\"all\",[\">=\",\"$zoom\",7],[\"<=\",\"minz\",7]],[\">=\",\"$zoom\",8]]}", "--simplification=5", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=1000000", "--read-parallel", "--force", "<layers>/osm_transmission_lines.geojsonl"],
+   ["tile-join", "-f", "-pk", "-x", "minz", "-o", "<layers>/osm_transmission_lines.tmp.pmtiles", "<layers>/osm_transmission_lines.world.pmtiles"]
+  ],
+  "county_boundaries": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/county_boundaries.geojsonl.tmp", "<build>/county_boundaries.geojson", "-select", "GEOID,NAME,STUSPS,STATE_NAME,color_idx", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/county_boundaries.tmp.pmtiles", "-l", "county_boundaries", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=8", "--detect-shared-borders", "--coalesce-densest-as-needed", "--extend-zooms-if-still-dropping", "--simplification=8", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/county_boundaries.geojsonl"]
+  ],
+  "nws_zones": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<layers>/nws_zones.geojsonl.tmp", "<build>/nws_zones.geojson", "-select", "ugc,type,name,key", "-lco", "RFC7946=NO"],
+   ["tippecanoe", "-o", "<layers>/nws_zones.tmp.pmtiles", "-l", "nws_zones", "-t", "<tmp>", "--minimum-zoom=2", "--maximum-zoom=8", "--detect-shared-borders", "--coalesce-densest-as-needed", "--extend-zooms-if-still-dropping", "--simplification=8", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<layers>/nws_zones.geojsonl"]
+  ],
+  "ogf_planned_transmission": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/ogf_planned_transmission.geojson.tmp", "<build>/ogf_planned_transmission.gpkg", "-select", "RecordID,ProjectID,Project,Segment,Owner,Status,InfoDate,Type,LineType,MinVolt,MaxVolt,ACDC,CapacityMW,EstYear,FedPerm,StatePerm,Perm_Updat,FP_Filter,SP_Filter,AltName,FromSub,ToSub,AllSub,StatesFull,StatesAbbr,ISO_RTO,PlanAuth,PlanProc,Portfolio,Length_mi,LengthSrc,Link,Link2,Region,Work,states,counties,ba,nerc", "-lco", "RFC7946=YES"]
+  ],
+  "boem_wind_leases": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/boem_wind_leases.geojson.tmp", "<build>/boem_wind_leases.geojson", "-select", "fid,lease,company,project,type,state,acres,date,term", "-lco", "COORDINATE_PRECISION=5", "-lco", "RFC7946=YES"]
+  ],
+  "admin_lines": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/admin_lines.geojson.tmp", "<build>/admin_lines.geojson", "-lco", "COORDINATE_PRECISION=4", "-lco", "RFC7946=YES"]
+  ],
+  "westtec_10yr": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/westtec_10yr.geojson.tmp", "<build>/westtec_10yr.gpkg", "-select", "fid,name,dataset,scenario,upgrade_type,voltage_kv,line_type,length_mi,ogf_ids,states,counties,ba,nerc", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ]
+ },
+ "world": {
+  "osm_substations_points": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_na.geojsonl", "<build>/substation_osm_na.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_eu.geojsonl", "<build>/substation_osm_eu.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_as.geojsonl", "<build>/substation_osm_as.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_sa.geojsonl", "<build>/substation_osm_sa.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_af.geojsonl", "<build>/substation_osm_af.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_oc.geojsonl", "<build>/substation_osm_oc.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_ca.geojsonl", "<build>/substation_osm_ca.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_osm_an.geojsonl", "<build>/substation_osm_an.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["tippecanoe", "-o", "<layers>/osm_substations_points.tmp.pmtiles", "-l", "osm_substations_points", "-t", "<tmp>/global-tiles", "--minimum-zoom=4", "--maximum-zoom=13", "-r1", "--no-tile-size-limit", "--no-feature-limit", "--preserve-input-order", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=500000", "--read-parallel", "--force", "<tmp>/global-tiles/osm_substations_points.geojsonl"]
+  ],
+  "osm_generators": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_na.geojsonl", "<build>/generator_osm_na.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_eu.geojsonl", "<build>/generator_osm_eu.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_as.geojsonl", "<build>/generator_osm_as.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_sa.geojsonl", "<build>/generator_osm_sa.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_af.geojsonl", "<build>/generator_osm_af.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_oc.geojsonl", "<build>/generator_osm_oc.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_ca.geojsonl", "<build>/generator_osm_ca.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/generator_osm_an.geojsonl", "<build>/generator_osm_an.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,gen_method,gen_type,output_mw,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["tippecanoe", "-o", "<layers>/osm_generators.tmp.pmtiles", "-l", "osm_generators", "-t", "<tmp>/global-tiles", "--minimum-zoom=7", "--maximum-zoom=13", "--drop-densest-as-needed", "--use-attribute-for-id=fid", "-Tfid:int", "--maximum-tile-bytes=2000000", "--read-parallel", "--force", "<tmp>/global-tiles/osm_generators.geojsonl"]
+  ],
+  "osm_pipelines_lines": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_na.geojsonl", "<build>/pipeline_routes_na.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_eu.geojsonl", "<build>/pipeline_routes_eu.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_as.geojsonl", "<build>/pipeline_routes_as.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_sa.geojsonl", "<build>/pipeline_routes_sa.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_af.geojsonl", "<build>/pipeline_routes_af.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_oc.geojsonl", "<build>/pipeline_routes_oc.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_ca.geojsonl", "<build>/pipeline_routes_ca.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/pipeline_routes_an.geojsonl", "<build>/pipeline_routes_an.gpkg", "-select", "fid,name,substance,operator", "-lco", "COORDINATE_PRECISION=6"],
+   ["tippecanoe", "-o", "<layers>/osm_pipelines_lines.tmp.pmtiles", "-l", "osm_pipelines_lines", "-t", "<tmp>/global-tiles", "--minimum-zoom=2", "--maximum-zoom=11", "--drop-densest-as-needed", "--coalesce-densest-as-needed", "--simplify-only-low-zooms", "--use-attribute-for-id=fid", "-Tfid:int", "--simplification=4", "--maximum-tile-bytes=1000000", "--read-parallel", "--force", "<tmp>/global-tiles/osm_pipelines_lines.geojsonl"]
+  ],
+  "osm_transmission_lines": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_na.geojsonl", "<build>/transmission_lines_na.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_eu.geojsonl", "<build>/transmission_lines_eu.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_as.geojsonl", "<build>/transmission_lines_as.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_sa.geojsonl", "<build>/transmission_lines_sa.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_af.geojsonl", "<build>/transmission_lines_af.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_oc.geojsonl", "<build>/transmission_lines_oc.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_ca.geojsonl", "<build>/transmission_lines_ca.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/transmission_lines_an.geojsonl", "<build>/transmission_lines_an.gpkg", "-select", "fid,nominal_kv,operator,name,is_undergrnd,is_dc,minz", "-lco", "COORDINATE_PRECISION=6"],
+   ["tippecanoe", "-o", "<build>/global-tx/transmission_world.pmtiles", "-l", "osm_transmission_lines", "-t", "<build>/global-tx", "--minimum-zoom=2", "--maximum-zoom=12", "-j", "{\"*\":[\"any\",[\"<=\",\"minz\",2],[\"all\",[\">=\",\"$zoom\",3],[\"<=\",\"minz\",3]],[\"all\",[\">=\",\"$zoom\",4],[\"<=\",\"minz\",4]],[\"all\",[\">=\",\"$zoom\",5],[\"<=\",\"minz\",5]],[\"all\",[\">=\",\"$zoom\",6],[\"<=\",\"minz\",6]],[\"all\",[\">=\",\"$zoom\",7],[\"<=\",\"minz\",7]],[\">=\",\"$zoom\",8]]}", "--simplification=5", "--simplify-only-low-zooms", "--maximum-tile-bytes=1000000", "--use-attribute-for-id=fid", "-Tfid:int", "--read-parallel", "--force", "<build>/global-tx/transmission_world.geojsonl"],
+   ["tile-join", "-f", "-pk", "-x", "minz", "-o", "<layers>/osm_transmission_lines.tmp.pmtiles", "<build>/global-tx/transmission_world.pmtiles"]
+  ],
+  "osm_substations_polygons": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_na.geojsonl", "<build>/substation_polygons_na.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_eu.geojsonl", "<build>/substation_polygons_eu.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_as.geojsonl", "<build>/substation_polygons_as.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_sa.geojsonl", "<build>/substation_polygons_sa.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_af.geojsonl", "<build>/substation_polygons_af.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_oc.geojsonl", "<build>/substation_polygons_oc.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_ca.geojsonl", "<build>/substation_polygons_ca.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/substation_polygons_an.geojsonl", "<build>/substation_polygons_an.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6"],
+   ["tippecanoe", "-o", "<layers>/osm_substations_polygons.tmp.pmtiles", "-l", "osm_substations_polygons", "-t", "<tmp>/global-tiles", "--minimum-zoom=9", "--maximum-zoom=12", "--no-tile-size-limit", "--no-feature-limit", "--use-attribute-for-id=fid", "-Tfid:int", "--read-parallel", "--force", "<tmp>/global-tiles/osm_substations_polygons.geojsonl"]
+  ],
+  "osm_plants_polygons": [
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_na.geojsonl", "<build>/plant_polygons_na.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_eu.geojsonl", "<build>/plant_polygons_eu.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_as.geojsonl", "<build>/plant_polygons_as.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_sa.geojsonl", "<build>/plant_polygons_sa.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_af.geojsonl", "<build>/plant_polygons_af.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_oc.geojsonl", "<build>/plant_polygons_oc.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_ca.geojsonl", "<build>/plant_polygons_ca.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["ogr2ogr", "-f", "GeoJSONSeq", "<tmp>/global-merge/plant_polygons_an.geojsonl", "<build>/plant_polygons_an.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6"],
+   ["tippecanoe", "-o", "<layers>/osm_plants_polygons.tmp.pmtiles", "-l", "osm_plants_polygons", "-t", "<tmp>/global-tiles", "--minimum-zoom=5", "--maximum-zoom=12", "--no-tile-size-limit", "--no-feature-limit", "--use-attribute-for-id=fid", "-Tfid:int", "--read-parallel", "--force", "<tmp>/global-tiles/osm_plants_polygons.geojsonl"]
+  ]
+ },
+ "continental": {
+  "na": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_na.geojson", "<build>/substation_polygons_na.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_na.geojson", "<build>/plant_osm_na.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_na.geojson", "<build>/plant_polygons_na.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_na.geojson", "<build>/datacenter_osm_na.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_na.geojson", "<build>/pipeline_points_na.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "eu": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_eu.geojson", "<build>/substation_polygons_eu.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_eu.geojson", "<build>/plant_osm_eu.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_eu.geojson", "<build>/plant_polygons_eu.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_eu.geojson", "<build>/datacenter_osm_eu.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_eu.geojson", "<build>/pipeline_points_eu.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "as": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_as.geojson", "<build>/substation_polygons_as.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_as.geojson", "<build>/plant_osm_as.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_as.geojson", "<build>/plant_polygons_as.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_as.geojson", "<build>/datacenter_osm_as.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_as.geojson", "<build>/pipeline_points_as.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "sa": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_sa.geojson", "<build>/substation_polygons_sa.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_sa.geojson", "<build>/plant_osm_sa.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_sa.geojson", "<build>/plant_polygons_sa.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_sa.geojson", "<build>/datacenter_osm_sa.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_sa.geojson", "<build>/pipeline_points_sa.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "af": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_af.geojson", "<build>/substation_polygons_af.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_af.geojson", "<build>/plant_osm_af.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_af.geojson", "<build>/plant_polygons_af.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_af.geojson", "<build>/datacenter_osm_af.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_af.geojson", "<build>/pipeline_points_af.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "oc": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_oc.geojson", "<build>/substation_polygons_oc.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_oc.geojson", "<build>/plant_osm_oc.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_oc.geojson", "<build>/plant_polygons_oc.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_oc.geojson", "<build>/datacenter_osm_oc.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_oc.geojson", "<build>/pipeline_points_oc.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "ca": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_ca.geojson", "<build>/substation_polygons_ca.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_ca.geojson", "<build>/plant_osm_ca.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_ca.geojson", "<build>/plant_polygons_ca.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_ca.geojson", "<build>/datacenter_osm_ca.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_ca.geojson", "<build>/pipeline_points_ca.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ],
+  "an": [
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_substations_polygons_an.geojson", "<build>/substation_polygons_an.gpkg", "-select", "fid,name,nominal_kv,operator,sub_type", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_points_an.geojson", "<build>/plant_osm_an.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_plants_polygons_an.geojson", "<build>/plant_polygons_an.gpkg", "-select", "fid,name,source,output_mw,operator,start_date", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_datacenters_an.geojson", "<build>/datacenter_osm_an.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-select", "fid,name,operator,website,addr_city,addr_state,start_date,im3_sqft,im3_ref", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"],
+   ["ogr2ogr", "-f", "GeoJSON", "<layers>/osm_pipelines_points_an.geojson", "<build>/pipeline_points_an.csv", "-oo", "X_POSSIBLE_NAMES=lon", "-oo", "Y_POSSIBLE_NAMES=lat", "-oo", "KEEP_GEOM_COLUMNS=NO", "-where", "pipeline != 'valve'", "-lco", "COORDINATE_PRECISION=6", "-lco", "RFC7946=YES"]
+  ]
+ }
+}

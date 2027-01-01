@@ -5,7 +5,8 @@
 // or the visitor approved it this session); any other gets no source — nothing
 // is fetched — and the status 'pending-approval'. Sources and layers are added
 // directly (not through applyLayerPlan, which reads registry visibility),
-// below the first My Data / highlight / draw layer. Idempotent; a no-op
+// below the first My Data / highlight / draw layer; areas and images go lower,
+// beneath the infrastructure. Idempotent; a no-op
 // before the map has loaded. A feature service is (re)loaded only when its
 // source is new or changed, no loader runs for it, or it was just switched
 // on; otherwise its loader is handed the current copy and the moveend refresh
@@ -33,6 +34,9 @@ import { setMapLayerVisibility } from '../layers/layer-plan.js';
 /** Layers services draw beneath: My Data, the search/table/user highlights and the draw control. */
 const ABOVE_SERVICES = /^(user-|highlight-|gl-draw-)/;
 
+/** The bottom of the infrastructure stack (add-all-layers.ts): areas and images draw beneath it. */
+const INFRASTRUCTURE = /^(osm-substations-polygons|osm-plants-polygons|railroads)/;
+
 interface Drawn { sourceKey: string; layersKey: string; layers: LayerSpecification[]; visible: boolean }
 const drawn = new Map<string, Drawn>();
 
@@ -41,7 +45,12 @@ const drawn = new Map<string, Drawn>();
 export interface LibraryEntry {
   id: string; title: string; category: string; kind: LinkedService['kind']; url: string; layer?: string;
   credit: string; licence: string; source: string; host: string; description: string;
+  popup?: PopupField[];
+  /** How often service-refresh.ts reloads it while it is shown; absent = not live. */
+  refreshMinutes?: number;
 }
+/** One popup row: a feature field, its label, and how to show the value (`values` maps codes to words). */
+export interface PopupField { field: string; label: string; format?: 'date' | 'acres' | 'percent' | 'round'; values?: Record<string, string> }
 let library: LibraryEntry[] | null = null;
 let libraryLoad: Promise<void> | null = null;
 
@@ -91,8 +100,10 @@ function removeDrawn(id: string) {
   unloadService(id);
 }
 
-function beforeId(): string | undefined {
-  return state.map!.getStyle()?.layers?.find(l => ABOVE_SERVICES.test(l.id))?.id;
+function beforeId(type: LayerSpecification['type']): string | undefined {
+  const layers = state.map!.getStyle()?.layers ?? [];
+  const under = type === 'fill' || type === 'raster' ? layers.find(l => INFRASTRUCTURE.test(l.id)) : undefined;
+  return (under ?? layers.find(l => ABOVE_SERVICES.test(l.id)))?.id;
 }
 
 export function renderServices(): void {
@@ -122,8 +133,7 @@ export function renderServices(): void {
       } else {
         for (const l of prev.layers) if (map.getLayer(l.id)) map.removeLayer(l.id);
       }
-      const before = beforeId();
-      for (const l of layers) map.addLayer(l, before);
+      for (const l of layers) map.addLayer(l, beforeId(l.type));
     } else {
       for (const l of layers) {
         const old = prev.layers.find(o => o.id === l.id);

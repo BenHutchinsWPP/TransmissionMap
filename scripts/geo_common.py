@@ -4,6 +4,10 @@ The CSV is the attribute table with the geometry replaced by a representative
 point (lon/lat), so it stays human-browsable without a GIS tool.
 
 `sha256_file(path)` is the full-hex file hash the route, publish and data-version scripts share.
+
+`run_sub_feed` and `write_live_feed` hold the live feeds' last-good fallback: a sub-feed whose pull is not
+good keeps its features from the previous output file, and the file says so (fetch_wildfire_live.py,
+fetch_nws_alerts.py).
 """
 import argparse
 import gzip
@@ -46,18 +50,61 @@ def write_json_atomic(obj, path, **json_kwargs):
 def read_prev_feed_last_ok(path):
     """Top-level `feed_last_ok` dict (subfeed → ISO timestamp of its last
     successful pull) from the previous run's output file; {} when the file is
-    absent/unreadable or predates the field. Used by the live-feed fetch
-    scripts (fetch_nws_alerts.py, fetch_wildfire_live.py) to carry outage
-    duration forward: on a subfeed failure the previous stamp survives, so
-    the frontend chip can say how old the carried data is."""
+    absent/unreadable, predates the field or is an invented `sample`.
+    `write_live_feed` uses it to carry outage duration forward: on a subfeed
+    failure the previous stamp survives, so the frontend chip can say how old
+    the carried data is."""
     try:
-        if str(path).endswith(".gz"):
-            with gzip.open(path, "rt", encoding="utf-8") as f:
-                return json.load(f).get("feed_last_ok") or {}
-        with open(path) as f:
-            return json.load(f).get("feed_last_ok") or {}
+        with gzip.open(path, "rt", encoding="utf-8") if str(path).endswith(".gz") else open(path) as f:
+            previous = json.load(f)
+        return {} if previous.get("sample") else previous.get("feed_last_ok") or {}
     except Exception:
         return {}
+
+
+def _is_good_pull(status):
+    """True for "ok" and "fallback-*", which is a good pull of an older product."""
+    return status == "ok" or status.startswith("fallback-")
+
+
+def run_sub_feed(name, fetch, load_previous, feed_status):
+    """Features of one sub-feed of a live feed, or its last good ones when the pull is not good.
+
+    `fetch()` returns (features, status): "ok", "fallback-*", or any other status, such as "degraded", to
+    drop the pull. An exception from it counts as "failed". `load_previous()` returns the last good
+    features; it is called only when they are needed. The status goes into `feed_status[name]`.
+    """
+    error = ""
+    try:
+        result = fetch()
+    except Exception as e:
+        result, error = ([], "failed"), f" ({e})"
+    features, status = result
+    feed_status[name] = status
+    if not _is_good_pull(status):
+        print(f"  WARNING: {name} {status}{error}; keeping the last good features", file=sys.stderr)
+        features = load_previous()
+    print(f"  {name}: {len(features)} features ({status})", file=sys.stderr)
+    return features
+
+
+def write_live_feed(path, collection, feed_status, generated_utc, **trailing):
+    """Finish a live feed's FeatureCollection and write it to `path` atomically.
+
+    `collection` holds "type", "features" and any key that comes before the envelope. Adds
+    `generated_utc`, `feed_status` and `feed_last_ok` (this run's time after a good pull, else the
+    stamp in the file being replaced), then the `trailing` keys. These top-level keys are there even
+    when `features` is empty, because the page's staleness check reads them then. The first feature
+    carries `feed_status` too: the page reads it there, and stamping all of some 40,000 features would
+    bloat the file.
+    """
+    if collection["features"]:
+        collection["features"][0]["properties"]["feed_status"] = feed_status
+    last_ok_prev = read_prev_feed_last_ok(path)
+    last_ok = {name: generated_utc if _is_good_pull(status) else last_ok_prev.get(name)
+               for name, status in feed_status.items()}
+    write_json_atomic({**collection, "generated_utc": generated_utc, "feed_status": feed_status,
+                       "feed_last_ok": last_ok, **trailing}, path)
 
 
 def write_shp_csv(gdf, shp, indent=""):

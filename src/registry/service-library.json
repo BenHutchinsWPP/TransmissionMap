@@ -497,7 +497,8 @@
   "licence": "Free to use with credit (NDMC)",
   "source": "https://droughtmonitor.unl.edu/",
   "host": "services5.arcgis.com",
-  "description": "Current drought intensity D0-D4 (NDMC, USDA, NOAA)."
+  "description": "Current drought intensity D0-D4 (NDMC, USDA, NOAA).",
+  "refreshMinutes": 1440
  },
  {
   "id": "nlcd-2021",
@@ -618,7 +619,8 @@
   "licence": "Public domain (NOAA/NWS)",
   "source": "https://www.spc.noaa.gov/products/outlook/day1otlk.html",
   "host": "mapservices.weather.noaa.gov",
-  "description": "Storm Prediction Center day 1 categorical severe-weather outlook."
+  "description": "Storm Prediction Center day 1 categorical severe-weather outlook.",
+  "refreshMinutes": 30
  },
  {
   "id": "nhc-outlook",
@@ -638,7 +640,8 @@
   "licence": "Public domain (NOAA/NWS)",
   "source": "https://www.nhc.noaa.gov/gis/",
   "host": "mapservices.weather.noaa.gov",
-  "description": "National Hurricane Center two- and seven-day tropical weather outlook."
+  "description": "National Hurricane Center two- and seven-day tropical weather outlook.",
+  "refreshMinutes": 30
  },
  {
   "id": "nowcoast-cyclone-cone",
@@ -658,7 +661,8 @@
   "licence": "Public domain (NOAA); Fees none, AccessConstraints none",
   "source": "https://www.nhc.noaa.gov/aboutcone.shtml",
   "host": "nowcoast.noaa.gov",
-  "description": "Forecast cone of uncertainty for active tropical cyclones (NOAA nowCOAST)."
+  "description": "Forecast cone of uncertainty for active tropical cyclones (NOAA nowCOAST).",
+  "refreshMinutes": 30
  },
  {
   "id": "usgs-qfaults",
@@ -715,7 +719,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (USGS)",
   "source": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php",
   "host": "earthquake.usgs.gov",
-  "description": "Live feed of earthquakes magnitude 2.5 and above in the past day (USGS)."
+  "description": "Live feed of earthquakes magnitude 2.5 and above in the past day (USGS).",
+  "refreshMinutes": 5
  },
  {
   "id": "blm-surface-management",
@@ -1138,7 +1143,8 @@
   "licence": "Free; underlying NOAA data public domain",
   "source": "https://mesonet.agron.iastate.edu/GIS/goes.phtml",
   "host": "mesonet.agron.iastate.edu",
-  "description": "GOES East visible satellite imagery (Iowa Environmental Mesonet)."
+  "description": "GOES East visible satellite imagery (Iowa Environmental Mesonet).",
+  "refreshMinutes": 6
  },
  {
   "id": "nowcoast-sea-surface-temp",
@@ -1158,7 +1164,8 @@
   "licence": "Public domain (NOAA); Fees none, AccessConstraints none",
   "source": "UNKNOWN",
   "host": "nowcoast.noaa.gov",
-  "description": "Global sea surface temperature (NOAA nowCOAST)."
+  "description": "Global sea surface temperature (NOAA nowCOAST).",
+  "refreshMinutes": 60
  },
  {
   "id": "nowcoast-lightning",
@@ -1178,7 +1185,8 @@
   "licence": "Public domain (NOAA); Fees none, AccessConstraints none",
   "source": "https://ocean.weather.gov/lightning/",
   "host": "nowcoast.noaa.gov",
-  "description": "Lightning strike density (NOAA nowCOAST)."
+  "description": "Lightning strike density (NOAA nowCOAST).",
+  "refreshMinutes": 15
  },
  {
   "id": "nowcoast-water-vapor",
@@ -1198,7 +1206,8 @@
   "licence": "Public domain (NOAA); Fees none, AccessConstraints none",
   "source": "UNKNOWN",
   "host": "nowcoast.noaa.gov",
-  "description": "GOES water vapor imagery (NOAA nowCOAST)."
+  "description": "GOES water vapor imagery (NOAA nowCOAST).",
+  "refreshMinutes": 15
  },
  {
   "id": "noaa-radar-impact-zones",
@@ -2051,7 +2060,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.spc.noaa.gov/products/fire_wx/overview.html",
   "host": "mapservices.weather.noaa.gov",
-  "description": "SPC day-1 elevated, critical and extremely critical fire-weather areas; empty on quiet days."
+  "description": "SPC day-1 elevated, critical and extremely critical fire-weather areas; empty on quiet days.",
+  "refreshMinutes": 60
  },
  {
   "id": "usace-nid-dams",
@@ -2187,7 +2197,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.cpc.ncep.noaa.gov/products/GIS/GIS_DATA/us_tempprcpfcst/index.php",
   "host": "mapservices.weather.noaa.gov",
-  "description": "Probability of above or below normal temperature 8-14 days out (CPC), for load and gas-burn outlooks."
+  "description": "Probability of above or below normal temperature 8-14 days out (CPC), for load and gas-burn outlooks.",
+  "refreshMinutes": 360
  },
  {
   "id": "wpc-winter-storm-severity",
@@ -2205,7 +2216,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.wpc.ncep.noaa.gov/wwd/wssi/wssi.php",
   "host": "mapservices.weather.noaa.gov",
-  "description": "WPC Winter Storm Severity Index, overall impact for days 1-3; empty without a forecast storm."
+  "description": "WPC Winter Storm Severity Index, overall impact for days 1-3; empty without a forecast storm.",
+  "refreshMinutes": 60
  },
  {
   "id": "eia-padd",
@@ -2714,7 +2726,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.cpc.ncep.noaa.gov/products/predictions/long_range/seasonal.php",
   "host": "mapservices.weather.noaa.gov",
-  "description": "Probability of above or below normal temperature for the next three-month season (CPC), for seasonal load planning."
+  "description": "Probability of above or below normal temperature for the next three-month season (CPC), for seasonal load planning.",
+  "refreshMinutes": 1440
  },
  {
   "id": "cpc-seasonal-drought",
@@ -2732,7 +2745,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.cpc.ncep.noaa.gov/products/Drought/",
   "host": "mapservices.weather.noaa.gov",
-  "description": "Where drought is expected to develop, persist or end over the season (CPC); hydro output and thermal cooling water."
+  "description": "Where drought is expected to develop, persist or end over the season (CPC); hydro output and thermal cooling water.",
+  "refreshMinutes": 1440
  },
  {
   "id": "cpc-hazards-temp-3-7-day",
@@ -2750,7 +2764,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.cpc.ncep.noaa.gov/products/predictions/threats/threats.php",
   "host": "mapservices.weather.noaa.gov",
-  "description": "Excessive heat and much-below-normal cold expected 3-7 days out (CPC hazards outlook); empty when none is forecast."
+  "description": "Excessive heat and much-below-normal cold expected 3-7 days out (CPC hazards outlook); empty when none is forecast.",
+  "refreshMinutes": 360
  },
  {
   "id": "wpc-river-flood-outlook",
@@ -2768,7 +2783,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
   "source": "https://www.wpc.ncep.noaa.gov/nationalfloodoutlook/",
   "host": "mapservices.weather.noaa.gov",
-  "description": "Where significant river flooding is possible, likely or occurring over the next week (WPC); empty on quiet weeks."
+  "description": "Where significant river flooding is possible, likely or occurring over the next week (WPC); empty on quiet weeks.",
+  "refreshMinutes": 180
  },
  {
   "id": "usgs-3dep-lidar",
@@ -2821,7 +2837,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NIFC)",
   "source": "https://www.nifc.gov/nicc/predictive-services/outlooks",
   "host": "fsapps.nwcg.gov",
-  "description": "Fuel dryness and high-risk days by area: green moist, yellow dry, brown very dry, orange critical burning weather, red ignition trigger such as lightning."
+  "description": "Fuel dryness and high-risk days by area: green moist, yellow dry, brown very dry, orange critical burning weather, red ignition trigger such as lightning.",
+  "refreshMinutes": 180
  },
  {
   "id": "nifc-monthly-fire-potential",
@@ -2858,7 +2875,8 @@
   "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NIFC)",
   "source": "https://www.nifc.gov/nicc/predictive-services/outlooks",
   "host": "fsapps.nwcg.gov",
-  "description": "This month's chance of significant wildfires by area: red above normal, pale grey normal, green below normal."
+  "description": "This month's chance of significant wildfires by area: red above normal, pale grey normal, green below normal.",
+  "refreshMinutes": 1440
  },
  {
   "id": "nifc-fire-history",
@@ -2898,6 +2916,419 @@
   "licence": "No use restriction stated; no warranty, not a legal document (NIFC)",
   "source": "https://www.arcgis.com/home/item.html?id=5e72b1699bf74eefb3f3aff6f4ba5511",
   "host": "services3.arcgis.com",
-  "description": "Wildfire and prescribed-fire perimeters from 2020 to today. Zoom in to load."
+  "description": "Wildfire and prescribed-fire perimeters from 2020 to today. Zoom in to load.",
+  "refreshMinutes": 60
+ },
+ {
+  "id": "nifc-fires-last-24h",
+  "title": "Fires reported in the last 24 hours",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Incident_Locations_Last24h/FeatureServer",
+  "layer": "0",
+  "style": {
+   "kind": "circle",
+   "color": "#e600c8",
+   "opacity": 1,
+   "radius": 8,
+   "by": {
+    "field": "IncidentTypeCategory",
+    "categories": [
+     [
+      "WF",
+      "#e600c8"
+     ],
+     [
+      "RX",
+      "#8a94a0"
+     ]
+    ]
+   },
+   "minzoom": 2
+  },
+  "minzoom": 2,
+  "credit": "National Interagency Fire Center (WFIGS) and contributing agencies",
+  "licence": "No use restriction stated; no warranty, not a legal document (NIFC)",
+  "source": "https://www.arcgis.com/home/item.html?id=86d37ca795894409883bb46b84c2adb6",
+  "host": "services3.arcgis.com",
+  "description": "New fires across the US: pink is a wildfire, grey is a prescribed burn. Size and containment are often blank in the first hours.",
+  "refreshMinutes": 10,
+  "popup": [
+   {
+    "field": "IncidentName",
+    "label": "Name"
+   },
+   {
+    "field": "IncidentTypeCategory",
+    "label": "Type",
+    "values": {
+     "WF": "Wildfire",
+     "RX": "Prescribed burn"
+    }
+   },
+   {
+    "field": "FireDiscoveryDateTime",
+    "label": "Reported",
+    "format": "date"
+   },
+   {
+    "field": "IncidentSize",
+    "label": "Size",
+    "format": "acres"
+   },
+   {
+    "field": "PercentContained",
+    "label": "Contained",
+    "format": "percent"
+   },
+   {
+    "field": "FireCause",
+    "label": "Cause"
+   },
+   {
+    "field": "POOCounty",
+    "label": "County"
+   },
+   {
+    "field": "POOState",
+    "label": "State"
+   },
+   {
+    "field": "FireOutDateTime",
+    "label": "Out",
+    "format": "date"
+   }
+  ]
+ },
+ {
+  "id": "nifc-fire-danger",
+  "title": "Fire danger by area",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/PSA_ERC_and_BI_Percentiles_and_Trends/FeatureServer",
+  "layer": "0",
+  "style": {
+   "kind": "fill",
+   "color": "#6fae5c",
+   "opacity": 0.4,
+   "by": {
+    "field": "avg_erc_percentile",
+    "stops": [
+     [
+      0,
+      "#4f9d69"
+     ],
+     [
+      60,
+      "#a6c34c"
+     ],
+     [
+      80,
+      "#ffd43b"
+     ],
+     [
+      90,
+      "#f76707"
+     ],
+     [
+      97,
+      "#b3001b"
+     ]
+    ]
+   },
+   "minzoom": 2
+  },
+  "minzoom": 2,
+  "credit": "National Interagency Fire Center; USDA Forest Service Fire Environment Mapping System",
+  "licence": "No use restriction stated; no warranty, not a legal document (USDA Forest Service)",
+  "source": "https://www.arcgis.com/home/item.html?id=032339e83d794f9dbf544fb320723670",
+  "host": "services3.arcgis.com",
+  "description": "How dry fuels are today compared with 2005-2022 (energy release component percentile): green is low, yellow 80th, orange 90th, dark red 97th and above. Updated daily.",
+  "refreshMinutes": 180,
+  "popup": [
+   {
+    "field": "PSANAME",
+    "label": "Area"
+   },
+   {
+    "field": "avg_erc_percentile",
+    "label": "Dryness percentile",
+    "format": "round"
+   },
+   {
+    "field": "avg_erc_fcast_percentile",
+    "label": "Dryness percentile, forecast",
+    "format": "round"
+   },
+   {
+    "field": "avg_erc_trend",
+    "label": "Trend"
+   },
+   {
+    "field": "avg_bi_percentile",
+    "label": "Fire intensity percentile",
+    "format": "round"
+   },
+   {
+    "field": "update_date",
+    "label": "Updated"
+   }
+  ]
+ },
+ {
+  "id": "goes-west-color",
+  "title": "GOES West satellite (color)",
+  "category": "weather",
+  "kind": "wms",
+  "url": "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi",
+  "layer": "GOES-West_ABI_GeoColor",
+  "style": {
+   "kind": "raster",
+   "color": "#4a7a96",
+   "opacity": 0.85
+  },
+  "credit": "NASA EOSDIS GIBS; NOAA GOES",
+  "licence": "NASA Earthdata open data policy; public domain, citation requested",
+  "source": "https://nasa-gibs.github.io/gibs-api-docs/",
+  "host": "gibs.earthdata.nasa.gov",
+  "description": "Satellite view of the West in natural-looking color, for clouds and smoke; night shows infrared clouds and city lights. About two hours old.",
+  "refreshMinutes": 10
+ },
+ {
+  "id": "goes-west-fire-temp",
+  "title": "GOES West fire temperature",
+  "category": "weather",
+  "kind": "wms",
+  "url": "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi",
+  "layer": "GOES-West_ABI_FireTemp",
+  "style": {
+   "kind": "raster",
+   "color": "#c92a2a",
+   "opacity": 0.8
+  },
+  "credit": "NASA EOSDIS GIBS; NOAA GOES",
+  "licence": "NASA Earthdata open data policy; public domain, citation requested",
+  "source": "https://nasa-gibs.github.io/gibs-api-docs/",
+  "host": "gibs.earthdata.nasa.gov",
+  "description": "Satellite view that brings out heat: fires show red, then yellow, then white as they get hotter. About two hours old; clouds hide fires.",
+  "refreshMinutes": 10
+ },
+ {
+  "id": "spc-dry-thunderstorms-day1",
+  "title": "Dry thunderstorm outlook (day 1)",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://mapservices.weather.noaa.gov/vector/rest/services/fire_weather/SPC_firewx/MapServer",
+  "layer": "2",
+  "style": {
+   "kind": "fill",
+   "color": "#7b1fa2",
+   "opacity": 0.45,
+   "by": {
+    "field": "dn",
+    "categories": [
+     [
+      5,
+      "#b388d9"
+     ],
+     [
+      8,
+      "#7b1fa2"
+     ]
+    ]
+   },
+   "minzoom": 2
+  },
+  "minzoom": 2,
+  "credit": "NOAA National Weather Service, Storm Prediction Center",
+  "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
+  "source": "https://www.spc.noaa.gov/products/fire_wx/overview.html",
+  "host": "mapservices.weather.noaa.gov",
+  "description": "Where lightning with little rain could start fires today: light purple isolated storms, dark purple scattered storms. Empty on quiet days.",
+  "refreshMinutes": 60,
+  "popup": [
+   {
+    "field": "dn",
+    "label": "Outlook",
+    "values": {
+     "5": "Isolated dry thunderstorms",
+     "8": "Scattered dry thunderstorms"
+    }
+   },
+   {
+    "field": "idp_filedate",
+    "label": "Issued",
+    "format": "date"
+   }
+  ]
+ },
+ {
+  "id": "spc-dry-thunderstorms-day2",
+  "title": "Dry thunderstorm outlook (day 2)",
+  "category": "hazards",
+  "kind": "arcgis-feature",
+  "url": "https://mapservices.weather.noaa.gov/vector/rest/services/fire_weather/SPC_firewx/MapServer",
+  "layer": "5",
+  "style": {
+   "kind": "fill",
+   "color": "#7b1fa2",
+   "opacity": 0.45,
+   "by": {
+    "field": "dn",
+    "categories": [
+     [
+      5,
+      "#b388d9"
+     ],
+     [
+      8,
+      "#7b1fa2"
+     ]
+    ]
+   },
+   "minzoom": 2
+  },
+  "minzoom": 2,
+  "credit": "NOAA National Weather Service, Storm Prediction Center",
+  "licence": "Public domain (US federal work, 17 U.S.C. 105); no use restriction stated (NOAA)",
+  "source": "https://www.spc.noaa.gov/products/fire_wx/overview.html",
+  "host": "mapservices.weather.noaa.gov",
+  "description": "Where lightning with little rain could start fires tomorrow: light purple isolated storms, dark purple scattered storms. Empty on quiet days.",
+  "refreshMinutes": 60,
+  "popup": [
+   {
+    "field": "dn",
+    "label": "Outlook",
+    "values": {
+     "5": "Isolated dry thunderstorms",
+     "8": "Scattered dry thunderstorms"
+    }
+   },
+   {
+    "field": "idp_filedate",
+    "label": "Issued",
+    "format": "date"
+   }
+  ]
+ },
+ {
+  "id": "airnow-pm25",
+  "title": "Air quality, PM2.5 (preliminary)",
+  "category": "environment",
+  "kind": "arcgis-feature",
+  "url": "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/AirNowLatestContoursPM25/FeatureServer",
+  "layer": "0",
+  "style": {
+   "kind": "fill",
+   "color": "#00e400",
+   "opacity": 0.3,
+   "by": {
+    "field": "gridcode",
+    "categories": [
+     [
+      1,
+      "#00e400"
+     ],
+     [
+      2,
+      "#ffff00"
+     ],
+     [
+      3,
+      "#ff7e00"
+     ],
+     [
+      4,
+      "#ff0000"
+     ],
+     [
+      5,
+      "#8f3f97"
+     ],
+     [
+      6,
+      "#7e0023"
+     ]
+    ]
+   },
+   "minzoom": 2
+  },
+  "minzoom": 2,
+  "credit": "Federal, state, local and tribal air quality agencies and the EPA AirNow program; preliminary data",
+  "licence": "No use constraints (EPA); AirNow asks for the label \"preliminary\", agency credit and AQI colors",
+  "source": "https://www.arcgis.com/home/item.html?id=47d857fe6dae45c08fd7f8bbfb6c5a57",
+  "host": "services.arcgis.com",
+  "description": "Preliminary air quality (AQI) at ground level for the latest hour; wildfire smoke raises it: green good, yellow moderate, orange unhealthy for sensitive groups, red unhealthy, purple very unhealthy, maroon hazardous.",
+  "refreshMinutes": 15,
+  "popup": [
+   {
+    "field": "gridcode",
+    "label": "Air quality",
+    "values": {
+     "1": "Good",
+     "2": "Moderate",
+     "3": "Unhealthy for sensitive groups",
+     "4": "Unhealthy",
+     "5": "Very unhealthy",
+     "6": "Hazardous"
+    }
+   },
+   {
+    "field": "Timestamp",
+    "label": "Hour",
+    "format": "date"
+   }
+  ]
+ },
+ {
+  "id": "usfs-flame-length",
+  "title": "Wildfire flame length",
+  "category": "hazards",
+  "kind": "arcgis-image",
+  "url": "https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_EDW_RMRS_WRC_ConditionalFlameLength/ImageServer",
+  "style": {
+   "kind": "raster",
+   "color": "#bf874b",
+   "opacity": 0.6
+  },
+  "credit": "USDA Forest Service, Wildfire Risk to Communities",
+  "licence": "Free to use, CC0; citation requested (USDA Forest Service)",
+  "source": "https://wildfirerisk.org/",
+  "host": "imagery.geoplatform.gov",
+  "description": "Average flame height if a fire burned here (2024 data): green is under 6 ft, pale yellow 6-8 ft, tan 8-20 ft, brown over 20 ft."
+ },
+ {
+  "id": "usfs-suppression-difficulty",
+  "title": "Wildfire suppression difficulty",
+  "category": "hazards",
+  "kind": "arcgis-image",
+  "url": "https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_EDW_SAB_WildfireSuppressionDifficultyIndex97thPerc/ImageServer",
+  "style": {
+   "kind": "raster",
+   "color": "#f77a2d",
+   "opacity": 0.55
+  },
+  "credit": "USDA Forest Service, Risk Management Assistance",
+  "licence": "U.S. Government work, CC0 (USDA Forest Service); no warranty",
+  "source": "https://imagery.geoplatform.gov/iipp/home/item.html?id=175683ed6e634cc2ad5989d4fb47193b",
+  "host": "imagery.geoplatform.gov",
+  "description": "How hard it is for crews to control a fire here in very dry, windy weather: blue is easiest, yellow moderate, red hardest."
+ },
+ {
+  "id": "usfs-control-locations",
+  "title": "Potential fire control locations",
+  "category": "hazards",
+  "kind": "arcgis-image",
+  "url": "https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_RMA_Potential_Control_Location/ImageServer",
+  "style": {
+   "kind": "raster",
+   "color": "#1baa7d",
+   "opacity": 0.55
+  },
+  "credit": "USDA Forest Service, Risk Management Assistance",
+  "licence": "U.S. Government work, CC0 (USDA Forest Service); no warranty",
+  "source": "https://imagery.geoplatform.gov/iipp/home/item.html?id=a53184aea00f4366848966e8294e3eaa",
+  "host": "imagery.geoplatform.gov",
+  "description": "Where a large fire is most likely to be stopped, such as roads, ridges and rivers (western US): dark blue is best, green good, orange and red poor."
  }
 ]

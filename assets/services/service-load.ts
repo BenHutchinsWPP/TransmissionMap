@@ -84,6 +84,7 @@ const ABORTED = 'aborted';
 
 /** GET `url` as text: aborted after `timeoutMs`, refused past `maxBytes` (counted as it streams). */
 export async function fetchText(url: string, maxBytes: number, timeoutMs: number, signal?: AbortSignal): Promise<Outcome<string>> {
+  if (signal?.aborted) return fail(ABORTED);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   const onAbort = () => ctl.abort();
@@ -148,12 +149,13 @@ export interface ArcgisLayerInfo {
 
 const infoCache = new Map<string, Promise<Outcome<ArcgisLayerInfo>>>();
 
-/** The layer's `?f=json` info, cached per layer URL for the session (failures are not cached). */
-export function arcgisLayerInfo(spec: ServiceSpec, signal?: AbortSignal): Promise<Outcome<ArcgisLayerInfo>> {
+/** The layer's `?f=json` info, cached per layer URL for the session (failures are not cached).
+ *  Every view shares the request, so it takes no abort signal; its time limit ends it. */
+export function arcgisLayerInfo(spec: ServiceSpec): Promise<Outcome<ArcgisLayerInfo>> {
   const url = `${spec.url}/${spec.layer ?? 0}`;
   let p = infoCache.get(url);
   if (!p) {
-    p = fetchJson(url + '?f=json', META_MAX_BYTES, META_TIMEOUT_MS, signal).then(r => {
+    p = fetchJson(url + '?f=json', META_MAX_BYTES, META_TIMEOUT_MS).then(r => {
       if (!r.ok) return r;
       const j = r.result as Record<string, unknown>;
       if (!isObj(j) || typeof j.geometryType !== 'string') return fail<ArcgisLayerInfo>(t('services.err.notFeatureLayer'));
@@ -236,7 +238,7 @@ export type Bbox = [number, number, number, number];
 
 /** The features of an ArcGIS layer in `bbox` (west, south, east, north in 4326), paged; `truncated` when the page cap stopped it. */
 export async function loadArcgisFeatures(spec: ServiceSpec, bbox: Bbox, signal?: AbortSignal): Promise<Outcome<{ features: GeoJSON.Feature[]; truncated: boolean }>> {
-  const info = await arcgisLayerInfo(spec, signal);
+  const info = await arcgisLayerInfo(spec);
   if (!info.ok) return info;
   const { paginate, geojson, objectIdField } = info.result;
   const pageSize = Math.min(info.result.maxRecordCount, PAGE_SIZE_MAX);
@@ -374,6 +376,14 @@ export function loadService(s: LinkedService, reload = false): Promise<void> {
   }
   l.service = s;
   if (s.kind === 'arcgis-feature') hookMoves();
+  return refresh(l);
+}
+
+/** Fetch a running service's features again; what is drawn stays until the answer lands. */
+export function reloadService(id: string): Promise<void> {
+  const l = loaders.get(id);
+  if (!l) return Promise.resolve();
+  l.loaded = false;
   return refresh(l);
 }
 

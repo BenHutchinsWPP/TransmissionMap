@@ -82,6 +82,14 @@ def expected_layers(text: str) -> set[str]:
     return set(re.findall(r'"(data/layers/[^"]+)"', text))
 
 
+def published_layers(text: str) -> set[str]:
+    """expected_layers() without the live feeds, written LIVE_ORIGIN + "data/layers/...".
+
+    CI publishes those to the live host, so the static publish leaves them out.
+    """
+    return expected_layers(re.sub(r'\bLIVE_ORIGIN\s*\+\s*"[^"]*"', "", text))
+
+
 def check_shp(path: Path) -> tuple[str, str]:
     import geopandas as gpd
     try:
@@ -116,7 +124,7 @@ def styled_fields(text: str) -> set[str]:
     return set(re.findall(r'paletteColor\("([^"]+)"\)', text))
 
 
-# Per-continent builds (`osm_generators_eu.pmtiles`) are by-products of `make
+# Per-continent builds (`osm_plants_points_eu.geojson.gz`) are by-products of `make
 # continental-all`, not layers the frontend fetches — `make global-tiles` builds
 # the one archive `assets/constants.ts` names from the continental intermediates. They are legitimately
 # unreferenced, so long as their global counterpart is a real expected layer.
@@ -146,20 +154,19 @@ def is_continental_build(path: str, expected: set[str]) -> bool:
         if any(str(p.with_name(base + ext)) in expected
                for ext in (".geojson.gz", ".pmtiles")):
             return True
-        # ...or several files rather than one: transmission is published as one
-        # archive per voltage class, so `osm_transmission_lines.pmtiles` is never
-        # itself expected and the continental inputs would look like orphans.
+        # ...or it may be several files that share the base name (`<base>_*`).
         return any(e.startswith(str(p.with_name(base + "_"))) for e in expected)
     return False
 
 
 def list_expected() -> int:
-    """Print every data/layers path assets/constants.ts fetches, one per line.
+    """Print every data/layers path assets/constants.ts fetches from the data host.
 
     scripts/publish_r2.sh reads this so the upload carries only what the
-    frontend actually loads — the per-continent archives stay local.
+    frontend loads from there: the per-continent archives and local copies of
+    the live feeds stay local.
     """
-    for want in sorted(expected_layers(CONSTANTS.read_text())):
+    for want in sorted(published_layers(CONSTANTS.read_text())):
         print(want)
     return 0
 
@@ -292,7 +299,8 @@ if __name__ == "__main__":
     ap.add_argument("--strict", action="store_true", help="treat WARN (absent) as FAIL")
     ap.add_argument("--self-test", action="store_true", help="check parsers, no data needed")
     ap.add_argument("--list-expected", action="store_true",
-                    help="print the data/layers paths constants.ts fetches, one per line")
+                    help="print the data/layers paths constants.ts fetches from the data host, "
+                         "one per line (live feeds left out)")
     args = ap.parse_args()
     if args.self_test:
         sys.exit(_self_test())

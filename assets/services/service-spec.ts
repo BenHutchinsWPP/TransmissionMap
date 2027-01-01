@@ -347,6 +347,13 @@ export function validateLinkedServices(list: unknown): Outcome<LinkedService[]> 
 
 const TILE_BBOX = 'bbox={bbox-epsg-3857}';
 
+/** NASA GIBS serves each GOES tile from its own latest scan; one time for all of them, two hours back, makes a seamless image. */
+function goesTime(s: ServiceSpec): string {
+  if (s.host !== 'gibs.earthdata.nasa.gov' || !s.layer?.startsWith('GOES-')) return '';
+  const tenMin = 600_000;
+  return '&TIME=' + new Date(Math.floor((Date.now() - 12 * tenMin) / tenMin) * tenMin).toISOString().slice(0, 19) + 'Z';
+}
+
 /** The raster tile URL template a raster kind draws from. */
 export function tileTemplate(s: ServiceSpec): string {
   switch (s.kind) {
@@ -358,7 +365,7 @@ export function tileTemplate(s: ServiceSpec): string {
     case 'wms': {
       const v = s.version ?? '1.3.0';
       return `${s.url}?SERVICE=WMS&REQUEST=GetMap&VERSION=${v}&LAYERS=${encodeURIComponent(s.layer ?? '')}&STYLES=`
-        + `&FORMAT=image/png&TRANSPARENT=true&WIDTH=256&HEIGHT=256&${v === '1.3.0' ? 'CRS' : 'SRS'}=EPSG:3857&BBOX={bbox-epsg-3857}`;
+        + `&FORMAT=image/png&TRANSPARENT=true&WIDTH=256&HEIGHT=256&${v === '1.3.0' ? 'CRS' : 'SRS'}=EPSG:3857&BBOX={bbox-epsg-3857}${goesTime(s)}`;
     }
     default:
       return s.url;
@@ -368,7 +375,11 @@ export function tileTemplate(s: ServiceSpec): string {
 function colorExpr(st: ServiceStyle): string | ExpressionSpecification {
   const by = st.by;
   if (!by) return st.color;
-  if (by.stops) return ['interpolate', ['linear'], ['to-number', ['get', by.field], 0], ...by.stops.flat()] as ExpressionSpecification;
+  if (by.stops) {
+    const ramp = ['interpolate', ['linear'], ['to-number', ['get', by.field], 0], ...by.stops.flat()];
+    // An area with no value stays unpainted: it is not the lowest class.
+    return (st.kind === 'fill' ? ['case', ['==', ['get', by.field], null], 'rgba(0,0,0,0)', ramp] : ramp) as ExpressionSpecification;
+  }
   return ['match', ['get', by.field], ...(by.categories ?? []).flat(), st.color] as unknown as ExpressionSpecification;
 }
 

@@ -7,8 +7,8 @@ attribute gate (`stable_ids.py --attrs`) holds the archives to. Every build
 calls `tippecanoe` by name, so the copy first on PATH is the one checked here
 and the one that runs.
 
-Stdlib only. `make check` runs it; build_tiles.py, build_global_tiles.py and
-process_continental_osm.py call `require_tippecanoe()` before they tile.
+Stdlib only. `make check` runs it; build_tiles.py and build_global_tiles.py call
+`require_tippecanoe()` before they tile.
 
 Usage:
   python3 scripts/toolchain.py      # prints the version found; exit 1 below the floor

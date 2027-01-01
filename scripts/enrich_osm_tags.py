@@ -2,9 +2,12 @@
 """
 enrich_osm_tags.py — Parse the OGR ``other_tags`` blob into dedicated columns.
 
-Reads the intermediate shapefiles written by extract_osm_lines.py and writes
-``*_processed.shp`` siblings with structured fields (voltage, operator, etc.).
-Skips files whose ``_processed`` sibling already exists.
+Reads the four intermediate shapefiles extract_osm_lines.py writes for one region
+(``--suffix _eu``; none for the single-region build) and writes
+``*_processed.gpkg`` and ``*_processed.csv`` siblings with structured fields
+(voltage, operator, etc.).  Skips a file whose columns are already processed.
+An absent file is reported; a file that fails makes the run exit 1 after the
+others are done.
 
 Lines:      nominal_kv, cables, circuits, frequency, location, operator, op_wikidata, line_type, wires, ref, const, minz
 Pipelines:  pipeline, facil_type, substance, operator, op_wikidata  (lines)
@@ -361,7 +364,7 @@ def _add_is_dc(gdf):
 # (tegola/layers.yml, imposm/power.py): the long EHV trunks carry the map at
 # far-out zoom and the rest of the network joins as you zoom in, so a low-zoom
 # tile holds a coherent grid rather than an arbitrary sample of one.
-# process_continental_osm.py / tile_manifest.yaml apply it with tippecanoe's
+# build_global_tiles.py / tile_manifest.yaml apply it with tippecanoe's
 # `-j` filter against `$zoom`.
 #
 # `line=` values that describe geometry *inside* a substation — a whole
@@ -444,18 +447,11 @@ def _add_kv_range(gdf):
     return gdf
 
 
-def find_shps(d, pattern, skip="_processed"):
-    out = []
-    for f in sorted(Path(d).glob(pattern)):
-        if skip not in f.stem:
-            out.append(f)
-    return out
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Enrich OSM SHPs: parse other_tags into typed columns")
     ap.add_argument("dir", nargs="?", default="data/build")
+    ap.add_argument("--suffix", default="", help="Suffix of the region's shapefiles (e.g. _eu, _na)")
     args = ap.parse_args()
     d = Path(args.dir)
     if not d.is_dir():
@@ -480,25 +476,29 @@ def main():
         return gdf
 
     jobs = [
-        ("Power lines",       "power_line*lines*.shp",         line_fdefs,          None,                 _line_post_hook, "way"),
-        ("Pipeline routes",   "pipeline_lines*.shp",           pipeline_line_fdefs, PIPELINE_LINE_FIELDS, _drop_nonfuel,   "way"),
-        ("Pipeline features", "pipeline_feature_lines*.shp",   pipeline_line_fdefs, PIPELINE_LINE_FIELDS, None,            "way"),
-        ("Pipeline feat pts", "pipeline_feature_points*.shp",  pipeline_pt_fdefs,   PIPELINE_PT_FIELDS,   None,            "node"),
+        ("Power lines",       "power_line_lines",         line_fdefs,          None,                 _line_post_hook, "way"),
+        ("Pipeline routes",   "pipeline_lines",           pipeline_line_fdefs, PIPELINE_LINE_FIELDS, _drop_nonfuel,   "way"),
+        ("Pipeline features", "pipeline_feature_lines",   pipeline_line_fdefs, PIPELINE_LINE_FIELDS, None,            "way"),
+        ("Pipeline feat pts", "pipeline_feature_points",  pipeline_pt_fdefs,   PIPELINE_PT_FIELDS,   None,            "node"),
     ]
 
-    for label, pat, fdefs, keep_src, post_hook, osm_type in jobs:
-        files = find_shps(d, pat)
-        if not files:
+    failed = []
+    for label, stem, fdefs, keep_src, post_hook, osm_type in jobs:
+        shp = d / f"{stem}{args.suffix}.shp"
+        if not shp.exists():
             print(f"  [{label}] no matching files")
             continue
-        for shp in files:
-            out = shp.parent / f"{shp.stem}_processed{shp.suffix}"
-            print(f"  [{label}] {shp.name} -> {out.name}")
-            try:
-                _process_layer(shp, out, fdefs, keep_src, post_hook=post_hook, osm_type=osm_type)
-            except Exception as e:
-                print(f"    ERROR: {e}")
+        out = d / f"{shp.stem}_processed.gpkg"
+        print(f"  [{label}] {shp.name} -> {out.name}")
+        try:
+            _process_layer(shp, out, fdefs, keep_src, post_hook=post_hook, osm_type=osm_type)
+        except Exception as e:
+            print(f"    ERROR: {e}")
+            failed.append(shp.name)
 
+    if failed:
+        print(f"ERROR: {len(failed)} file(s) failed: {', '.join(failed)}")
+        sys.exit(1)
     print("Done.")
 
 

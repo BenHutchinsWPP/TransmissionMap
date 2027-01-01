@@ -242,14 +242,9 @@ def extract_polygon_substations(pbf_path, tmp_dir):
 def extract_node_substations(pbf_path, tmp_dir):
     """
     Use ogr2ogr to extract node (point) substations from the PBF points layer.
-    Falls back to geopandas/osmium if ogr2ogr is unavailable.
 
     Returns a DataFrame.
     """
-    if not _has("ogr2ogr"):
-        log.warning("ogr2ogr not found; node substations will be skipped.")
-        return pd.DataFrame()
-
     out_shp = Path(tmp_dir) / "subs_nodes.shp"
     # Point substations store power=substation in other_tags
     where = """other_tags LIKE '%"power"=>"substation"%'"""
@@ -260,7 +255,7 @@ def extract_node_substations(pbf_path, tmp_dir):
                     if local_osmconf.exists() else [])
 
     log.info("Extracting node (point) substations via ogr2ogr ...")
-    ok = _run([
+    _run([
         "ogr2ogr", "-f", "ESRI Shapefile",
         "-lco", "ENCODING=UTF-8",
         "-overwrite",
@@ -268,17 +263,9 @@ def extract_node_substations(pbf_path, tmp_dir):
         str(out_shp), str(pbf_path),
         "points",
         "-sql", f'SELECT * FROM "points" WHERE {where}',
-    ], "ogr2ogr node substations", check=False)
+    ], "ogr2ogr node substations")
 
-    if not ok or not out_shp.exists():
-        log.warning("ogr2ogr node extraction failed or returned no output.")
-        return pd.DataFrame()
-
-    try:
-        gdf = gpd.read_file(str(out_shp))
-    except Exception as e:
-        log.warning("Cannot read node shapefile: %s", e)
-        return pd.DataFrame()
+    gdf = gpd.read_file(str(out_shp))
 
     rows = []
     for _, feat in gdf.iterrows():

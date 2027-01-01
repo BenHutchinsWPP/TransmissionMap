@@ -12,6 +12,7 @@ Map of this folder; each file's header comment is the source of truth.
     `sessionStorage` `tm-svc-approved`)
   - `service-load.ts` — fetch for a view: ArcGIS paging, error/sign-in replies, size and time caps,
     stale replies dropped, GeoJSON; `status`, `detectDrawKind`
+  - `service-refresh.ts` — reloads a shown library service every `refreshMinutes` while the tab is visible
   - `service-render.ts` — `renderServices()`: keeps the map in step with `state.services` (called
     from `repaintView`); the only fetcher, and it draws only vetted-or-approved services; a service
     travels in a link as the `sv` section of `vx`
@@ -20,7 +21,7 @@ Map of this folder; each file's header comment is the source of truth.
 
 ### Add a library service / vetted host
 
-- an entry must pass the library test — the same `validateServiceSpec` a pasted URL takes, with credit and licence filled; on a shared ArcGIS host (`services*.arcgis.com`) vet by exact service root, never an org prefix unless the org is the agency itself; a credit is shown escaped in the popup and Data Credits — never put one into a MapLibre `attribution`, which is HTML
+- an entry must pass the library test — the same `validateServiceSpec` a pasted URL takes, with credit and licence filled; on a shared ArcGIS host (`services*.arcgis.com`) vet by exact service root, never an org prefix unless the org is the agency itself; a credit is shown escaped in the popup and Data Credits — never put one into a MapLibre `attribution`, which is HTML; `popup` lists the fields a click shows, with labels and formats (without it, every raw field); a live source takes `refreshMinutes`, set by how often the publisher updates and longer than its `Cache-Control` max-age
 
 ### Linked services / add-service-by-URL
 
