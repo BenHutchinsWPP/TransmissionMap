@@ -3,10 +3,13 @@
 Runs moratoriums.refresh.run over the fixture work dir (fixtures/run/work) with fixture search,
 fixture pages and canned model answers, and compares the weekly CSVs, notes.md,
 refresh_state.json, refresh_ledger.json and run_report.json with fixtures/run/expected/. The report has no volatile
-fields (no timestamps or absolute paths), so it is compared whole.
+fields (no timestamps or absolute paths), so it is compared whole. Runs cut short by a cap, the
+clock or the search budget, and runs short of page slots, are compared with
+fixtures/run/expected_scenarios/<scenario>.json (file name -> lines).
 Rule-level tests drive run.Verifier on in-memory pages (notes vs build_research.REPL, page ties,
 extensions, replacements, status moves), and pipeline-level tests drive run.research with fake
-search/fetch/LLM objects (escalation, review, billed refusals, search errors, seed links).
+search/fetch/LLM objects (escalation, review, billed refusals, search errors, seed links, and what each
+outcome of a page does to the leads, the caps and its row's due date).
 Regenerate the golden files after an intended change:
     DCM_UPDATE_GOLDEN=1 python3 -m unittest discover -s scripts -p "test_dcm_refresh_run.py"
 """
@@ -26,8 +29,9 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
-from moratoriums.refresh import run
+from moratoriums.refresh import ledger, run
 from moratoriums.refresh.config import Config
 from moratoriums.refresh.queries import plan_queries
 from moratoriums.refresh.search import FixtureSearch, Hit, SearchBudgetExhausted, SearchError
@@ -38,6 +42,7 @@ FIX = run.FIXTURES
 WORK = FIX / "work"
 DATASET = WORK / "dataset"
 EXPECTED = FIX / "expected"
+SCENARIOS = FIX / "expected_scenarios"
 RUN = date(2026, 10, 8)
 WEEKLY = Path("inputs/research/weekly/2026-10-08")
 BUILD_RESEARCH = Path(run.__file__).resolve().parent.parent / "build_research.py"
@@ -152,6 +157,102 @@ class DryRun(unittest.TestCase):
         self.assertEqual(rot, ["add-pa-birch-hollow-2026", "nm-oh-washington-township-2026"])
         rot = [q.row_id for q in plan_queries(inp.dataset, RUN, inp.county_names, Config()) if q.kind == "rotating"]
         self.assertEqual(rot, ["nm-oh-washington-township-2026", "add-pa-birch-hollow-2026"])
+
+
+class LimitedSearch(FixtureSearch):
+    """The search budget is used up after three requests."""
+    def search(self, *a, **k):
+        if self.requests >= 3:
+            raise SearchBudgetExhausted("budget")
+        return super().search(*a, **k)
+
+
+def fixture_run(search=FixtureSearch, llm=StubClient, clock=None, on_stage=None):
+    """run.dry_run with one part swapped; `clock` is given the search object. -> (outputs, report)"""
+    with tempfile.TemporaryDirectory() as d:
+        copy, staged = Path(d) / "w", Path(d) / "staged"
+        run.copy_inputs(WORK, copy)
+        stager, s = run.Stager(FIX, staged), search(staged)
+
+        def stage(role, *a):
+            if on_stage:
+                on_stage(role)
+            stager(role, *a)
+        extra = {"clock": lambda: clock(s)} if clock else {}
+        report = run.research(copy, DATASET, RUN, Config(), s, FixtureFetcher(staged, run._fixture_pdf), llm(staged),
+                              stage=stage, mode="dry_run", **extra)
+        return outputs(copy, report), report
+
+
+class CappedGoldens(unittest.TestCase):
+    """Runs cut short by a cap, the clock or the search budget, and how max_pages is shared out; each scenario
+    is named for what happens."""
+    LATE = (Config().wall_clock_minutes - Config().review_minutes) * 60  # gathering is over, the review is not
+
+    def capped(self, **caps):
+        with tempfile.TemporaryDirectory() as d:
+            copy, report = run.dry_run(WORK, DATASET, RUN, Config(**caps), copy_root=Path(d))
+            return outputs(copy, report), report
+
+    def clock_in_extraction(self):
+        """The clock passes at the third page read; one worker, so the order is fixed."""
+        now = {"t": 0, "reading": False, "n": 0}
+
+        class Slow(StubClient):
+            def complete_json(self, *a):
+                now["n"] += now["reading"]
+                if now["n"] >= 3:
+                    now["t"] = CappedGoldens.LATE
+                return super().complete_json(*a)
+        with mock.patch.object(run, "WORKERS", 1):
+            return fixture_run(llm=Slow, clock=lambda s: now["t"],
+                               on_stage=lambda role: now.update(reading=now["reading"] or role == "triage"))
+
+    def slots(self, n_follow, n_found):
+        """20 slots, 5 of them for discovery: follow-ups all find the same n_follow pages, each discovery query
+        n_found pages of its own."""
+        class Search(FakeSearch):
+            def search(self, text, freshness=None, query_id="", endpoint="news"):
+                self.requests += 1
+                folder, n = (query_id, n_found) if query_id.startswith("q-disc") else ("follow-up", n_follow)
+                return [Hit(f"https://news.example.com/{folder}/{i}", text, "", "", query_id) for i in range(n)]
+
+        class Pages(dict):
+            def get(self, url):
+                return page(LAKE, url)
+        files = {}
+        report, *_ = pipeline(Pages(), {}, search=Search(), files=files,
+                              cfg=Config(seed_pages=(), max_pages=20, discovery_pages=5))
+        return files, report
+
+    def test_goldens(self):
+        scenarios = {  # name -> how to run it, and the cap it must hit
+            "max_pages": (lambda: self.capped(max_pages=3), "max_pages"),
+            "max_llm_calls": (lambda: self.capped(max_llm_calls=4), "max_llm_calls"),
+            "max_escalation_calls": (lambda: self.capped(max_escalation_calls=1), "max_escalation_calls"),
+            # every page is read, and one call is left for the three that want escalation
+            "escalation_cut_by_max_llm_calls": (lambda: self.capped(max_llm_calls=14), "max_llm_calls"),
+            "search_budget": (lambda: fixture_run(search=LimitedSearch), "max_requests"),
+            "wall_clock_in_search": (lambda: fixture_run(clock=lambda s: self.LATE if s.requests >= 3 else 0), "wall_clock"),
+            "wall_clock_in_extraction": (self.clock_in_extraction, "wall_clock"),
+            "discovery_overflow": (lambda: self.slots(30, 10), "max_pages"),
+            "discovery_leftovers": (lambda: self.slots(30, 0), "max_pages"),
+            "follow_up_leftovers": (lambda: self.slots(4, 3), "max_pages"),
+        }
+        for scenario, (make, cap) in scenarios.items():
+            with self.subTest(scenario):
+                files, report = make()
+                self.assertIn(cap, report["caps_hit"])
+                got = {name: text.split("\n") for name, text in files.items()}
+                golden = SCENARIOS / f"{scenario}.json"
+                if os.environ.get("DCM_UPDATE_GOLDEN"):
+                    SCENARIOS.mkdir(exist_ok=True)
+                    golden.write_text(json.dumps(got, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+                want = json.loads(golden.read_text(encoding="utf-8"))
+                self.assertEqual(sorted(got), sorted(want))
+                for name in want:
+                    self.assertEqual(got[name], want[name], name)
+        self.assertEqual({p.stem for p in SCENARIOS.iterdir()}, set(scenarios))
 
 
 class PageLedger(unittest.TestCase):
@@ -272,23 +373,11 @@ class SeedPause(unittest.TestCase):
 
 class Budget(unittest.TestCase):
     def test_search_budget_stops_cleanly(self):
-        class Limited(FixtureSearch):
-            def search(self, *a, **k):
-                if self.requests >= 3:
-                    raise SearchBudgetExhausted("budget")
-                return super().search(*a, **k)
-
-        with tempfile.TemporaryDirectory() as d:
-            copy = Path(d) / "w"
-            run.copy_inputs(WORK, copy)
-            staged = Path(d) / "staged"
-            stage = run.Stager(FIX, staged)
-            report = run.research(copy, DATASET, RUN, Config(), Limited(staged), FixtureFetcher(staged, run._fixture_pdf),
-                                  StubClient(staged), stage=stage, mode="dry_run")
-            self.assertEqual(report["caps_hit"], ["max_requests"])
-            self.assertEqual(report["queries"]["run"], 3)
-            state = json.loads((copy / "inputs" / "refresh_state.json").read_text())
-            self.assertEqual(sum(v == "2026-10-08" for v in state.values()), report["queries"]["rows_queried"])
+        files, report = fixture_run(search=LimitedSearch)
+        self.assertEqual(report["caps_hit"], ["max_requests"])
+        self.assertEqual(report["queries"]["run"], 3)
+        state = json.loads(files["refresh_state.json"])
+        self.assertEqual(sum(v == "2026-10-08" for v in state.values()), report["queries"]["rows_queried"])
 
     def test_llm_cap(self):
         with tempfile.TemporaryDirectory() as d:
@@ -808,6 +897,7 @@ class FakeSearch:
 
 
 class FakeLlm:
+    """answers: model -> its answer, an exception to raise, or a function of the prompt (which names its page's URL)."""
     def __init__(self, answers):
         self.answers, self.calls = answers, []
 
@@ -815,20 +905,27 @@ class FakeLlm:
         self.calls.append(model)
         default = {"verdict": "accept", "problems": [], "reason": "ok"} if "verdict" in schema["properties"] else {"items": []}
         a = self.answers.get(model, default)
+        if callable(a):
+            a = a(user)
         if isinstance(a, Exception):
             raise a
         return copymod.deepcopy(a), Usage(100, 10)
 
 
-def pipeline(pages, answers, search=None, cfg=None, clock=None):
+def pipeline(pages, answers, search=None, cfg=None, clock=None, known=None, files=None):
+    """known: the page ledger the run starts from. files: a dict that gains every file the run writes (`outputs`)."""
     with tempfile.TemporaryDirectory() as d:
         w = Path(d) / "w"
         run.copy_inputs(WORK, w)
+        if known:
+            ledger.save(w / "inputs" / ledger.NAME, known, RUN)
         llm = FakeLlm(answers)
         with contextlib.redirect_stderr(io.StringIO()):
             extra = {"clock": clock} if clock else {}
             report = run.research(w, DATASET, RUN, cfg or Config(seed_pages=()), search or FakeSearch(pages),
                                   lambda u: pages.get(u) or Page(u, u, 404, "", "", "http_404"), llm, **extra)
+        if files is not None:
+            files.update(outputs(w, report))
         notes = (w / WEEKLY / "notes.md").read_text(encoding="utf-8")
         state = json.loads((w / "inputs" / "refresh_state.json").read_text(encoding="utf-8"))
         return report, notes, llm, state
@@ -841,6 +938,186 @@ LAKE_URL = "https://www.northjerseyledger.example.com/2026/10/07/two-towns"
 BAN = item(measure_type="permanent ban", jurisdiction_name="Lakeview", jurisdiction_level="borough", state="NJ",
            county="Halsey", date_adopted="2026-10-06", quote="adopted Ordinance 2026-20, which prohibits data centers in every zoning district")
 FAIR = item(quote="the Fairbrook City Council voted 6-1 on October 5, 2026 to adopt a one-year moratorium")
+
+
+class WeakFirstPage(unittest.TestCase):
+    """A new measure first read on a page too weak for review (below MIN_NEW_CONFIDENCE) is built from the better page."""
+    BLOG = "https://blog.example.com/2026/10/06/fairbrook"
+    COUNTY = "https://www.owenbycounty.gov/news/fairbrook-moratorium"
+    NEWS = "https://news.example.com/2026/10/07/fairbrook"
+
+    @staticmethod
+    def fair(confidence, **kw):
+        return {**FAIR, "confidence": confidence, "summary": f"Read at {confidence}.", **kw}
+
+    def run_pages(self, *found, **answers):
+        """found: (url, item) in reading order. -> the moratorium rows, the report, the notes, claims in the page ledger by URL."""
+        def answer(user):
+            it, = [it for u, it in found if u in user]
+            return {"items": [it]}
+        files = {}
+        report, notes, _, _ = pipeline({u: page(LAKE, u) for u, _ in found},
+                                       {TRIAGE: answer, ESCALATION: answer, **answers}, files=files)
+        got = list(csv.DictReader(io.StringIO(files.get("moratoriums.csv", ""))))
+        pages = json.loads(files["refresh_ledger.json"])["pages"]
+        return got, report, notes, {u: pages[run.normalize_url(u)]["claims"] for u, _ in found}
+
+    def lead(self, notes, reason):
+        line, = [l for l in notes.splitlines() if l.startswith(f"- {reason}")]
+        return line
+
+    def assert_county_row(self, row):
+        self.assertEqual((row["id"], row["source_quality"], row["summary"]),
+                         ("add-in-fairbrook-2026", "primary", "Read at 0.95."))
+        self.assertIn("(confidence 0.95)", row["notes"])
+
+    def test_better_page_second_builds_the_row(self):
+        (row,), report, _, claims = self.run_pages((self.BLOG, self.fair(0.5)), (self.COUNTY, self.fair(0.95)))
+        self.assert_county_row(row)
+        self.assertEqual(row["source_urls"], f"{self.COUNTY}|{self.BLOG}")
+        self.assertEqual((report["review"]["claims"], report["review"]["accepted"]), (1, 1))
+        self.assertEqual(claims, {self.BLOG: True, self.COUNTY: True})
+
+    def test_better_page_first_keeps_its_row(self):
+        (row,), report, _, claims = self.run_pages((self.COUNTY, self.fair(0.95)), (self.BLOG, self.fair(0.5)))
+        self.assert_county_row(row)
+        self.assertEqual(row["source_urls"], f"{self.COUNTY}|{self.BLOG}")
+        self.assertEqual(report["review"]["accepted"], 1)
+        self.assertEqual(claims, {self.BLOG: True, self.COUNTY: True})
+
+    def test_dates_only_the_weak_page_gave_are_a_lead(self):
+        # The better page has no end date, and gives the adoption date only as a month.
+        (row,), _, notes, _ = self.run_pages((self.BLOG, self.fair(0.5, date_expires="2027-10-05")),
+                                             (self.COUNTY, self.fair(0.95, date_adopted="2026-10")))
+        self.assert_county_row(row)
+        self.assertEqual((row["date_adopted"], row["date_expires"]), ("2026-10", ""))
+        lead = self.lead(notes, "further change from a second source")
+        self.assertIn(self.BLOG, lead)
+        self.assertIn("date_adopted 2026-10-05, date_expires 2027-10-05", lead)
+
+    def test_differing_dates_stay_a_conflict(self):
+        got, _, notes, claims = self.run_pages((self.BLOG, self.fair(0.5)),
+                                               (self.COUNTY, self.fair(0.95, date_adopted="2026-10-04")))
+        self.assertEqual(got, [])  # the row stays the weak page's, which review drops
+        self.assertIn(self.COUNTY, self.lead(notes, "conflicting sources"))
+        self.assertEqual(claims, {self.BLOG: True, self.COUNTY: False})
+
+    def test_a_surer_page_does_not_replace_one_review_would_read(self):
+        (row,), _, _, _ = self.run_pages((self.COUNTY, self.fair(0.8)), (self.NEWS, self.fair(0.9)))
+        self.assertEqual((row["summary"], row["source_quality"]), ("Read at 0.8.", "primary"))
+        self.assertEqual(row["source_urls"], f"{self.COUNTY}|{self.NEWS}")
+
+    def test_two_weak_pages_keep_the_first(self):
+        got, _, notes, _ = self.run_pages((self.BLOG, self.fair(0.5)), (self.NEWS, self.fair(0.55)))
+        self.assertEqual(got, [])
+        self.assertIn(self.BLOG, self.lead(notes, "rejected in review (weak_source)"))
+
+    def test_review_is_given_the_better_page(self):
+        v = verifier()
+        v.take(self.fair(0.5), page(LAKE + " Posted by a reader.", self.BLOG), "secondary", TRIAGE)
+        v.take(self.fair(0.95), page(LAKE + " Posted by the clerk.", self.COUNTY), "primary", ESCALATION)
+        claim, = v.claims
+        self.assertEqual((claim.url, claim.c["confidence"]), (self.COUNTY, 0.95))
+        self.assertTrue(claim.page_text.endswith("Posted by the clerk."))
+        self.assertIs(claim.rows[0][1], v.rows["moratoriums"][0])
+
+    TOWNSHIP = ("Tamarack Township's board adopted a permanent ban on data centers on October 6, 2026, which "
+                "replaces the township's one-year moratorium.")
+    TRACKED = "sweep-mi-tamarack-township-2026"
+
+    def ban_pages(self, *found):
+        """A verifier that has read these pages of the township's ban, in order: (url, confidence, fields)."""
+        v = verifier()
+        for url, confidence, kw in found:
+            v.take({**item(measure_type="permanent ban", jurisdiction_name="Tamarack Township",
+                           jurisdiction_level="township", state="MI", county="Tamarack", date_adopted="2026-10-06",
+                           quote=self.TOWNSHIP[self.TOWNSHIP.index("adopted"):-1]),
+                    "confidence": confidence, "summary": f"Read at {confidence}.", **kw},
+                   page(self.TOWNSHIP, url), "primary" if url == self.COUNTY else "secondary", TRIAGE)
+        return v
+
+    def test_a_better_page_that_reports_a_replacement_writes_the_replacement(self):
+        # Else the ban is published while the moratorium it replaced stays active.
+        blog, county = (self.BLOG, 0.5, {}), (self.COUNTY, 0.95, {"kind": "replacement"})
+        for first, second in ((blog, county), (county, blog)):
+            with self.subTest(first=first[0]):
+                v = self.ban_pages(first, second)
+                row, = v.rows["bans"]
+                self.assertEqual((row["id"], row["source_urls"], row["source_quality"], row["summary"]),
+                                 ("add-mi-tamarack-township-2026", f"{self.COUNTY}|{self.BLOG}", "primary", "Read at 0.95."))
+                upd, = v.rows["updates"]
+                self.assertEqual((upd["id"], upd["new"], upd["source_urls"]), (self.TRACKED, "replaced", self.COUNTY))
+                claim, = v.claims
+                self.assertEqual((claim.kind, claim.url, claim.target["id"]), ("replacement", self.COUNTY, self.TRACKED))
+                self.assertEqual((v.counts["rows_bans"], v.counts["rows_updates"], v.counts["merged"]), (1, 1, 1))
+                self.assertIn(self.BLOG, v.merged_urls)
+                self.assertEqual(v.leads, [])
+
+    def test_a_date_only_the_weak_page_gave_is_a_lead_beside_the_replacement(self):
+        v = self.ban_pages((self.BLOG, 0.5, {"date_expires": "2027-10-06"}),
+                           (self.COUNTY, 0.95, {"kind": "replacement"}))
+        lead, = v.leads
+        self.assertEqual((lead["reason"], lead["url"]), ("further change from a second source", self.BLOG))
+        self.assertIn("date_expires 2027-10-06", lead["detail"])
+
+    def test_a_better_page_still_builds_the_row_when_the_tracked_one_changed_in_the_run(self):
+        # The run writes one change per tracked row: the ban goes to review as new, and what it replaces is a lead.
+        text = "Tamarack Township's board voted on October 1, 2026 to extend its data center moratorium to March 1, 2027."
+        v = self.ban_pages((self.BLOG, 0.5, {}))
+        v.take(item(kind="extension", jurisdiction_name="Tamarack Township", jurisdiction_level="township", state="MI",
+                    county="Tamarack", status="extended", date_adopted="2026-10-01", date_expires="2027-03-01",
+                    quote="voted on October 1, 2026 to extend its data center moratorium to March 1, 2027"),
+               page(text, self.NEWS), "secondary", TRIAGE)
+        self.assertIn(self.TRACKED, v.changed)
+        v.take(item(kind="replacement", measure_type="permanent ban", jurisdiction_name="Tamarack Township",
+                    jurisdiction_level="township", state="MI", county="Tamarack", date_adopted="2026-10-06", confidence=0.95,
+                    quote=self.TOWNSHIP[self.TOWNSHIP.index("adopted"):-1]),
+               page(self.TOWNSHIP, self.COUNTY), "primary", ESCALATION)
+        claim, = [c for c in v.claims if c.kind == "new"]
+        self.assertEqual((claim.url, claim.c["confidence"]), (self.COUNTY, 0.95))
+        self.assertIn("replacement of a measure already written as new", reasons(v))
+
+    def test_a_better_page_replaces_an_upstream_row_too(self):
+        text = ("Washington Township trustees in Pickett County adopted a permanent ban on data centers on October 5, 2026, "
+                "replacing the moratorium adopted in May.")
+        ban = item(measure_type="permanent ban", jurisdiction_name="Washington Township", jurisdiction_level="township",
+                   state="OH", county="Pickett",
+                   quote="adopted a permanent ban on data centers on October 5, 2026, replacing the moratorium")
+        v = verifier()
+        v.take({**ban, "confidence": 0.5}, page(text, self.BLOG), "secondary", TRIAGE)
+        self.assertEqual(len(v.rows["bans"]), 1)
+        v.take({**ban, "kind": "replacement", "confidence": 0.95}, page(text, self.COUNTY), "primary", ESCALATION)
+        row, = v.rows["moratoriums"]
+        self.assertEqual((row["kind"], row["source_urls"]), ("replacement", f"{self.COUNTY}|{self.BLOG}"))
+        self.assertEqual((v.rows["bans"], [c.kind for c in v.claims]), ([], ["replacement"]))
+
+    def test_a_replacement_with_another_date_stays_a_conflict(self):
+        v = self.ban_pages((self.BLOG, 0.5, {}),
+                           (self.COUNTY, 0.95, {"kind": "replacement", "date_adopted": "2026-10-05"}))
+        self.assertIn("conflicting sources", reasons(v))
+        self.assertEqual([(c.kind, c.url) for c in v.claims], [("new", self.BLOG)])
+        self.assertEqual(v.rows["updates"], [])
+
+    def test_a_rebuilt_row_rejected_in_review_is_not_written(self):
+        reject = {"verdict": "reject", "problems": ["other"], "reason": "no"}
+        got, _, notes, _ = self.run_pages((self.BLOG, self.fair(0.5)), (self.COUNTY, self.fair(0.95)),
+                                          **{Config().review_model: reject})
+        self.assertEqual(got, [])
+        self.assertIn(self.COUNTY, self.lead(notes, "rejected in review (other)"))
+
+    def test_a_row_for_another_file_is_only_merged(self):
+        # A state and a state agency share a dedupe key, and their rows go to different files.
+        text = "The governor of Indiana signed an order on October 5, 2026 that pauses state permits for new data centers."
+        order = item(measure_type="permit pause", jurisdiction_name="Indiana", county="",
+                     quote="signed an order on October 5, 2026 that pauses state permits for new data centers")
+        v = verifier()
+        v.take({**order, "jurisdiction_level": "state", "confidence": 0.5}, page(text, self.BLOG), "secondary", TRIAGE)
+        before = set(v.taken)
+        v.take({**order, "jurisdiction_level": "state_agency", "confidence": 0.95}, page(text, self.COUNTY), "primary", TRIAGE)
+        self.assertEqual(v.rows["utilities"], [])
+        row, = v.rows["moratoriums"]
+        self.assertEqual((row["jurisdiction_level"], row["source_urls"]), ("state", f"{self.BLOG}|{self.COUNTY}"))
+        self.assertEqual((v.claims[0].url, v.taken), (self.BLOG, before))
 
 
 class Escalation(unittest.TestCase):
@@ -881,6 +1158,106 @@ class Escalation(unittest.TestCase):
         pages = {self.NF_URL: page(self.NF, self.NF_URL)}
         _, _, llm, _ = pipeline(pages, {TRIAGE: {"items": [self.nf(kind="lift", status="lifted")]}})
         self.assertEqual(llm.calls.count(ESCALATION), 1)
+
+
+class PageOutcomes(unittest.TestCase):
+    """What becomes of a page wanted for a tracked row: its lead, the cap hit, and whether the row stays due.
+    One run per outcome, because the clock only runs forward."""
+    OTHER = "https://news.example.com/2026/10/07/other"
+    LATE = Config().wall_clock_minutes * 60
+
+    @classmethod
+    def setUpClass(cls):
+        s = FakeSearch([LAKE_URL])
+        report, _, _, _ = pipeline({LAKE_URL: page(LAKE, LAKE_URL)}, {}, search=s)
+        cls.row = s.ids[0].removeprefix("q-")  # only the first planned query has hits
+        cls.planned = report["queries"]["planned"]
+
+    def check(self, pages=None, answers=None, *, leads=(), held, caps=(), reads=0, unchanged=0, **kw):
+        """leads: every lead line, in order; reads: extraction calls sent, triage and escalation."""
+        pages = {LAKE_URL: page(LAKE, LAKE_URL)} if pages is None else pages
+        report, notes, llm, state = pipeline(pages, answers or {}, **kw)
+        section = notes.split("## Leads\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(section.splitlines(), [f"- {x}" for x in leads] or ["- none"])
+        self.assertEqual(report["caps_hit"], list(caps))
+        self.assertEqual(state.get(self.row) != RUN.isoformat(), held)
+        self.assertEqual(llm.calls.count(TRIAGE) + llm.calls.count(ESCALATION), reads)
+        self.assertEqual(report["ledger"]["not_read_unchanged"], unchanged)
+
+    def failed(self, error):
+        return {LAKE_URL: Page(LAKE_URL, LAKE_URL, 0, "", "", error)}
+
+    def test_no_slot(self):
+        self.check({LAKE_URL: page(LAKE, LAKE_URL), self.OTHER: page(LAKE, self.OTHER)}, reads=1,
+                   cfg=Config(seed_pages=(), max_pages=1, discovery_pages=0),
+                   leads=[f"not fetched (max_pages): {self.OTHER}"], held=True, caps=["max_pages"])
+
+    def test_wall_clock_before_the_fetch(self):
+        s = FakeSearch([LAKE_URL])
+        self.check(search=s, clock=lambda: self.LATE if s.requests >= self.planned else 0,
+                   leads=[f"no page text: {LAKE_URL} | wall_clock"], held=True, caps=["wall_clock"])
+
+    def test_fetch_failure_that_may_pass(self):
+        self.check(self.failed("timeout"), leads=[f"fetch failed: {LAKE_URL} | timeout"], held=True)
+
+    def test_fetch_failure_for_good(self):
+        for error in ("http_403", "http_404", "bad_scheme"):
+            with self.subTest(error):
+                self.check(self.failed(error), leads=[f"fetch failed: {LAKE_URL} | {error}"], held=False)
+
+    def test_no_text(self):
+        self.check(self.failed(""), leads=[f"no page text: {LAKE_URL} | empty"], held=False)
+
+    def test_unchanged_since_last_read(self):
+        known = ledger.empty()
+        ledger.note_page(known, run.normalize_url(LAKE_URL), ledger.page_sha(LAKE), [self.row], False, RUN)
+        self.check(known=known, held=False, unchanged=1)
+
+    def test_past_the_call_cap(self):
+        self.check(cfg=Config(seed_pages=(), max_llm_calls=0),
+                   leads=[f"not extracted (max_llm_calls): {LAKE_URL}"], held=True, caps=["max_llm_calls"])
+
+    def test_refused_by_either_model(self):
+        refusal = LlmRefusal("refused", usage=Usage(1, 1))
+        lead = f"model refused: {LAKE_URL}"
+        with self.subTest("triage"):
+            self.check(answers={TRIAGE: refusal}, reads=1, leads=[lead], held=True)
+        with self.subTest("escalation"):
+            self.check(answers={TRIAGE: {"items": [BAN]}, ESCALATION: refusal}, reads=2, leads=[lead], held=True)
+
+    def test_wall_clock_before_the_read(self):
+        now = [0]
+
+        class Slow(dict):
+            def get(self, url):
+                now[0] = PageOutcomes.LATE
+                return super().get(url)
+
+        self.check(Slow({LAKE_URL: page(LAKE, LAKE_URL)}), clock=lambda: now[0],
+                   leads=[f"not extracted (wall_clock): {LAKE_URL}"], held=True, caps=["wall_clock"])
+
+    def test_extraction_error(self):
+        self.check(answers={TRIAGE: run.LlmError("HTTP 429")}, reads=1,
+                   leads=[f"extraction error: {LAKE_URL} | error: HTTP 429"], held=True)
+
+    def test_a_redirected_page_is_named_by_the_address_that_gave_text(self):
+        """Without text the lead names the address asked for, with text the one it was read at."""
+        def moved(text):
+            return {LAKE_URL: Page(LAKE_URL, self.OTHER, 200, "text/html", text, kind="html")}
+        with self.subTest("no text"):
+            self.check(moved(""), leads=[f"no page text: {LAKE_URL} | empty"], held=False)
+        with self.subTest("past the call cap"):
+            self.check(moved(LAKE), cfg=Config(seed_pages=(), max_llm_calls=0),
+                       leads=[f"not extracted (max_llm_calls): {self.OTHER}"], held=True, caps=["max_llm_calls"])
+        with self.subTest("no answer"):
+            self.check(moved(LAKE), {TRIAGE: run.LlmError("HTTP 429")}, reads=1,
+                       leads=[f"extraction error: {self.OTHER} | error: HTTP 429"], held=True)
+
+    def test_failed_escalation_keeps_the_first_answer(self):
+        self.check(answers={TRIAGE: {"items": [BAN]}, ESCALATION: run.LlmError("HTTP 429")}, reads=2, held=False)
+
+    def test_read(self):
+        self.check(reads=1, held=False)
 
 
 class PipelineNits(unittest.TestCase):

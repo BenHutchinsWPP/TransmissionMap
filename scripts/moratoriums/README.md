@@ -105,7 +105,12 @@ specific one. A rejected change is not written: it is listed with its reasons
 under "Rejected in review" in the report and in that run's `notes.md`. A
 change the model could not review (error, refusal, wall clock or cap) is
 rejected too. A new measure the reading model rated below 0.6 confidence is
-rejected without a model call. A change the review model rejected is recorded
+rejected without a model call, unless a later page of the run reports the same
+measure at 0.6 or above with dates and a status that agree: the row and its
+review are then built from that page, the first page stays as a further source,
+and a date only the first page gave, or gave more precisely, becomes a lead.
+When that later page says the measure replaces a tracked moratorium, the
+replacement is written, as when the page is read first. A change the review model rejected is recorded
 in `inputs/refresh_ledger.json` with the sha of its page; the same change from
 the same page is rejected again on later runs with the first run's reasons and
 no model call (and is not escalated), while a page whose text changed is
@@ -194,7 +199,7 @@ the `publish` job, which never fetches or parses web pages.
 
 Known pages (`inputs/refresh_ledger.json`, `pages`): every page a run reads is
 recorded with the sha of its text, the tracked rows it was read for, and
-whether it gave a claim. A later run does not send a page to the model again
+whether it gave a claim or was a further source of one. A later run does not send a page to the model again
 when its text and rows are unchanged and it gave no claim, and does not fetch
 one at all (nor give it a page slot) once it has given no claim two runs
 running, until 90 days after its last read. A page wanted for a tracked row it

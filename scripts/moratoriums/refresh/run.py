@@ -49,7 +49,7 @@ Search hits are fetched only when their title or snippet has a keyword and, for 
 the row (`snippet_ok`), and not from a host the ledger blocks.
 
 New rows are research rows, which build_research.py marks verify_flag=True ("unconfirmed").
-Dependencies: config, queries, search, fetch, llm, verify, review, schema, textnorm (this package);
+Dependencies: config, queries, search, fetch, ledger, llm, pages, verify, review, schema, textnorm (this package);
 stdlib otherwise. Keys and request headers are never printed.
 """
 from __future__ import annotations
@@ -79,8 +79,9 @@ from .config import (ESCALATION_MODEL, PRICES, REVIEW_MODEL, SEC_QUERY_TERMS, TR
 from .fetch import FixtureFetcher, Page, PdfUnsupported, fetch, fetch_many, has_keyword, truncate_for_prompt, url_key
 from .llm import (AnthropicClient, LlmError, LlmRefusal, OpenRouterClient, StubClient, Usage, UsageTally,
                   make_client, stub_key)
+from .pages import NO_SLOT, PAST_CALL_CAP, Candidate, PageSlots, Unread, no_answer, no_text
 from .queries import plan_queries, since_last_run
-from .review import Claim, review_claims
+from .review import MIN_NEW_CONFIDENCE, Claim, review_claims
 from .schema import STATUSES, TYPES, validate_row, write_rows
 from .search import BraveSearch, FixtureSearch, SearchBudgetExhausted, SearchError, fixture_key, normalize_url
 from .textnorm import jn, locate, name_in_text
@@ -99,9 +100,6 @@ BEGIN, END = "<<<PAGE_TEXT_BEGIN>>>", "<<<PAGE_TEXT_END>>>"
 OUT_FILES = ("moratoriums", "bans", "utilities", "updates")
 ROOT_FILES = ("moratoriums.csv", "events.csv", "dc_moratoriums.geojson", "README.md")
 AUTH_STOP = (401, 402, 403)  # a search key problem: every later query would fail the same way
-# Fetch errors that may pass by the next run (a timeout, a rate limit, a server error): a row whose page
-# failed this way stays due. A 403 or 404 is how that page answers every time, so it does not hold the row.
-TRANSIENT_FETCH = re.compile(r"timeout|url_error|error_|http_(?:408|429|5\d\d)$")
 LEVELS = ("city", "town", "village", "borough", "township", "county", "tribal", "state", "state_agency", "utility")
 EXTRACT_KINDS = ("new", "correction", "extension", "lift", "replacement", "none")
 STR_FIELDS = ("kind", "measure_type", "jurisdiction_name", "jurisdiction_level", "state", "county", "status",
@@ -443,6 +441,7 @@ class Verifier:
     confirmed: list = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
     claims: list = field(default_factory=list)  # review.Claim per written change, reviewed before anything is written
+    merged_urls: set = field(default_factory=set)  # pages that are a further source of a written row
     _page_text: str = ""
 
     def __post_init__(self):
@@ -586,6 +585,7 @@ class Verifier:
     def _merge(self, row, url, field_name="source_urls"):
         if url not in row[field_name].removeprefix("append ").split("|"):
             row[field_name] += "|" + url
+        self.merged_urls.add(url)
         self.counts["merged"] += 1
 
     def _check_eia(self, c, text):
@@ -651,21 +651,65 @@ class Verifier:
         row.update(county=c["county"], upstream_id="", kind="new")
         return "moratoriums", row
 
-    def _seen_new(self, key, c, url) -> bool:
-        """The same measure from a second page: add the source, unless the pages disagree."""
+    def _seen_new(self, key, c, url, quality, model) -> bool:
+        """The same measure from a second page: add the source, unless the pages disagree. A row from a
+        page too weak for review is built again from this page when this one is not."""
         if key not in self.run_keys:
             return False
         row = self.run_keys[key]
         bad = _conflicts(row, c)
         if bad:
             self.lead("conflicting sources", url, c, f"{', '.join(bad)} differ from {row['source_urls'].split('|')[0]}")
-        else:
-            self._merge(row, url)
+            return True
+        claim = self._weak_claim(key, c)
+        if claim:
+            self._rebuild(claim, c, url, quality, model)
+        self._merge(row, url)
         return True
+
+    def _weak_claim(self, key, c):
+        """The claim of the "new" row written for `key`, when its page is too weak for review and this one
+        is not and the two agree; else None."""
+        row = self.run_keys.get(key)
+        claim = next((cl for cl in self.claims if cl.kind == "new" and cl.rows[0][1] is row), None)
+        weak = claim and claim.c["confidence"] < MIN_NEW_CONFIDENCE <= c["confidence"] and not _conflicts(row, c)
+        return claim if weak else None
+
+    def _rebuild(self, claim, c, url, quality, model):
+        """Make `claim` and its row this page's: only the row's id and its other sources stay. The row
+        dict is updated in place, since `_reject` finds it by identity. No change when the new row
+        belongs in another file or is not schema-valid."""
+        (file, row), = claim.rows
+        new_file, new = self._new_row(c, url, quality, model)
+        self.taken.discard(new["id"])
+        if new_file != file or validate_row(new, file):
+            return
+        self._keep_sources(claim, new)
+        row.update(new, id=row["id"])
+        claim.c, claim.url, claim.page_text = c, url, self._page_text
+
+    def _keep_sources(self, claim, new):
+        """Add the pages of the weak `claim` to the row `new` that takes its place. A date or status the
+        weak page alone gave, or gave more precisely, becomes a lead."""
+        (_, row), = claim.rows
+        extra = [f"{f} {row[f]}" for f in CHANGE_FIELDS if row[f] and not new[f].startswith(row[f])]
+        if extra:
+            self.lead("further change from a second source", claim.url, claim.c, f"{row['id']}: {', '.join(extra)}")
+        new["source_urls"] = "|".join(dict.fromkeys([new["source_urls"], *row["source_urls"].split("|")]))
+        self.merged_urls.add(claim.url)
+
+    def _supersede(self, claim, new):
+        """Take the weak `claim` and its row back in favour of the replacement row `new`, which keeps its pages."""
+        (file, row), = claim.rows
+        self._keep_sources(claim, new)
+        self.rows[file] = [r for r in self.rows[file] if r is not row]
+        self.claims = [cl for cl in self.claims if cl is not claim]
+        self.counts[f"rows_{file}"] -= 1
+        self.counts["merged"] += 1
 
     def _new(self, c, url, quality, model):
         key = self._key(c)
-        if self._seen_new(key, c, url):
+        if self._seen_new(key, c, url, quality, model):
             return
         file, row = self._new_row(c, url, quality, model)
         if self._accept(file, row, c, url):
@@ -696,7 +740,8 @@ class Verifier:
         measure is itself tracked already, or there is no open moratorium to replace): the caller then
         treats the item as usual. `c` carries the new measure's status (take maps "replaced" to active).
         A new measure already written this run from another page gains this page as a source, and the
-        replacement it reports becomes a lead."""
+        replacement it reports becomes a lead; a row from a page too weak for review gives way to the
+        replacement, which keeps that page as a source, unless the run already changed the tracked row."""
         if c["measure_type"] != "temporary moratorium" and classify({**c, "type": c["measure_type"]}, self.index).startswith("match:"):
             return False
         hits = matching_ids({**c, "type": "temporary moratorium"}, self.index, any_year=True)
@@ -711,7 +756,8 @@ class Verifier:
             return True
         target = self.inp.by_id[hits[0]]
         tid = target["id"]
-        if self._seen_new(self._key(c), c, url):
+        weak = self._weak_claim(self._key(c), c) if tid not in self.changed else None
+        if not weak and self._seen_new(self._key(c), c, url, quality, model):
             self.lead("replacement of a measure already written as new", url, c, f"replaces {tid}")
             return True
         if self._seen_change(tid, c, url, c):
@@ -725,10 +771,14 @@ class Verifier:
             row = dict(id=self._id(c, ID_SUFFIX["replacement"]), **self._base(c, url, quality, model),
                        county=c["county"], upstream_id=target.get("upstream_id") or tid[3:], kind="replacement")
             if self._accept("moratoriums", row, c, url):
+                if weak:
+                    self._supersede(weak, row)
                 self.changed[tid] = (row, c)
                 self.run_keys[self._key(c)] = row
                 self._claim("replacement", c, url, [("moratoriums", row)], target)
             return True
+        if weak:
+            self.taken.discard(weak.rows[0][1]["id"])  # the replacement takes this id
         file, row = self._new_row(c, url, quality, model)
         rfile, rrow = self._research_file(tid)
         upd = dict(file=rfile, id=tid, field="status", old=rrow.get("status", "(existing)"), new="replaced",
@@ -738,6 +788,8 @@ class Verifier:
             self.taken.discard(row["id"])
             self.lead("schema", url, c, "; ".join(problems))
             return True
+        if weak:
+            self._supersede(weak, row)
         self.rows[file].append(row)
         self.rows["updates"].append(upd)
         self.counts[f"rows_{file}"] += 1
@@ -872,6 +924,15 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
             llm_out["errors"] += 1
         return obj, err
 
+    held: set[str] = set()  # tracked rows with a page left unread; they stay due for the next run
+
+    def leave_unread(why: Unread, url: str, rows: list[str]) -> None:
+        v.lead(why.reason, url, None, why.detail)
+        if why.due:
+            held.update(rows)
+        if why.cap:
+            caps.add(why.cap)
+
     # 1. Seeds: tracker pages fetched directly; the model lists cited URLs only. A seed that gave no
     #    cited URL ledger.SEED_ZERO_RUNS runs running is paused (ledger.seed_paused), then tried again.
     seeds = seed_urls(cfg, run_date, inp.last_run)
@@ -928,23 +989,13 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
                         inp.counties_per_state, inp.ledger["discovery"])
     if stage:
         stage("search", plan, None, None)
-    # Seed citations go first, so a max_pages cut drops search hits before the trackers' vetted links.
-    # Follow-up queries stop once seeds and follow-ups fill all but cfg.discovery_pages slots (fewer when
-    # the seeds need them), so the discovery queries (last in the plan) always run and read their own pages.
-    pages_by_key: dict[str, dict] = {normalize_url(u): {"url": u, "rows": [], "disc": False}
-                                     for u, _seed in seed_candidates}
-    reserve = min(cfg.discovery_pages, max(0, cfg.max_pages - len(pages_by_key)))  # never at the seeds' cost
-    follow_room = cfg.max_pages - reserve
-
     # A pending or soon-expiring row's pages are always fetched: that is when a page is updated in place.
     watch = {q.row_id for q in plan if q.kind in ("pending", "expiring")}
 
-    def is_idle(e) -> bool:
-        return not watch & set(e["rows"]) and ledger_mod.idle(inp.ledger, normalize_url(e["url"]), e["rows"], run_date)
+    def is_idle(c: Candidate) -> bool:
+        return not watch & set(c.rows) and ledger_mod.idle(inp.ledger, c.key, c.rows, run_date)
+    slots = PageSlots([(normalize_url(u), u) for u, _seed in seed_candidates], cfg.max_pages, cfg.discovery_pages, is_idle)
     queried: list[str] = []
-    # Queried rows with a page left unread: by a cap (max_pages, max_llm_calls, wall_clock), a transient
-    # fetch failure (TRANSIENT_FETCH), an extraction error or a refusal. They stay due for the next run.
-    unread: set[str] = set()
     q_run = n_hits = n_snippet = n_blocked = 0
     q_errors: list[str] = []
     auth_stop = 0
@@ -952,14 +1003,12 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
         if over():
             caps.add("wall_clock")
             break
-        live = [e for e in pages_by_key.values() if not is_idle(e)]
-        n_disc = sum(e["disc"] for e in live)
-        if q.kind == "discovery" and n_disc >= max(reserve, cfg.max_pages - (len(live) - n_disc)):
-            caps.add("max_pages")  # discovery has filled its own slots and any follow-ups left over
-            break
-        if q.kind != "discovery" and len(live) >= follow_room:
-            caps.add("max_pages")  # no room to read another query's hits: leave its row due
-            continue
+        discovery = q.kind == "discovery"
+        if not slots.room_for(discovery):
+            caps.add("max_pages")
+            if discovery:
+                break  # discovery queries come last
+            continue  # its row stays due
         try:
             hits = search.search(q.text, q.freshness, q.id, q.endpoint)
         except SearchBudgetExhausted:
@@ -986,25 +1035,13 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
             if not snippet_ok(h.title, h.snippet, names):
                 n_snippet += 1
                 continue
-            entry = pages_by_key.setdefault(normalize_url(h.url), {"url": h.url, "rows": [], "disc": q.kind == "discovery"})
-            if q.row_id and q.row_id not in entry["rows"]:
-                entry["rows"].append(q.row_id)
-    # Discovery pages keep their reserved slots; follow-ups take the rest, then any slot left over.
-    # A page the ledger knows as idle takes no slot and is not fetched.
-    idle = [e for e in pages_by_key.values() if is_idle(e)]
-    follow = [e for e in pages_by_key.values() if not e["disc"] and not is_idle(e)]
-    disc = [e for e in pages_by_key.values() if e["disc"] and not is_idle(e)]
-    n_follow = min(len(follow), cfg.max_pages - min(len(disc), reserve))
-    entries = follow[:n_follow] + disc[:cfg.max_pages - n_follow]
-    cut = follow[n_follow:] + disc[cfg.max_pages - n_follow:]
-    if cut:
-        caps.add("max_pages")
-        for e in cut:
-            v.lead("not fetched (max_pages)", e["url"])
-            unread.update(e["rows"])
+            slots.add(normalize_url(h.url), h.url, discovery, q.row_id)
+    chosen = slots.select()
+    for c in chosen.cut:
+        leave_unread(NO_SLOT, c.url, c.rows)
 
     # 3. Fetch.
-    pages = fetch_many([e["url"] for e in entries], timed_fetch, WORKERS)
+    pages = fetch_many([c.url for c in chosen.fetch], timed_fetch, WORKERS)
     fetch_outcomes = Counter((p.error or ("ok" if p.text else "empty")) for p in pages)
     ledger_mod.note_hosts(inp.ledger, pages, run_date)
 
@@ -1012,35 +1049,26 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
     #    text and rows and no claim, is not read again.
     todo = []
     unchanged = 0
-    for e, p in zip(entries, pages):
-        if p.error == "wall_clock":
-            caps.add("wall_clock")
-            unread.update(e["rows"])
+    for c, p in zip(chosen.fetch, pages):
         if not p.text:
-            v.lead("fetch failed" if p.error.startswith(("http_", "timeout", "url_error", "error_", "bad_scheme"))
-                   else "no page text", p.url, None, p.error or "empty")
-            if TRANSIENT_FETCH.match(p.error):
-                unread.update(e["rows"])
+            leave_unread(no_text(p.error), p.url, c.rows)
             continue
-        key, sha = normalize_url(e["url"]), ledger_mod.page_sha(p.text)
-        if ledger_mod.unchanged(inp.ledger, key, sha, e["rows"]):
+        sha = ledger_mod.page_sha(p.text)
+        if ledger_mod.unchanged(inp.ledger, c.key, sha, c.rows):
             unchanged += 1
-            ledger_mod.note_page(inp.ledger, key, sha, e["rows"], False, run_date)
+            ledger_mod.note_page(inp.ledger, c.key, sha, c.rows, False, run_date)
             continue
-        ctx = [_row_context(inp.by_id[r]) for r in e["rows"] if r in inp.by_id]
-        todo.append((p, extract_prompt(p, run_date, ctx), e["rows"], key))
+        ctx = [_row_context(inp.by_id[r]) for r in c.rows if r in inp.by_id]
+        todo.append((p, extract_prompt(p, run_date, ctx), c))
     room = max(0, cfg.max_llm_calls - llm_calls)
-    if len(todo) > room:
-        caps.add("max_llm_calls")
-        for p, _, rows, _ in todo[room:]:
-            v.lead("not extracted (max_llm_calls)", p.final_url)
-            unread.update(rows)
-        todo = todo[:room]
-    for p, user, _, _ in todo:
+    for p, _, c in todo[room:]:
+        leave_unread(PAST_CALL_CAP, p.final_url, c.rows)
+    todo = todo[:room]
+    for p, user, _ in todo:
         if stage:
             stage("triage", p.url, triage, user)
     first = [tally_add(triage, r) for r in _call_all(llm, [(sys_extract, u, EXTRACT_SCHEMA, triage, EXTRACT_MAX_TOKENS)
-                                                            for _, u, _, _ in todo], over)]
+                                                            for _, u, _ in todo], over)]
 
     # 5. Escalate by rule, in page order, within both caps. Only items that already pass the quote, name
     #    and date checks count: the escalation model is never paid to re-read a claim the page cannot
@@ -1083,19 +1111,10 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
             dropped[i] = [c for c in checked(first[i][0], todo[i][0]) if verify_key(c) not in got]
 
     # 6. Verify, in page order.
-    for i, (p, _, rows, _) in enumerate(todo):
+    for i, (p, _, cand) in enumerate(todo):
         obj, err, model = final[i]
-        if err == "refusal":
-            v.lead("model refused", p.final_url)
-            unread.update(rows)
-            continue
-        if err == "wall_clock":
-            v.lead("not extracted (wall_clock)", p.final_url)
-            unread.update(rows)
-            continue
         if err:
-            v.lead("extraction error", p.final_url, None, err)
-            unread.update(rows)
+            leave_unread(no_answer(err), p.final_url, cand.rows)
             continue
         for c in dropped.get(i, []):
             v.lead("dropped on escalation re-read", p.final_url, c)
@@ -1104,10 +1123,11 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
             v.take(raw, p, quality, model)
 
     # The ledger's page entries: every page read this run, with whether it gave a claim.
-    claim_urls = {cl.url for cl in v.claims}
-    for i, (p, _, rows, key) in enumerate(todo):
+    claim_urls = {cl.url for cl in v.claims} | v.merged_urls
+    for i, (p, _, cand) in enumerate(todo):
         if not final[i][1]:
-            ledger_mod.note_page(inp.ledger, key, ledger_mod.page_sha(p.text), rows, p.final_url in claim_urls, run_date)
+            ledger_mod.note_page(inp.ledger, cand.key, ledger_mod.page_sha(p.text), cand.rows,
+                                 p.final_url in claim_urls, run_date)
 
     # 7. Review every change before anything is written; a rejected one becomes a lead with its reason.
     review = review_claims(v, inp.dataset, run_date, llm, reviewer, sys_review, cfg.max_review_calls,
@@ -1122,9 +1142,8 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
             write_rows(out / f"{k}.csv", k, [{c: clean_text(x, markup=False) for c, x in r.items()} for r in v.rows[k]])
     live = set(inp.by_id) | inp.research_ids
     state = {k: d for k, d in inp.refresh_state.items() if k in live}  # rows since dropped or renamed
-    for rid in queried:
-        if rid not in unread:  # a row with a page left unread stays due for next run
-            state[rid] = run_date.isoformat()
+    checked_rows = set(queried) - held
+    state.update(dict.fromkeys(checked_rows, run_date.isoformat()))
     (work / "inputs" / "refresh_state.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for e in inp.ledger["claims"].values():  # this run's rejections carry the review model's reason
         if isinstance(e, dict) and e.get("date") == run_date.isoformat() and isinstance(e.get("reason"), str):
@@ -1151,9 +1170,9 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
         "seeds": {"pages": len(seeds), "paused": len(paused), "read": len(seed_results),
                   "failed": sum(1 for p in seed_pages if not p.text), "cited_urls_kept": len(seed_candidates),
                   "cited_urls_dropped": lead_reasons.get("seed citation not in page", 0)},
-        "hits": {"total": n_hits, "unique_urls": len(pages_by_key), "not_fetched_snippet": n_snippet,
+        "hits": {"total": n_hits, "unique_urls": len(slots), "not_fetched_snippet": n_snippet,
                  "not_fetched_blocked_host": n_blocked},
-        "ledger": {"not_fetched_idle": len(idle), "not_read_unchanged": unchanged},
+        "ledger": {"not_fetched_idle": len(chosen.idle), "not_read_unchanged": unchanged},
         "fetch": {"pages": fetched, "outcomes": dict(sorted(fetch_outcomes.items())),
                   "rate": round(sum(1 for p in pages if p.text) / fetched, 3) if fetched else 0.0},
         "llm": {"calls": llm_calls, "by_model": by_model, "escalated": len(escalate),
@@ -1165,7 +1184,7 @@ def research(work: Path, dataset: Path, run_date: date, cfg: Config, search, fet
         "rows": {k: len(v.rows[k]) for k in OUT_FILES},
         "review": review,
         "leads": {"total": len(v.leads), "by_reason": dict(sorted(lead_reasons.items()))},
-        "refresh_state_updated": len(set(queried) - unread),
+        "refresh_state_updated": len(checked_rows),
         "out_dir": out.relative_to(work).as_posix(),
     }
     report = _clean_obj(report)
