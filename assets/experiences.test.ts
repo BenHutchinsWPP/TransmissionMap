@@ -148,6 +148,11 @@ function snapshot() {
     westtecColorBy: state.westtecColorBy,
     weatherVar: state.weatherVar,
     nriHazard: state.nriHazard,
+    routeConcern: state.routeConcern,
+    gridHour: state.gridHour,
+    gridGroup: state.gridGroup,
+    gridGlyph: state.gridGlyph,
+    gridNumbers: state.gridNumbers,
     smokeOpacity: state.smokeOpacity,
     basemap: state.basemap,
     projection: state.projection,
@@ -323,6 +328,65 @@ describe('applying one view after another', () => {
     expect(state.westtecColorBy).toBe('dataset');
     expect(state.smokeOpacity).toBe(0.4);
     expect([...state.legendFilters.fuel]).toEqual(['coal']);
+
+    applyPreset(presetOf(PLAIN));
+    expect(snapshot()).toEqual(clean);
+  });
+
+  // Every plain view setting at a value other than its default. Not a catalogue
+  // entry: it pairs terrain with the globe.
+  it('a preset may name every plain view setting, keeps it on the link and leaves none behind', () => {
+    const all: MapExperience['state'] = {
+      mwFilter: { min: 2, max: 3000 },
+      yearFilter: { enabled: true, year: 1999 },
+      ogfColorBy: 'status',
+      westtecColorBy: 'dataset',
+      weatherVar: 'temp',
+      nriHazard: 'WFIR',
+      routeConcern: 'land-manager',
+      gridHour: Date.UTC(2024, 2, 1, 12),
+      gridGroup: 'region',
+      gridGlyph: 'disc',
+      gridNumbers: false,
+      smokeOpacity: 0,
+      basemap: 'dark',
+      projection: 'globe',
+      terrain3d: true,
+      buildings3d: true,
+      hillshade: true,
+      basemapLabels: false,
+      region: 'global',
+    };
+    const expected = {
+      mwFilter: { min: 2, max: 3000 },
+      yearFilter: { enabled: true, year: 1999 },
+      ogfColorBy: 'status',
+      westtecColorBy: 'dataset',
+      weatherVar: 'temp',
+      nriHazard: 'WFIR',
+      routeConcern: 'land-manager',
+      gridHour: 1709294400000,
+      gridGroup: 'region',
+      gridGlyph: 'disc',
+      gridNumbers: false,
+      smokeOpacity: 0,
+      basemap: 'dark',
+      projection: 'globe',
+      terrain3d: true,
+      buildings3d: true,
+      hillshade: true,
+      basemapLabels: false,
+      regionScope: 'global',
+    };
+    applyPreset(presetOf(PLAIN));
+    const clean = snapshot();
+
+    applyView(experienceUrlState(all));
+    expect(snapshot()).toMatchObject(expected);
+
+    applyPreset(presetOf(PLAIN));
+    applyPreset(all);
+    expect(snapshot()).toMatchObject(expected);
 
     applyPreset(presetOf(PLAIN));
     expect(snapshot()).toEqual(clean);

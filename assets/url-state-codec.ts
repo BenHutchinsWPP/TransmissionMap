@@ -21,20 +21,20 @@
 // formatUrlState() builds the default view once, on first use, and compares
 // against it read-only.
 // Deps: fflate (deflate for vx), view-validate.ts, services/service-spec.ts (caps, LinkedService), diag-log.ts, the registry
-// (incl. displayModes, conditions.ts, area-filter.ts), src/colors/route-constraints.ts
-// (the `rc` concern ids), src/colors/facets.ts (FACETS: the legend group codes
-// and buckets), src/colors/ramps.ts (MW_SLIDER_MAX, year-filter bounds),
+// (incl. displayModes, area-filter.ts, and view-settings.ts: the type, default,
+// param, parsing and formatting of each plain view setting, `mw` through `region`),
+// src/colors/facets.ts (FACETS: the legend group codes and buckets),
 // src/i18n (isValidLocale). fflate deflates synchronously, as parse/format run
 // synchronously on cold boot; it is in the boot bundle via pmtiles.
 // CompressionStream's deflate-raw needs Safari 16.4+.
 
 import { LAYERS, displayModes } from '../src/registry/index.js';
-import { WEATHER_VARIABLES, NRI_HAZARDS, DEFAULT_NRI_HAZARD } from '../src/registry/conditions.js';
-import { DEFAULT_CONCERN, isConcernId } from '../src/colors/route-constraints.js';
+import {
+  defaultViewSettings, parseViewSettings, formatViewSettings, viewSettingValues, type ViewSettings,
+} from '../src/registry/view-settings.js';
 import { FACETS, facetAllIds } from '../src/colors/facets.js';
-import { MW_SLIDER_MAX, YEAR_FILTER_DEFAULT, YEAR_FILTER_MIN, YEAR_FILTER_MAX } from '../src/colors/ramps.js';
 import { isValidLocale } from '../src/i18n/index.js';
-import type { LayerScope, Selection, StyleOverride } from '../src/types.js';
+import type { Selection, StyleOverride } from '../src/types.js';
 import type { Condition } from '../src/registry/condition-compile.js';
 import { Inflate, deflateSync, strToU8, strFromU8 } from 'fflate';
 import {
@@ -44,10 +44,6 @@ import {
 import { MAX_SERVICES, MAX_SERVICES_JSON, type LinkedService } from './services/service-spec.js';
 import { AREA_KIND_CODES, normalizeArea, type AreaFilter, type AreaKind } from '../src/registry/area-filter.js';
 import { recordDiagEvent } from './diag-log.js';
-
-// Layer-list scopes only. Continental download packs are picked per-download in
-// the layer menu, so they never reach the URL.
-const VALID_REGIONS = new Set<string>(['usa', 'global']);
 
 const invert = (m: Map<string, string>) => new Map([...m].map(([k, v]) => [v, k]));
 
@@ -87,51 +83,18 @@ function _setsEqual(a: Set<unknown>, b: Set<unknown>) {
   return true;
 }
 
-// An unknown basemap code (such as the retired `v`) falls back to the default.
-const BM_CODE_TO_TYPE = new Map(Object.entries({ l: "light", d: "dark", s: "street", t: "topo", a: "aerial", h: "hydro" }));
-const BM_TYPE_TO_CODE = invert(BM_CODE_TO_TYPE);
 /** Every basemap a link can name. */
-export const BASEMAPS: readonly string[] = [...BM_CODE_TO_TYPE.values()];
+export const BASEMAPS: readonly string[] = viewSettingValues('basemap')!;
 const GM_CHAR_TO_MODE = new Map(Object.entries({ i: "icons", h: "heat", b: "both", c: "clusters" }));
 const GM_MODE_TO_CHAR = invert(GM_CHAR_TO_MODE);
-const OC_CHAR_TO_MODE = new Map(Object.entries({ r: "region", s: "status" }));
-const OC_MODE_TO_CHAR = invert(OC_CHAR_TO_MODE);
-const WC_CHAR_TO_MODE = new Map(Object.entries({ s: "scenario", d: "dataset" }));
-const WC_MODE_TO_CHAR = invert(WC_CHAR_TO_MODE);
-// Grid Operations grouping; "ba" is the default and never written.
-const GG_CHAR_TO_MODE = new Map(Object.entries({ r: "region", i: "interconnect", w: "wecc" }));
-const GG_MODE_TO_CHAR = invert(GG_CHAR_TO_MODE);
-// Weather Forecast variable dropdown — codes come from WEATHER_VARIABLES.urlCode.
-const WV_CODE_TO_ID = new Map(WEATHER_VARIABLES.map(v => [v.urlCode, v.id]));
-const WV_ID_TO_CODE = invert(WV_CODE_TO_ID);
 const AF_CHAR_TO_KIND = new Map(Object.entries(AREA_KIND_CODES).map(([k, c]) => [c, k as AreaKind]));
 
-export interface UrlStateData {
+// The plain view settings, one field each, come from view-settings.ts.
+export interface UrlStateData extends ViewSettings {
   layerVisibility: Record<string, boolean>;
   legendFilters: Record<string, Set<string>>;
   layerFilters: Record<string, Set<string>>;
-  mwFilter: { min: number; max: number };
-  yearFilter: { enabled: boolean; year: number };
   genMode: Record<string, string>;
-  ogfColorBy: string;
-  westtecColorBy: string;
-  weatherVar: string;
-  nriHazard: string;
-  // Routing constraints concern (src/colors/route-constraints.ts CONCERNS id); in the link as `rc`.
-  routeConcern: string;
-  // Grid Operations: hour-ending epoch ms (null = latest), grouping, glyph, numbers on bubbles
-  // (null = auto: shown unless grouped by WECC area); `gt`, `gg`, `gd`, `gn`.
-  gridHour: number | null;
-  gridGroup: string;
-  gridGlyph: string;
-  gridNumbers: boolean | null;
-  smokeOpacity: number;
-  basemap: string;
-  projection: string;
-  terrain3d: boolean;
-  buildings3d: boolean;
-  hillshade: boolean;
-  basemapLabels: boolean;
   // Both keyed by registry id (LayerDef.id); in the link as the `vx` param.
   where?: Record<string, Condition[]>;
   style?: Record<string, StyleOverride>;
@@ -142,7 +105,6 @@ export interface UrlStateData {
   // Linked GIS services (assets/services/service-spec.ts); in the link's `vx` as `sv`.
   services?: LinkedService[];
   lang?: string;
-  region: LayerScope;
   // Active Map Experience (assets/experiences.ts). The caller resolves the
   // pristine/edited question first: an edited view passes null so the link
   // stops claiming to be the curated one.
@@ -218,32 +180,14 @@ export function defaultView(): UrlStateData {
     layerVisibility,
     legendFilters,
     layerFilters,
-    mwFilter: { min: 0, max: MW_SLIDER_MAX },
-    yearFilter: { enabled: false, year: YEAR_FILTER_DEFAULT },
     genMode,
-    ogfColorBy: 'region',
-    westtecColorBy: 'scenario',
-    weatherVar: WEATHER_VARIABLES[0].id,
-    nriHazard: DEFAULT_NRI_HAZARD,
-    routeConcern: DEFAULT_CONCERN,
-    gridHour: null,
-    gridGroup: 'ba',
-    gridGlyph: 'bubble',
-    gridNumbers: null,
-    smokeOpacity: 1,
-    basemap: 'light',
-    projection: 'mercator',
-    terrain3d: false,
-    buildings3d: false,
-    hillshade: false,
-    basemapLabels: true,
+    ...defaultViewSettings(),
     where: {},
     style: {},
     area: null,
     sel: null,
     services: [],
     lang: 'en',
-    region: 'usa',
   };
 }
 
@@ -474,19 +418,6 @@ export function parseUrlState(
     (data[p.target] ??= {})[p.key] = ids;
   }
 
-  // MW range: two plain numbers, min ≤ max, clamped to MW_SLIDER_MAX as the slider clamps them
-  const mw = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(params.get('mw') ?? '');
-  if (mw) {
-    const [lo, hi] = [Number(mw[1]), Number(mw[2])].map(n => Math.min(n, MW_SLIDER_MAX));
-    if (lo <= hi) data.mwFilter = { min: lo, max: hi };
-  }
-  // Year: a whole year within the filter's bounds
-  const y = params.get('y');
-  if (y !== null && /^\d{4}$/.test(y)) {
-    const yr = Number(y);
-    if (yr >= YEAR_FILTER_MIN && yr <= YEAR_FILTER_MAX) data.yearFilter = { enabled: true, year: yr };
-  }
-
   // Gen mode: each token is a layer's genModeCode + a mode that layer offers
   const gm = params.get('gm');
   if (gm) {
@@ -498,72 +429,10 @@ export function parseUrlState(
     }
   }
 
-  // OGF color-by
-  const oc = params.get('oc');
-  const ocMode = oc && OC_CHAR_TO_MODE.get(oc);
-  if (ocMode) data.ogfColorBy = ocMode;
-
-  // WestTEC color-by
-  const wc = params.get('wc');
-  const wcMode = wc && WC_CHAR_TO_MODE.get(wc);
-  if (wcMode) data.westtecColorBy = wcMode;
-
-  // Weather Forecast variable
-  const wv = params.get('wv');
-  const wvId = wv && WV_CODE_TO_ID.get(wv);
-  if (wvId) data.weatherVar = wvId;
-
-  // FEMA National Risk Index hazard — the NRI field prefix, lowercased
-  const nr = params.get('nr')?.toUpperCase();
-  if (nr && NRI_HAZARDS.some(h => h.id === nr)) data.nriHazard = nr;
-
-  // Grid Operations hour (UTC hour-ending, YYYYMMDDHH), grouping and glyph
-  const gt = params.get('gt');
-  const gtm = gt && /^(\d{4})(\d{2})(\d{2})(\d{2})$/.exec(gt);
-  if (gtm) {
-    const ms = Date.UTC(+gtm[1], +gtm[2] - 1, +gtm[3], +gtm[4]);
-    if (new Date(ms).getUTCHours() === +gtm[4] && +gtm[1] >= 2015) data.gridHour = ms;
-  }
-  const gg = params.get('gg');
-  const ggMode = gg && GG_CHAR_TO_MODE.get(gg);
-  if (ggMode) data.gridGroup = ggMode;
-  if (params.get('gd') === 'd') data.gridGlyph = 'disc';
-  const gn = params.get('gn');
-  if (gn === '1') data.gridNumbers = true;
-  else if (gn === '0') data.gridNumbers = false;
-
-  // Smoke opacity (integer percent, converted to a 0–1 factor)
-  const so = params.get('so');
-  if (so !== null && /^(?:100|[0-9]{1,2})$/.test(so)) data.smokeOpacity = Number(so) / 100;
-
-  // Basemap
-  const bm = params.get('bm');
-  const bmType = bm && BM_CODE_TO_TYPE.get(bm);
-  if (bmType) data.basemap = bmType;
-
-  // Projection (default mercator; only 'g' = globe persisted)
-  if (params.get('pj') === 'g') data.projection = 'globe';
-
-  // 3D terrain / buildings ('t' = terrain, 'b' = buildings, either/both)
-  const td = params.get('3d');
-  if (td) {
-    if (td.includes('t')) data.terrain3d = true;
-    if (td.includes('b')) data.buildings3d = true;
-  }
-
-  // Hillshade (2D shaded relief; off by default, only '1' persisted)
-  if (params.get('hs') === '1') data.hillshade = true;
-
-  // Basemap labels (on by default, only '0' persisted)
-  if (params.get('lb') === '0') data.basemapLabels = false;
-
   // Language
   const lang = params.get('lang');
   if (lang && isValidLocale(lang)) data.lang = lang;
 
-  // Region
-  const region = params.get('region');
-  if (region && VALID_REGIONS.has(region)) data.region = region as LayerScope;
   // Map Experience — checked by shape only; assets/experiences.ts drops a slug
   // that names no story once the map is up. The pattern is a trust boundary:
   // the value is written back into the link and used as a lookup key.
@@ -582,12 +451,8 @@ export function parseUrlState(
     else data.area = normalizeArea(area as AreaFilter);
   }
 
-  // Routing constraints concern — a CONCERNS id as it stands
-  const rc = params.get('rc');
-  if (rc !== null) {
-    if (isConcernId(rc as unknown)) data.routeConcern = rc;
-    else dropped.push(`rc: unknown concern "${rc.slice(0, 64)}"`);
-  }
+  // The view settings (view-settings.ts)
+  Object.assign(data, parseViewSettings(params, dropped));
 
   // where + style + sel + services (see decodeVx)
   const vx = params.get('vx');
@@ -620,11 +485,6 @@ export function formatUrlState(data: UrlStateData): string[] {
     parts.push(p.code + '=' + p.buckets.filter(b => b.urlCode && cur.has(b.id)).map(b => b.urlCode).join(''));
   }
 
-  // MW and Year filters
-  const { min, max } = data.mwFilter;
-  if (min !== dv.mwFilter.min || max !== dv.mwFilter.max) parts.push('mw=' + min + '-' + max);
-  if (data.yearFilter && data.yearFilter.enabled) parts.push('y=' + data.yearFilter.year);
-
   // Gen mode
   const gmTokens: string[] = [];
   for (const e of LAYERS) {
@@ -634,68 +494,11 @@ export function formatUrlState(data: UrlStateData): string[] {
     const ch = GM_MODE_TO_CHAR.get(mode);
     if (mode !== def && ch) gmTokens.push(e.genModeCode + ch);
   }
-  if (gmTokens.length) parts.push('gm=' + gmTokens.join('.'));
 
-  // OGF color-by (default omitted)
-  const oc = OC_MODE_TO_CHAR.get(data.ogfColorBy);
-  if (data.ogfColorBy !== dv.ogfColorBy && oc) parts.push('oc=' + oc);
-
-  // WestTEC color-by (default omitted)
-  const wc = WC_MODE_TO_CHAR.get(data.westtecColorBy);
-  if (data.westtecColorBy !== dv.westtecColorBy && wc) parts.push('wc=' + wc);
-
-  // Weather Forecast variable (default omitted)
-  const wv = WV_ID_TO_CODE.get(data.weatherVar);
-  if (data.weatherVar !== dv.weatherVar && wv) parts.push('wv=' + wv);
-
-  // FEMA NRI hazard (default composite omitted)
-  if (data.nriHazard && data.nriHazard !== dv.nriHazard) {
-    parts.push('nr=' + data.nriHazard.toLowerCase());
-  }
-
-  // Routing constraints concern (default omitted)
-  if (data.routeConcern && data.routeConcern !== dv.routeConcern) parts.push('rc=' + data.routeConcern);
-
-  // Grid Operations (latest hour, BA grouping and bubbles omitted)
-  if (data.gridHour != null && Number.isFinite(data.gridHour)) {
-    const d = new Date(data.gridHour);
-    const p2 = (n: number) => String(n).padStart(2, '0');
-    parts.push(`gt=${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}${p2(d.getUTCHours())}`);
-  }
-  const ggc = GG_MODE_TO_CHAR.get(data.gridGroup);
-  if (data.gridGroup !== dv.gridGroup && ggc) parts.push('gg=' + ggc);
-  if (data.gridGlyph === 'disc') parts.push('gd=d');
-  if (data.gridNumbers != null) parts.push(data.gridNumbers ? 'gn=1' : 'gn=0');
-
-  // Smoke opacity (default 100% omitted)
-  const smokePercent = Math.round(data.smokeOpacity * 100);
-  if (smokePercent !== Math.round(dv.smokeOpacity * 100)) parts.push('so=' + smokePercent);
-
-  // Basemap (default omitted)
-  const bm = BM_TYPE_TO_CODE.get(data.basemap);
-  if (data.basemap !== dv.basemap && bm) parts.push('bm=' + bm);
-
-  // Projection (default omitted; globe is the one other value)
-  if (data.projection !== dv.projection) parts.push('pj=g');
-
-  // 3D terrain / buildings (default omitted)
-  if (data.terrain3d !== dv.terrain3d || data.buildings3d !== dv.buildings3d) {
-    parts.push('3d=' + (data.terrain3d ? 't' : '') + (data.buildings3d ? 'b' : ''));
-  }
-
-  // Hillshade (default omitted)
-  if (data.hillshade !== dv.hillshade) parts.push('hs=1');
-
-  // Basemap labels (default omitted)
-  if (data.basemapLabels === false) parts.push('lb=0');
-
-  // Language (default omitted)
-  if (data.lang && data.lang !== dv.lang) parts.push(`lang=${encodeURIComponent(data.lang)}`);
-
-  // Region (default omitted)
-  if (data.region && data.region !== dv.region && VALID_REGIONS.has(data.region)) {
-    parts.push(`region=${encodeURIComponent(data.region)}`);
-  }
+  // The view settings (view-settings.ts), with `gm` and `lang` in their places
+  parts.push(...formatViewSettings(data, {
+    gm: gmTokens.join('.'), lang: data.lang && data.lang !== dv.lang ? encodeURIComponent(data.lang) : '',
+  }));
   // Area filter (default — none — omitted); codes sorted, so equal views give
   // equal links. Before `exp`, so the story-dirty compare sees it.
   if (data.area) {

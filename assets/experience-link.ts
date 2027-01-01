@@ -10,9 +10,8 @@
 //       through activeExperienceId() and experienceIsDirty().
 //
 // Deps: state-bus.js (emit 'exp:dirty').
-//       Imported by experiences.ts, url-state.ts, live-staleness.ts,
-//       odin-outages.ts, ui/ui.ts, ui/ui-experiences.ts and
-//       user-data/view-file.ts.
+//       Imported by experiences.ts, url-state.ts, freshness-gate.ts,
+//       ui/ui.ts, ui/ui-experiences.ts and user-data/view-file.ts.
 
 import { emit } from './state-bus.js';
 

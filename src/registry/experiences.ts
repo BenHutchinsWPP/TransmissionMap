@@ -11,10 +11,12 @@
 // renamed layer fails the suite instead of silently drawing an empty map.
 //
 // Deps: none at runtime; types from condition-compile.ts (Condition),
-// area-filter.ts (AreaFilter) and src/types.ts (StyleOverride, Selection).
+// area-filter.ts (AreaFilter), view-settings.ts (ViewSettings, GroupBy,
+// GridGlyph) and src/types.ts (StyleOverride, Selection).
 
 import type { Condition } from './condition-compile.js';
 import type { AreaFilter } from './area-filter.js';
+import type { ViewSettings, GroupBy, GridGlyph } from './view-settings.js';
 import type { Selection, StyleOverride } from '../types.js';
 
 export type ExperienceCategory =
@@ -44,6 +46,17 @@ export interface ExperienceHighlight {
   description?: string;
 }
 
+// Any plain view setting, with the closed string sets narrowed so that a
+// mistyped value in the catalogue fails to compile.
+type StorySettings = Partial<ViewSettings & {
+  basemap: 'light' | 'dark' | 'street' | 'topo' | 'aerial' | 'hydro';
+  ogfColorBy: 'region' | 'status';
+  westtecColorBy: 'scenario' | 'dataset';
+  gridGroup: GroupBy;
+  gridGlyph: GridGlyph;
+  projection: 'mercator' | 'globe';  // 'globe' is never paired with terrain3d
+}>;
+
 export interface MapExperience {
   id: string;                   // URL slug, carried in the `exp` hash param
   title: string;
@@ -58,19 +71,12 @@ export interface MapExperience {
     pitch?: number;             // 0–75 (the map's maxPitch)
     bearing?: number;
   };
-  state: {
+  state: StorySettings & {
     layersOn?: string[];        // switched on over the registry defaults
     layersOff?: string[];       // switched off, including default-on layers
-    basemap?: 'light' | 'dark' | 'street' | 'topo' | 'aerial' | 'hydro';
     legendFilters?: Record<string, string[]>; // legend key → active bucket ids
     layerFilters?: Record<string, string[]>;  // layer id → active bucket ids
     genMode?: Record<string, string>;         // layer id → display mode
-    ogfColorBy?: 'region' | 'status';
-    westtecColorBy?: 'scenario' | 'dataset';
-    weatherVar?: string;        // WEATHER_VARIABLES id
-    smokeOpacity?: number;      // 0–1
-    terrain3d?: boolean;        // forces mercator — terrain and globe don't mix
-    hillshade?: boolean;
     where?: Record<string, Condition[]>;      // registry id → field conditions (the link's vx)
     style?: Record<string, StyleOverride>;    // registry id → opacity/size/colour (the link's vx)
     area?: AreaFilter;          // map-wide Area filter (the link's af)

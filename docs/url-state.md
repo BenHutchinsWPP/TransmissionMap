@@ -66,26 +66,26 @@ string and the filter would never save or restore, with no error raised.
 | Code | Meaning | Defined in |
 |---|---|---|
 | `l`  | layer visibility delta | codec, `formatUrlState` |
-| `mw` | MW range | codec |
-| `y`  | generator year filter | codec |
+| `mw` | MW range | `registry/view-settings.ts` |
+| `y`  | generator year filter | `registry/view-settings.ts` |
 | `gm` | generator display mode (icons/heat/both) | codec, via `genModeCode` |
-| `oc` | OGF planned-lines color-by (`r`=region, `s`=status) | codec, `OC_*` maps |
-| `wc` | WestTEC 10 Yr color-by (`s`=scenario, `d`=dataset) | codec, `WC_*` maps |
-| `nr` | FEMA National Risk Index hazard (the NRI field prefix, lowercased: `wfir`, `hrcn`, …) | codec, `NRI_HAZARDS` in `registry/conditions.ts` |
-| `rc` | Routing constraints concern (a `CONCERNS` id: `floodplain`, `land-manager`, …; an id keeps its cells and is never renamed) | codec, `CONCERNS` in `src/colors/route-constraints.ts` |
-| `wv` | Weather Forecast variable dropdown (`t`=Temperature, `tw`=Temp & Wind, `w`=Wind, `ws`=Windstream, `g`=Gust, `h`=Humidity, `d`=Dew Point, `c`=Cloud, `p`=Pressure) | codec, `WEATHER_VARIABLES` in `registry/conditions.ts` |
-| `so` | Fire smoke opacity (integer percent, `0`–`100`) | codec |
-| `bm` | basemap | codec, `BM_*_CODE` maps |
-| `pj` | projection (`g` = globe) | codec |
-| `3d` | 3D terrain/buildings (`t`=terrain, `b`=buildings, `tb`=both) | codec |
-| `hs` | hillshade (2D shaded relief) | codec |
-| `lb` | basemap labels (`0` = off; on is the default and is omitted) | codec |
-| `gt` | Grid Operations hour: UTC hour-ending as `YYYYMMDDHH` (omitted = the latest hour the data holds) | codec |
-| `gg` | Grid Operations grouping (`r` = EIA region, `i` = interconnection, `w` = WECC area; by BA is the default and omitted) | codec, `GG_*` maps |
-| `gd` | Grid Operations glyph (`d` = fuel discs; bubbles are the default and omitted) | codec |
-| `gn` | Grid Operations numbers on bubbles (`1` on, `0` off; omitted = auto: on, except off when grouped by WECC area) | codec |
+| `oc` | OGF planned-lines color-by (`r`=region, `s`=status) | `registry/view-settings.ts` |
+| `wc` | WestTEC 10 Yr color-by (`s`=scenario, `d`=dataset) | `registry/view-settings.ts` |
+| `nr` | FEMA National Risk Index hazard (the NRI field prefix, lowercased: `wfir`, `hrcn`, …) | `registry/view-settings.ts`; hazards in `NRI_HAZARDS`, `registry/conditions.ts` |
+| `rc` | Routing constraints concern (a `CONCERNS` id: `floodplain`, `land-manager`, …; an id keeps its cells and is never renamed) | `registry/view-settings.ts`; concerns in `CONCERNS`, `src/colors/route-constraints.ts` |
+| `wv` | Weather Forecast variable dropdown (`t`=Temperature, `tw`=Temp & Wind, `w`=Wind, `ws`=Windstream, `g`=Gust, `h`=Humidity, `d`=Dew Point, `c`=Cloud, `p`=Pressure) | `registry/view-settings.ts`; codes in `WEATHER_VARIABLES`, `registry/conditions.ts` |
+| `so` | Fire smoke opacity (integer percent, `0`–`100`) | `registry/view-settings.ts` |
+| `bm` | basemap | `registry/view-settings.ts` |
+| `pj` | projection (`g` = globe) | `registry/view-settings.ts` |
+| `3d` | 3D terrain/buildings (`t`=terrain, `b`=buildings, `tb`=both) | `registry/view-settings.ts` |
+| `hs` | hillshade (2D shaded relief) | `registry/view-settings.ts` |
+| `lb` | basemap labels (`0` = off; on is the default and is omitted) | `registry/view-settings.ts` |
+| `gt` | Grid Operations hour: UTC hour-ending as `YYYYMMDDHH` (omitted = the latest hour the data holds) | `registry/view-settings.ts` |
+| `gg` | Grid Operations grouping (`r` = EIA region, `i` = interconnection, `w` = WECC area, `z` = WECC region; by BA is the default and omitted; `y` is an older code that opens WECC region) | `registry/view-settings.ts` |
+| `gd` | Grid Operations glyph (`d` = fuel discs; bubbles are the default and omitted) | `registry/view-settings.ts` |
+| `gn` | Grid Operations numbers on bubbles (`1` on, `0` off; omitted = auto: on, except off when grouped by WECC area or WECC region) | `registry/view-settings.ts` |
 | `lang` | Language selection (`es`, `fr`, `de`, `zh`, etc.) | codec, `formatUrlState` |
-| `region` | Layer-list scope (`global` only; `usa` is the default and is omitted) | codec, `VALID_REGIONS` |
+| `region` | Layer-list scope (`global` only; `usa` is the default and is omitted) | `registry/view-settings.ts` |
 | `af` | Area filter: a kind char then its codes, `.`-separated (`af=s.NM.TX`; kinds `s` states, `c` counties, `b` BA, `n` NERC, `u` retail, `k` countries, `a` admin-1) | codec, `AREA_KIND_CODES` in `registry/area-filter.ts` |
 | `vx` | View `where` + `style` + `sel` + `sv` (linked services) sections, one compact encoded value (see below) | codec, `encodeVx`/`decodeVx` |
 | `exp` | Active Map Experience slug (`columbia-hydro`, …) | codec (parse) + `url-state.ts` (pristine check); catalogue in `registry/experiences.ts` |
@@ -108,7 +108,7 @@ overhead/underground), `q`=nwsGroup (NWS weather alert group), `x`=westtecScenar
 > to the table the same commit, or the next person re-collides.
 
 Within a single param the **values** are also coded chars (e.g. basemap
-`l/d/v/t/a`, gen mode `i/h/b`, each bucket's `urlCode`). Those share no
+`l/d/s/t/a/h`, gen mode `i/h/b`, each bucket's `urlCode`). Those share no
 namespace with the param keys, so a bucket `urlCode: "l"` is fine — only the
 top-level param keys must be globally unique.
 
@@ -180,7 +180,8 @@ so older links are byte-identical.
   voltage tier — admits; `assets/filters.ts` `effectiveFilter()`); `ids` maps a registry id to the stable ids
   (`data.id`, `assets/feature-id.ts`) of its selected features, deduplicated and
   sorted. Only a layer with a `dataset` and a stable id takes one; the mode
-  touches only the listed layers. An id is a safe integer (on an OSM layer, a
+  touches only the listed layers. The map selection tool (`docs/map-selection.md`)
+  fills `sel` from a shape drawn on the map. An id is a safe integer (on an OSM layer, a
   `fid` with type digit 1–3; a native tile id is always a number) or a string
   of 1–64 characters with no control characters. A bad layer entry drops only
   itself (`vx.sel.<id>`); a bad mode, an unknown key or more than 500 ids in all
@@ -242,7 +243,8 @@ so older links are byte-identical.
   without a capacity; `!=` and `not_in` still match one.
 - **What `where` and the area reach.** Map layers, click, hover and
   copy-to-My-Data use the filter; feature search lists only what the map draws.
-  My Data layers are never filtered by `where` or the area.
+  My Data layers are never filtered by `where` or the area. The past fire outlines follow the Past layer's
+  rows (`docs/layers/fire-history-lines.md`).
 - Size: a view with three `where` layers and five style entries encodes to
   ~340 chars, well inside the 2,000-char link target. A view whose `vx` passes
   8,192 chars is still written, with one notice per session
@@ -315,7 +317,8 @@ choice once the app is open. Code: `assets/user-data/view-file.ts`.
 |---|---|
 | every param a control commits with `url:write`: layers, filters, `where`, `style`, linked services, basemap, labels, 3D, region | camera — `map.ts` calls `writeUrlState()` on `moveend`, not `url:write` |
 | a whole `applyView()` as one step: Reset, a story, an opened view file | `lang` — not in the snapshot; a language change adds no step |
-| stale-feed switches (`live-staleness.ts`, `odin-outages.ts`) | `exp` — undo never opens or closes a story; a restore marks an open story Modified |
+| a switch between the wildfire views (`assets/ui/wildfire-open.ts`, development builds): its layers as one step and one link write; going to one past fire's maps is one such step (the maps' layer and its condition), and each view button clears that condition in its step. A view button also cancels a waiting stale-feed return of a layer its view leaves out | which table is open — the link carries the layers and conditions only |
+| stale-feed switches (`freshness-gate.ts`): the return with fresh data is one step, which ends Redo as any step does; the switch-off is none: it amends the entry on the map, so Undo goes on to the reader's own changes and Redo stays; Undo, Reset or any other view applied cancels a return still waiting | `exp` — undo never opens or closes a story; a restore marks an open story Modified |
 
 Writes within 400 ms of each other merge into one step (bursts such as
 keyboard steps on a slider). A range slider paints on `input` and emits
@@ -325,6 +328,23 @@ holds 50. Keys and File ▸ Undo / Redo: `assets/ui/ui-menubar.ts`.
 ---
 
 ## Adding a new shareable param — checklist
+
+A plain view setting (one value with a default, carried by its own param, or by
+a shared one as `3d` is):
+
+```
+[ ] Pick an unused key char (see reserved table above)
+[ ] src/registry/view-settings.ts: its type in ViewSettings, its row in
+    VIEW_SETTINGS (code, default, parse, format) and its code's place in LINK_ORDER
+[ ] assets/state.ts: a state field of the same name
+[ ] If the map reacts: a SETTERS row in assets/view-state.ts, and a paint at map
+    load (see that file's header)
+[ ] Emit 'url:write' wherever the value changes (usually assets/ui/ui-*.ts) —
+    the emit is also what puts the change on the undo stack
+[ ] Add the char to the reserved table in this doc
+```
+
+Any other param:
 
 ```
 [ ] Pick an unused key char (see reserved table above)

@@ -50,7 +50,10 @@ _Counts approximate, from the SeerAI HIFLD archive snapshot (`transmission_lines
 ## Caveats
 
 - `SUB_1` / `SUB_2` are dominated by HIFLD's internal placeholders (`UNKNOWN`, `TAP`,
-  `DEADEND`, `RISER`). Use them only after filtering those prefixes.
+  `DEADEND`, `RISER`, with or without a number). Use them only after filtering those.
+- A line is called `SUB_1 → SUB_2` when both ends are real names, else by its `OWNER`
+  (`NOT AVAILABLE`, `N/A` and a bare number count as none): the popup title, the click picker, Line tools and
+  My Data copies (`src/registry/feature-name.ts`). Search lists the owner.
 - SeerAI `SUB_1`/`SUB_2` names are noisier than the original HIFLD export.
 - Validation dates run through June 2021.
 

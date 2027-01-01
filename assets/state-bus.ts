@@ -11,6 +11,8 @@ type Events = {
   'layer:data':       { id: string };  // a GeoJSON source's features landed in state.sourcesData (layer-data.ts load,
                                        // live-staleness.ts auto-refresh); id is the GeoJSON source id (a registry id
                                        // after layerSourceId(), or a source-only id such as weather-admin-lines)
+  'nws-zones:settled':    void;   // nws-zone-join.ts: a zone-alert fetch ended, good or bad — ui-legends.ts redraws the alert chip
+                                  // bus: ui-legends imports nws-zone-join, so a direct call would be a cycle
   'view:applied':         void;   // view-state.ts applyView() finished — resync panels + controls
   'style:weather':        void;   // the weather wash's opacity override changed (style-overrides.ts)
                                   // bus: weather-live imports style-overrides, so a direct call would be a cycle
@@ -24,6 +26,9 @@ type Events = {
   'url:write':            void;   // persist current state to URL / localStorage
   'undo:changed':         void;   // undo.ts: canUndo()/canRedo() may have changed
                                   // bus: ui-menubar imports undo, so a direct call would be a cycle
+  'undo:as': 'step' | 'amend' | null; // how undo.ts takes the layers of the commits until null: as one step, or into the entry on the map.
+                                  // freshness-gate.ts emits it round its switches
+                                  // bus: undo imports the view, whose popups import the feeds, so a direct call would be a cycle
 };
 
 type Handler<K extends keyof Events> = (payload: Events[K]) => void;

@@ -57,8 +57,8 @@ Two source parquets merged, MultiLineString exploded.
 > trading hubs, border crossings, peak shaving — ~1,337) and **Petroleum Terminals
 > & SPR** (`pol_terminal` + `spr` — ~2,265). The petroleum layer's registry entry
 > is currently commented out (`src/registry/pipelines.ts` — no panel row or URL
-> code; uncomment to restore). Gas Facilities sits in the **Fuel Delivery** panel
-> group; the "Facility type" legend filter is built to span both.
+> code; the comment there names what a restore needs). Gas Facilities sits in the
+> **Fuel Delivery** panel group, and the "Facility type" legend filter applies to it.
 
 **Output schema:** `fac_type`, `name`, `operator`, `state`, `status`, `detail`, `lat`, `lon`
 

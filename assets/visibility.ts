@@ -17,7 +17,7 @@
 // 'layer:visibility' per layer, rivals go off before the layer goes on, and a switch
 // fetches data and may open a disclaimer, so a set-and-diff view applier would have
 // to rebuild all of it.
-// Imported by: ui.ts, live-staleness.ts, odin-outages.ts (setLayerVisibility),
+// Imported by: ui.ts, freshness-gate.ts (setLayerVisibility),
 //              view-state.ts (setLayerVisibility, settleExclusiveGroups, applyAllGenModes);
 //              ui-filters.ts (applyGenMode); ui/panel-mirror.ts (heatRampShown, modeOf);
 //              dataset-query.ts (wantedLayout, modeOf); dev-console.ts (setLayerVisibility).

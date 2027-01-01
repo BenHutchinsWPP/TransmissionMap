@@ -21,6 +21,8 @@ import { effectiveFilter } from '../filters.js';
 import { EMPTY_FC } from '../constants.js';
 import { layerDataUrl, layerSourceId } from './layer-source.js';
 import { LAYERS } from '../../src/registry/index.js';
+import { CLICKABLE_LAYERS } from '../popup.js';
+import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 
 /** Fake map recording each addSource/addLayer in call order. */
 function recordingMap() {
@@ -235,6 +237,31 @@ describe('addAllLayers base filters', () => {
   });
 });
 
+describe('addAllLayers Grid Operations shading', () => {
+  const { map, layers, sources } = recordingMap();
+  state.map = map;
+  addAllLayers();
+  state.map = null;
+  const order = [...layers.keys()];
+  const zones = ['bai-zones', 'bai-zone-lines'];
+
+  it('lies under the transmission lines and the ties, and takes no click', () => {
+    for (const id of zones) {
+      expect(order.indexOf(id), id).toBeGreaterThanOrEqual(0);
+      for (const above of ['osm-transmission-lines-hv', 'hifld-transmission-lines-hv', 'bai-edges']) {
+        expect(order.indexOf(above), above).toBeGreaterThan(order.indexOf(id));
+      }
+      expect(CLICKABLE_LAYERS).not.toContain(id);
+    }
+  });
+
+  it('is a valid style', () => {
+    const style = { version: 8 as const, sources: { 'ba-interchange-zones': sources.get('ba-interchange-zones') },
+      layers: zones.map(id => layers.get(id)) };
+    expect(validateStyleMin(style as never).map(e => e.message)).toEqual([]);
+  });
+});
+
 describe('addAllLayers sources', () => {
   const { map, sources } = recordingMap();
   state.map = map;
@@ -245,7 +272,7 @@ describe('addAllLayers sources', () => {
   // Sources with no attribution of their own: the search highlights draw app
   // data, the weather images credit GFS beside the timebar (image sources take
   // no attribution), the borders under the wash are public-domain Natural Earth,
-  // and the Grid Operations arrows share the credit their bubbles' source carries.
+  // the Grid Operations arrows share the credit their bubbles' source carries.
   const UNCREDITED = [
     'ba-interchange-edges', 'highlight-lines', 'highlight-pts', 'weather-admin-lines', 'weather-live', 'weather-live-b',
   ];
@@ -263,10 +290,12 @@ describe('addAllLayers sources', () => {
 
   // Empty GeoJSON sources ensureLayerData() never fills: the search highlights
   // (highlights.ts sets them), the unclustered data-centre copy (map-layers-load.ts
-  // fills it from osm-datacenters), and the EIA petroleum pipelines, whose
-  // registry entries are commented out in src/registry/pipelines.ts.
+  // fills it from osm-datacenters), the EIA petroleum pipelines, whose registry
+  // entries are commented out in src/registry/pipelines.ts, and the Near-term labels
+  // (wildfire-ahead-labels.ts).
   const FILLED_ELSEWHERE = [
     'eia-crude-pipelines', 'eia-product-pipelines', 'highlight-lines', 'highlight-pts', 'osm-datacenters-plain',
+    'wildfire-ahead-labels',
   ];
 
   it('every source that starts empty has a data URL, or is filled elsewhere', () => {

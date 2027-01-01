@@ -131,6 +131,17 @@ describe('ensureLayerData layer:data emission', () => {
     delete state.sourcesData['hifld-natgas-points'];
   });
 
+  it('keeps a dated pull when the lazy fetch brings one without a readable time', async () => {
+    fakeMap(4);
+    const held = [{ type: 'Feature' as const, properties: { generated_utc: new Date().toISOString() }, geometry: null }];
+    state.sourcesData['hifld-natgas-points'] = held;
+    const fc = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: null }] };
+    fetchMock.mockResolvedValueOnce(new Response(gzipSync(strToU8(JSON.stringify(fc)))) as never);
+    await ensureLayerData('hifld-natgas-points');
+    expect(state.sourcesData['hifld-natgas-points']).toBe(held);
+    delete state.sourcesData['hifld-natgas-points'];
+  });
+
   it('keeps the FeatureCollection-level feed_last_ok on a lazy first load', async () => {
     fakeMap(4);
     const fc = {
@@ -138,6 +149,7 @@ describe('ensureLayerData layer:data emission', () => {
       generated_utc: '2026-10-10T12:00:00Z',
       feed_status: { canada: 'failed' },
       feed_last_ok: { canada: '2026-10-10T09:00:00Z' },
+      lines_date: '2026-10-03',
     };
     fetchMock.mockResolvedValueOnce(new Response(gzipSync(strToU8(JSON.stringify(fc)))) as never);
     await ensureLayerData('hifld-natgas-points');
@@ -146,6 +158,7 @@ describe('ensureLayerData layer:data emission', () => {
       feedStatus: { canada: 'failed' },
       feedLastOk: { canada: '2026-10-10T09:00:00Z' },
     });
+    expect(state.liveFcMeta['hifld-natgas-points'].lines_date).toBe('2026-10-03');
     delete state.sourcesData['hifld-natgas-points'];
     delete state.liveFcMeta['hifld-natgas-points'];
   });

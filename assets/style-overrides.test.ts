@@ -143,6 +143,17 @@ describe('setStyle', () => {
     expect(snapshot(layers)).toEqual(before);
   });
 
+  it('fades the Grid Operations shading and leaves its region colours', () => {
+    const { layers } = recordingMap();
+    const fill = () => layers.get('bai-zones')!.paint!;
+    const colour = fill()['fill-color'];
+    expect(setStyle('ba-interchange', { opacity: 0.5, color: '#123456' })).toBeNull();
+    expect(fill()['fill-opacity']).toBe(0.25);
+    expect(fill()['fill-color']).toEqual(colour);
+    expect(layers.get('bai-zone-lines')!.paint!['line-color']).not.toBe('#123456');
+    clearStyle('ba-interchange');
+  });
+
   it('every stylable layer, everything set, then clearStyle() → the builders\' map', () => {
     const { layers } = recordingMap();
     applyAllStyles();
@@ -215,6 +226,7 @@ describe('rejections', () => {
     const by = Object.fromEntries(listStylable().map(l => [l.id, l.accepts]));
     expect(by['osm-generators']).toEqual(['opacity', 'size']);
     expect(by['wildfire-smoke']).toEqual(['size', 'color']);
+    expect(by['wildfire-incidents']).toEqual(['opacity', 'size']);
     expect(by['nlr-wind-100m']).toEqual(['opacity']);
     expect(by['osm-transmission-lines']).toEqual(['opacity', 'size', 'color']);
     expect(by['weather-live']).toEqual(['opacity']);
@@ -269,7 +281,8 @@ describe('from-state apply strips only the unsupported keys', () => {
 
 describe('casing layers keep their colour', () => {
   it.each([['ogf-planned-transmission', 'ogf-planned-lines-casing', 'ogf-planned-lines'],
-    ['westtec-10yr', 'westtec-lines-casing', 'westtec-lines']])('%s', (id, casing, core) => {
+    ['westtec-10yr', 'westtec-lines-casing', 'westtec-lines'],
+    ['wildfire-live', 'wildfire-live-near-link', 'wildfire-perimeters-line']])('%s', (id, casing, core) => {
     const { layers } = recordingMap();
     const before = snapshot(layers).find(l => l.id === casing)!;
     expect(setStyle(id, { color: '#ff0000', size: 2, opacity: 0.5 })).toBeNull();

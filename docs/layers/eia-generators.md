@@ -69,9 +69,14 @@ _Counts approximate, from the EIA-860 2025 final edition (`eia8602025.zip`, rele
 
 ## EIA fuel-code key
 
-`SUN`=solar, `WND`=wind, `WAT`=hydro, `NUC`=nuclear, `NG`/`OG`=gas, `DFO`/`RFO`/`KER`=oil,
-`BIT`/`SUB`/`LIG`/`PC`=coal, `GEO`=geothermal, `MWH`/`ES`=battery,
-`WDS`/`WDL`/`MSW`/`BLQ`/`LFG`/`OBG`=biomass.
+`SUN`=solar, `WND`=wind, `WAT`=hydro, `NUC`=nuclear, `NG`/`OG`/`BFG` (blast furnace gas)/`PG` (propane)=gas,
+`DFO`/`RFO`/`KER`/`JF` (jet fuel)/`WO` (waste oil)=oil,
+`BIT`/`SUB`/`LIG`/`PC`/`RC` (refined coal)/`WC` (waste coal)/`SGC` (coal-derived syngas)=coal,
+`GEO`=geothermal, `MWH`/`ES`=battery,
+`WDS`/`WDL`/`MSW`/`BLQ`/`LFG`/`OBG`/`AB` (crop by-products)/`OBL`/`OBS` (other biomass liquids and solids)=biomass.
+
+Drawn and filtered as Other: `WH` (waste heat), `PUR` (purchased steam), `H2` (hydrogen), `TDF` (tyres),
+`SGP` (syngas from petroleum coke) and `OTH`, along with any code not listed here.
 
 ## Caveats
 

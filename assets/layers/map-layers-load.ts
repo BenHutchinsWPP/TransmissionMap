@@ -13,9 +13,11 @@
 // 4,000 MW; arrowheads and MW labels from z3), node bubbles, fuel-mix discs,
 // coverage rings (`bai-rings`: per-node `bai-ring-<id>` images, between the
 // discs and the labels, not clickable) and labels whose detail lines are empty
-// when numbers are off.
+// when numbers are off; a node drawn apart (`offArea`) has its label at its right,
+// in a layer of its own (`bai-off-labels`). planGridOpsZones() holds the WECC region shading
+// (`bai-zones` fill, `bai-zone-lines`), added low in the stack.
 
-import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
+import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap, SymbolLayerSpecification } from "maplibre-gl";
 import { state } from '../state.js';
 import { planRaster } from './layer-init.js';
 import { layerSource } from './layer-source.js';
@@ -268,8 +270,8 @@ export function planDcMoratoriumPoints(): LayerPlan {
 
 // ─── Grid Operations (EIA-930) ───────────────────────────────────────────────
 // Two GeoJSON sources grid-ops/grid-ops.ts fills for the hour shown: a point
-// per BA (or group) and a curved line per pair of neighbours, drawn from the
-// exporter, plus a point at each curve's middle (grid-ops.ts) carrying the
+// per BA (or group) and a line per pair of neighbours, drawn from the
+// exporter, plus a point at each line's middle (grid-ops.ts) carrying the
 // arrowhead's own rotation, so the head always lies along its line. A node's
 // `r` is its radius in px at zoom 5 (grid-ops.ts sizes each interconnection
 // against its own largest node), halved at 3 and doubled at 7, so the bubbles
@@ -280,11 +282,40 @@ export const PUDL_EIA930_CREDIT = '<a href="https://catalyst.coop/pudl/">PUDL</a
 const GRID_ZOOM_SCALE = (r: ExpressionSpecification | number): ExpressionSpecification =>
   ["interpolate", ["linear"], ["zoom"], 3, ["*", 0.5, r], 5, r, 7, ["*", 2, r], 10, ["*", 4, r]];
 
+const ZONES_CREDIT = 'Region shading: EIA, <a href="https://www.geoboundaries.org/">geoBoundaries</a> (CC BY 4.0)';
+
+// The WECC region shading under the ties: grid-ops.ts fills it and shows it in
+// the WECC region grouping. `on` outlines the selected node's ground, on top.
+export function planGridOpsZones(): LayerPlan {
+  const on = ["==", ["get", "on"], true] as ExpressionSpecification;
+  return [
+    { source: "ba-interchange-zones", spec: { type: "geojson", data: { type: "FeatureCollection", features: [] }, attribution: ZONES_CREDIT } },
+    { layer: {
+      id: "bai-zones", type: "fill", source: "ba-interchange-zones",
+      layout: { visibility: "none" },
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.5, "fill-antialias": false },
+    } as LayerSpecification },
+    { layer: {
+      id: "bai-zone-lines", type: "line", source: "ba-interchange-zones",
+      layout: { visibility: "none", "line-sort-key": ["case", on, 1, 0] },
+      paint: { "line-color": ["case", on, "#0f172a", "#ffffff"], "line-width": ["case", on, 2.5, 1] },
+    } as LayerSpecification },
+  ];
+}
+
 export function planGridOps(): LayerPlan {
   const empty = { type: "FeatureCollection" as const, features: [] };
   const external = ["==", ["get", "kind"], "external"] as ExpressionSpecification;
   const labelFull = ["case", ["==", ["get", "detail"], ""], ["get", "tag"],
     ["format", ["get", "tag"], { "text-font": ["literal", ["Noto Sans Bold"]] }, "\n", {}, ["get", "detail"], { "font-scale": 0.88 }]] as ExpressionSpecification;
+  // Detail lines from z4.5, or at every zoom (`early`): numbers turned on, or ties in words.
+  const labelText: SymbolLayerSpecification["layout"] = {
+    "text-field": ["step", ["zoom"], ["case", ["get", "early"], labelFull, ["get", "tag"]], 4.5, labelFull],
+    "text-font": ["Noto Sans Regular"], "text-size": 11, "text-line-height": 1.15,
+    "text-radial-offset": GRID_ZOOM_SCALE(["/", ["+", ["get", "r"], 6], 11]),
+    "symbol-sort-key": ["-", 0, ["get", "size"]], "text-padding": 1,
+  };
+  const labelPaint = { "text-color": "#0f172a", "text-halo-color": "#ffffff", "text-halo-width": 1.6 };
   const mwWidth = (lo: number, hi: number): ExpressionSpecification =>
     ["interpolate", ["linear"], ["get", "mw"], 0, lo, 4000, hi];
   return [
@@ -321,6 +352,8 @@ export function planGridOps(): LayerPlan {
         "circle-color": ["case", external, "#f1f5f9", ["get", "exp"], "#1e293b", "#ffffff"],
         "circle-stroke-color": ["case", external, "#94a3b8", "#1e293b"],
         "circle-stroke-width": 1.5,
+        "circle-opacity": ["case", ["get", "disc"], 0, 1],
+        "circle-stroke-opacity": ["case", ["get", "disc"], 0, 1],
       },
     } as LayerSpecification },
     { layer: {
@@ -343,18 +376,17 @@ export function planGridOps(): LayerPlan {
     } as LayerSpecification },
     { layer: {
       id: "bai-labels", type: "symbol", source: "ba-interchange-nodes",
-      layout: {
-        // Detail lines from z4.5, or at every zoom once the visitor turned numbers on (`early`).
-        "text-field": ["step", ["zoom"], ["case", ["get", "early"], labelFull, ["get", "tag"]], 4.5, labelFull],
-        "text-font": ["Noto Sans Regular"], "text-size": 11, "text-line-height": 1.15,
-        // Beside the circle, not inside it: below, else above when that collides.
-        "text-variable-anchor": ["top", "bottom"],
-        "text-radial-offset": GRID_ZOOM_SCALE(["/", ["+", ["get", "r"], 6], 11]),
-        "symbol-sort-key": ["-", 0, ["get", "size"]], "text-padding": 1,
-      },
-      paint: {
-        "text-color": "#0f172a", "text-halo-color": "#ffffff", "text-halo-width": 1.6,
-      },
+      filter: ["==", ["get", "offArea"], ""],
+      // Beside the circle, not inside it: below, else above when that collides.
+      layout: { ...labelText, "text-variable-anchor": ["top", "bottom"] },
+      paint: labelPaint,
+    } as LayerSpecification },
+    // Above bai-labels, so it is placed first: it has one place, the others have two.
+    { layer: {
+      id: "bai-off-labels", type: "symbol", source: "ba-interchange-nodes",
+      filter: ["!=", ["get", "offArea"], ""],
+      layout: { ...labelText, "text-variable-anchor": ["left"], "text-justify": "left" },
+      paint: labelPaint,
     } as LayerSpecification },
   ];
 }

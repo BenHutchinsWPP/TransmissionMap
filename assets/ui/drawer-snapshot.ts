@@ -20,7 +20,8 @@
 //       ui-table.ts, and a card's params by ui-templates.ts
 //       (validateTemplateArgs).
 // Deps: src/registry/index.ts (layerById), view-validate.ts (validateWhere,
-//       validateArea, selectionIdsError, MAX_SELECTION_IDS); types only from
+//       validateArea, selectionIdsError, MAX_SELECTION_IDS),
+//       templates/template-params.ts (KEPT_PARAMS); types only from
 //       condition-compile.ts, area-filter.ts, feature-id.ts.
 
 import { layerById } from '../../src/registry/index.js';
@@ -28,6 +29,7 @@ import { validateWhere, validateArea, selectionIdsError, MAX_SELECTION_IDS } fro
 import type { Condition } from '../../src/registry/condition-compile.js';
 import type { AreaFilter } from '../../src/registry/area-filter.js';
 import type { FeatureId } from '../feature-id.js';
+import { KEPT_PARAMS } from '../templates/template-params.js';
 
 export const DRAWER_SNAPSHOT = 'tm-drawer';
 export const DRAWER_SNAPSHOT_VERSION = 1;
@@ -60,8 +62,6 @@ export interface VizSnapshot {
 }
 
 export const MAX_VIZ_CARDS = 6;
-/** A card's param keys: show-template.ts TEMPLATE_ARGS without template and layer (show-template.test.ts holds them equal). */
-export const VIZ_PARAMS = ['by', 'split', 'measure', 'time', 'top', 'buckets', 'title', 'mode', 'area', 'where', 'layer2', 'where2', 'within'];
 const MAX_PARAMS_CHARS = 20_000;
 
 export interface DrawerSnapshot {
@@ -123,7 +123,7 @@ function parseCard(v: unknown): VizCard | null {
   if (!isObj(v) || typeof v.templateId !== 'string' || !/^[a-z][a-z-]{0,63}$/.test(v.templateId) || !layerId(v.layer)
     || typeof v.title !== 'string' || !v.title || v.title.length > 200 || !isObj(v.params)) return null;
   const params = v.params;
-  if (!Object.keys(params).every(k => VIZ_PARAMS.includes(k))) return null;
+  if (!Object.keys(params).every(k => KEPT_PARAMS.includes(k))) return null;
   try { if (JSON.stringify(params).length > MAX_PARAMS_CHARS) return null; } catch { return null; }
   return { templateId: v.templateId, layer: v.layer, params, title: v.title };
 }

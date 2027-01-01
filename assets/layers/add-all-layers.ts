@@ -1,10 +1,10 @@
 // ─── addAllLayers orchestrator ────────────────────────────────────────────────
 // Collects every builder's LayerPlan in z-order and applies them in one
 // applyLayerPlan() call (layer-plan.ts); then runs the few non-layer side
-// effects (hatch and Grid Operations arrow images first, then the radar poll (../live/nexrad-radar.ts) and
-// the data-centre and WECC tap wiring) and starts the data fetches for layers already on.
-// Imports from layer-plan.ts (applyLayerPlan),
-// layer-data.ts (ensureLayerData), map-layers-*.ts (builders) and
+// effects (hatch and Grid Operations arrow images first, then the radar poll (../live/nexrad-radar.ts),
+// the Wildfire board's lit stretches, the Past outlines' filter (fire-history-outlines.ts), the Near-term labels and the data-centre and WECC tap wiring) and starts the data
+// fetches for layers already on. Imports from layer-plan.ts (applyLayerPlan),
+// layer-data.ts (ensureLayerData), map-layers-*.ts, wildfire-stretches.ts and wildfire-ahead-labels.ts (builders) and
 // ../live/nexrad-radar.ts (startNexradRadar), ../grid-ops/grid-ops.ts (addGridOpsImages).
 // Isolated here so layer-init.ts has no back-imports from map-layers-*.ts.
 // >>> ADD-LAYER: add-all-layers — see docs/adding-a-layer.md §7
@@ -28,7 +28,7 @@ import { planWindResource, planSolarResource, planGeoResource, planGeoHydroPts, 
 import { planEiaGenerators, planEiaBalancingAuthorities } from './map-layers-eia.js';
 import {
   planPopDensity, planOsmDataCenters, planDcMoratoriumAreas, planDcMoratoriumPoints,
-  addDcmHatchImages, wireOsmDataCenters, planGridOps,
+  addDcmHatchImages, wireOsmDataCenters, planGridOps, planGridOpsZones,
 } from './map-layers-load.js';
 import { planRailroads } from './map-layers-rail.js';
 import { planWeccPaths, wireWeccPaths } from './map-layers-wecc.js';
@@ -36,8 +36,12 @@ import { planPetroleumPipelines } from './map-layers-petroleum.js';
 import { planWestTEC } from './map-layers-westtec.js';
 import {
   planWildfireHazard, planWildfireLiveAreas, planWildfireLivePoints, planSeismicHazard, planOdinOutages,
-  planFemaNri, planNwsAlerts, planNexradRadar, planWeatherLive,
+  planFemaNri, planNwsAlerts, planNexradRadar, planWeatherLive, planWildfireBoard, planWildfireAhead,
+  planFireHistoryLines, planFireHistoryFires,
 } from './map-layers-conditions.js';
+import { planWildfireStretches, startWildfireStretches } from './wildfire-stretches.js';
+import { startFireHistoryOutlines } from './fire-history-outlines.js';
+import { planWildfireAheadLabels, startWildfireAheadLabels } from './wildfire-ahead-labels.js';
 import { planMines } from './map-layers-mines.js';
 import { startNexradRadar } from '../live/nexrad-radar.js';
 import { addGridOpsImages } from '../grid-ops/grid-ops.js';
@@ -66,6 +70,7 @@ export function addAllLayers() {
     ...planEiaBalancingAuthorities(),
     ...planControlAreas(),
     ...planNercRegions(),
+    ...planGridOpsZones(),
 
     // Administrative reference boundaries: broadest first so more detailed
     // outlines draw on top. us-counties mounts on the shared county_boundaries
@@ -86,10 +91,13 @@ export function addAllLayers() {
 
     // Live-conditions fills sit above static context fills (land/regions):
     // "what's happening now" beats "what's always there".
+    ...planFireHistoryFires(),   // past fire perimeters (development builds)
     ...planFemaNri(),            // FEMA NRI county risk choropleth — under the live outages
     ...planOdinOutages(),        // live county-outage choropleth
     ...planNwsAlerts(),          // live GeoJSON — weather alert polygons; above land fills, below infra vectors
+    ...planWildfireAhead(),      // Near-term warning and watch areas (development builds)
     ...planWildfireLiveAreas(),  // live GeoJSON — smoke + perimeter POLYGONS; above NWS, below infra vectors
+    ...planWildfireStretches(),  // the lines the Wildfire table names (development builds)
     ...planNexradRadar(),        // live raster — external IEM tiles; above all area polygons, below infra vectors
 
     ...planOsmSubstationPolygons(),
@@ -107,6 +115,7 @@ export function addAllLayers() {
     ...planOsmTransmission(),
     ...planOGFPlannedTransmission(),
     ...planWestTEC(),
+    ...planFireHistoryLines(),  // stretches inside past fire perimeters, over their lines (development builds)
 
     ...planOsmSubstationPoints(),
     ...planHifldSubstationPoints(),
@@ -125,13 +134,18 @@ export function addAllLayers() {
 
     ...planMines(),           // above lines + substations
 
+    ...planWildfireAheadLabels(), // Near-term labels: under the flames, so a flame's name wins (development builds)
     ...planWildfireLivePoints(),  // hotspot heat/circles + incident POINTS — stay above infra like other markers
+    ...planWildfireBoard(),       // Wildfire table flames (development builds)
 
     ...planWeccPaths(),   // path-number markers sit on top of infrastructure
 
     ...planGridOps(),     // EIA-930 BA bubbles + interchange arrows: an overview drawn over everything
   ]);
   startNexradRadar();
+  startWildfireStretches();
+  startFireHistoryOutlines();
+  startWildfireAheadLabels();
   wireOsmDataCenters();
   wireWeccPaths();
 

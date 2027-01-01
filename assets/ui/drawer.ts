@@ -10,7 +10,9 @@
 //   openPane(id, onClose?, from?, { background? })  open a pane; `onClose` runs
 //                        when it closes, focus then returns to `from` (default:
 //                        the focused element). `background`: the pane in view
-//                        stays in view. openPane('table') is the table's own
+//                        stays in view. `onView(shown)`: the side pane comes
+//                        into view or goes behind another tab (not its close).
+//                        openPane('table') is the table's own
 //                        open (ui-table.ts): it never counts as the visitor's act.
 //   closePane(id)        the drawer stays while another pane is open, else hides
 //   paneOpen(id)         whether a pane is open
@@ -102,9 +104,16 @@ let frac = 0;               // the drawer's share of the map container; 0 = the 
 let collapsed = false;
 let routeFloor = 0;         // setPaneFloor('route', px)
 let pane: PaneId = 'table'; // the pane in view
-/** Each side pane's open flag, the element focus returns to and its onClose. */
-const P = Object.fromEntries(SIDES.map(p => [p.id, { open: false, opener: null, onClose: null }])) as
-  Record<Side, { open: boolean; opener: HTMLElement | null; onClose: (() => void) | null }>;
+interface SideState {
+  open: boolean;
+  shown: boolean;                                    // in view, as onView last heard it
+  opener: HTMLElement | null;
+  onClose: (() => void) | null;
+  onView: ((shown: boolean) => void) | null;
+}
+/** Each side pane's open flag, the element focus returns to and its callbacks. */
+const P = Object.fromEntries(SIDES.map(p => [p.id, { open: false, shown: false, opener: null, onClose: null, onView: null }])) as
+  Record<Side, SideState>;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => drawer!.querySelector<T>(sel)!;
 const COMPACT = '(max-width: 640px), (max-height: 500px)';
@@ -126,9 +135,10 @@ export function headerSlot(id: 'route'): HTMLElement {
   return $(`.td-${id}-actions`);
 }
 
-export function openPane(id: PaneId, onClose?: () => void, from?: HTMLElement | null, opts?: { background?: boolean }): void {
+export function openPane(id: PaneId, onClose?: () => void, from?: HTMLElement | null,
+  opts?: { background?: boolean; onView?: (shown: boolean) => void }): void {
   if (id === 'table') openTablePane();
-  else openSide(id, onClose, from, !!opts?.background);
+  else openSide(id, onClose, from, opts);
 }
 
 export function closePane(id: PaneId): void {
@@ -173,7 +183,8 @@ function closeTablePane() {
  *  focus then returns to `from` (default: the focused element). With
  *  `background` (the map chat's route) the pane opens or stays open but the
  *  pane in view stays in view; focus and the opener are left as they are. */
-function openSide(p: Side, onClose?: () => void, from?: HTMLElement | null, background = false): void {
+function openSide(p: Side, onClose?: () => void, from?: HTMLElement | null,
+  { background = false, onView }: { background?: boolean; onView?: (shown: boolean) => void } = {}): void {
   ensureDrawer();
   const s = P[p], o = DEF[p];
   if (!s.open && !background) {
@@ -184,6 +195,7 @@ function openSide(p: Side, onClose?: () => void, from?: HTMLElement | null, back
   const keep = background && !drawer!.hidden && paneOpen(pane);
   s.open = true;
   s.onClose = onClose ?? null;
+  s.onView = onView ?? null;
   if (!keep) pane = p;
   showDrawer();
   if (o.height) applyHeight();
@@ -198,6 +210,8 @@ function closeSide(p: Side): void {
   if (!s.open || !drawer) return;
   if (o.visitor) noteVisitorAct();
   s.open = false;
+  s.shown = false;
+  s.onView = null;
   if (p === 'route') setPaneFloor('route', 0);
   s.onClose?.();
   const back = s.opener;
@@ -267,6 +281,12 @@ function syncPanes() {
   for (const { id, panel: el } of SIDES) $(`#${el}`).hidden = !shown[id];
   $('.td-route-actions').hidden = !shown.route;
   drawer.classList.toggle('td--table-off', !shown.table);
+  for (const { id } of SIDES) {
+    const s = P[id as Side];
+    if (s.shown === shown[id]) continue;
+    s.shown = shown[id];
+    s.onView?.(s.shown);
+  }
   touched();
 }
 
@@ -388,9 +408,11 @@ function ensureDrawer() {
     <div class="td-filterpop" role="dialog" hidden></div>
     <div class="td-status" role="status" hidden></div>
     ${SIDES.map(panelHtml).join('\n    ')}
+    <div class="td-strip"></div>
     <div class="td-body" id="td-panel" role="tabpanel" aria-labelledby="td-tab">
       <aside class="td-summary">
         <button type="button" class="td-fold" aria-expanded="false" aria-controls="td-summary-full"><span class="td-fold-total"></span><span class="td-fold-rows"></span><span class="td-fold-bar"></span><span class="td-fold-filter"></span><span class="td-fold-sort"></span><span class="td-fold-by"></span></button>
+        <button type="button" class="td-link td-unsort" data-i18n="table.originalOrder" hidden>${e('table.originalOrder')}</button>
         <div class="td-summary-full" id="td-summary-full">
         <div class="td-group-ctl">
           <label><span data-i18n="table.groupBy">${e('table.groupBy')}</span> <select class="td-groupby"></select></label>
@@ -406,6 +428,7 @@ function ensureDrawer() {
     </div>
     <div class="td-foot">
       <span class="td-range"></span>
+      <button type="button" class="td-link td-unsort" data-i18n="table.originalOrder" hidden>${e('table.originalOrder')}</button>
       <span class="td-hint" data-i18n="table.hint">${e('table.hint')}</span>
       <span class="td-credit"></span>
     </div>`;

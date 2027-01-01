@@ -13,7 +13,8 @@
 // itself (weather-live.ts).
 // Smoke opacity belongs to the smoke slider and is not overridable; the
 // weather wash takes opacity only, its raster pair folded in by weather-live.ts
-// and its border-line layers scaled here. Colour skips `-casing` map layers.
+// and its border-line layers scaled here. Colour skips `-casing` map layers and
+// the link from a fire to its nearest line (`-near-link`).
 // setStyle() validates and paints one layer; clearStyle() drops one or all;
 // applyAllStyles() repaints every override and colour-by from state
 // (whole-view applies, Reset, undo) and returns the keys it had to skip,
@@ -28,7 +29,7 @@
 // imports weather-live.ts (that chain reaches filters.ts). It imports no UI
 // module: ui-legends.ts derives the colour-key dimming from state itself.
 // Imported by: hover.ts (scaleBy, effectiveOverride), weather-live.ts
-// (effectiveOverride), ui-filters.ts (setColorBy), view-state.ts
+// (effectiveOverride), ui/layer-controls.ts (setColorBy), view-state.ts
 // (applyAllStyles), dev-console.ts (setStyle, clearStyle, listStylable).
 
 import { state } from './state.js';
@@ -89,8 +90,10 @@ const COLOR_BY: Record<string, {
     expr: m => westtecColorExpr(m as WesttecColorMode),
   },
 };
-// The white casing under a planned line is its "planned" cue; colour skips it.
-const isCasing = (mlId: string) => mlId.endsWith("-casing");
+// The white casing under a planned line is its "planned" cue, and the marks a fire popup lights
+// (layers/near-stretch.ts) have one meaning each, as do the region colours of the Grid Operations
+// shading; colour skips them.
+const keepsColor = (mlId: string) => mlId.endsWith("-casing") || mlId.endsWith("-near-link") || mlId.startsWith("bai-zone");
 
 const baselines = new Map<string, unknown>(); // `${mapLayerId}|${prop}` → original value
 const touched = new Set<string>();             // registry ids painted with an override
@@ -123,7 +126,7 @@ function accepts(registryId: string): StyleKey[] {
   return KEYS.filter(k => !barredReason(registryId, k)
     && entry.mapLayerIds.some(id => {
       const t = mapLayerType(id);
-      return t && STYLE_PROPS[k][t] && !(k === "color" && isCasing(id));
+      return t && STYLE_PROPS[k][t] && !(k === "color" && keepsColor(id));
     }));
 }
 
@@ -206,7 +209,7 @@ function paint(registryId: string): DroppedStyle[] {
     const type = mapLayerType(mlId);
     if (!type || (registryId === WEATHER_ID && type === "raster")) continue;
     for (const k of KEYS) {
-      if (k === "color" && isCasing(mlId)) continue;
+      if (k === "color" && keepsColor(mlId)) continue;
       for (const prop of STYLE_PROPS[k][type] ?? []) {
         if (k === "color" && COLOR_BY[registryId]?.mapLayerId === mlId) { paintColorBy(registryId); continue; }
         const key = `${mlId}|${prop}`;

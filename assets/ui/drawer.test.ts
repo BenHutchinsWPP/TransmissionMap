@@ -434,3 +434,25 @@ describe('restoreDrawer', () => {
     expect(document.querySelector('.table-drawer')).toBeNull();
   });
 });
+
+describe('a side pane told when it is in view', () => {
+  it('hears only a change, and nothing after it closes', () => {
+    const onView = vi.fn();
+    const t = fakeTable();
+    d.openPane('line', undefined, null, { onView });
+    d.openPane('line', undefined, null, { onView });
+    expect(onView.mock.calls).toEqual([[true]]);
+    t.show();
+    t.show();
+    expect(onView.mock.calls).toEqual([[true], [false]]);
+    q('#td-tab-line').click();
+    q('#td-tab-line').click();
+    expect(onView.mock.calls).toEqual([[true], [false], [true]]);
+    d.closePane('line');
+    d.closePane('table');
+    expect(onView).toHaveBeenCalledTimes(3);
+    d.openPane('line', undefined, null, { onView });
+    expect(onView).toHaveBeenLastCalledWith(true);
+    expect(onView).toHaveBeenCalledTimes(4);
+  });
+});

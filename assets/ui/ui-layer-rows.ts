@@ -2,7 +2,8 @@
 // Pure HTML-string generators for the layers panel: one row per LayerDef — the
 // checkbox, the full name, the Area flag and one ⋯ button whose menu holds the
 // layer's actions (filter / year / table / visualize / about / downloads;
-// wired by layer-menu.ts) — and the gen-mode and filter sub-panels.
+// wired by layer-menu.ts) — and the gen-mode and filter sub-panels. The inputs
+// that show one view setting come from layer-controls.ts.
 // hasPanelRow() is the one rule for which layers get a row (in
 // the region scope, or switched on so it can be switched off); panelRows() renders
 // each group's rows from an explicit { scope, visible }. Reads no state and touches
@@ -12,8 +13,8 @@
 // text) — panel-mirror.ts
 // writes the rows into the DOM and every value right after.
 // Deps: registry/index.js (LAYER_SOURCES), templates/catalogue.js (templatesFor: a row's
-// Visualize item), registry/conditions.js (WEATHER_VARIABLES,
-// NRI_HAZARDS), grid-ops/ba-graph.js (GROUP_BYS, GRID_GLYPHS), colors/route-constraints.js (CONCERNS, CONCERN_GROUPS), colors/ramps.js (HEAT_RAMP), download-packs.js (packLinks),
+// Visualize item), colors/ramps.js (HEAT_RAMP), download-packs.js (packLinks),
+// layer-controls.js (layerControlsHtml),
 // ui-legends.js (rampLegendHtml), utils.js (escapeHtml), src/i18n/index.js (t).
 // Consumed by panel-mirror.ts (panelRows, hasPanelRow), which then writes every
 // control value from state (syncPanel); PANEL_GROUPS also by panel-mirror.test.ts;
@@ -21,12 +22,10 @@
 
 import { LAYER_SOURCES } from '../../src/registry/index.js';
 import { templatesFor } from '../templates/catalogue.js';
-import { WEATHER_VARIABLES, NRI_HAZARDS } from '../../src/registry/conditions.js';
 import type { LayerDef, BucketDef, LayerScope } from '../../src/types.js';
 import { HEAT_RAMP } from '../../src/colors/ramps.js';
-import { CONCERNS, CONCERN_GROUPS, concernGroupKey } from '../../src/colors/route-constraints.js';
 import { packLinks } from '../download-packs.js';
-import { GROUP_BYS, GRID_GLYPHS } from '../grid-ops/ba-graph.js';
+import { layerControlsHtml } from './layer-controls.js';
 import { rampLegendHtml } from './ui-legends.js';
 import { escapeHtml } from '../utils/utils.js';
 import { t } from '../../src/i18n/index.js';
@@ -80,12 +79,7 @@ function layerRowHtml(entry: LayerDef) {
     </div>
     ${entry.dataset ? `<div class="layer-where" data-where-chip="${entry.id}" hidden><span class="layer-where-text"></span><button type="button" class="layer-where-clear" data-where-clear="${entry.id}">×</button></div>` : ""}
     ${genModeBlockHtml(entry)}
-    ${ogfColorByBlockHtml(entry)}
-    ${westtecColorByBlockHtml(entry)}
-    ${weatherVarBlockHtml(entry)}
-    ${nriHazardBlockHtml(entry)}
-    ${gridOpsBlockHtml(entry)}
-    ${routeConcernBlockHtml(entry)}
+    ${layerControlsHtml(entry)}
     ${filterPanelHtml(entry)}
     ${yearFilterBlockHtml(entry)}`;
 }
@@ -203,90 +197,6 @@ function filterPanelHtml(entry: LayerDef) {
           <span class="chip-swatch" style="background:${b.color}"></span>
           <span class="chip-label">${escapeHtml(b.label)}</span>
         </label>`).join("")}
-    </div>`;
-}
-
-function ogfColorByBlockHtml(entry: LayerDef) {
-  if (!entry.ogfStatusLayer) return "";
-  const label = t(entry.titleKey);
-  const btn = (m: string, text: string) =>
-    `<button type="button" class="gen-mode-btn" data-ogf-colorby="${m}">${escapeHtml(text)}</button>`;
-  return `
-    <div class="gen-mode">
-      <div class="gen-mode-toggle" role="group" aria-label="${escapeHtml(t('colorby.groupAria', { label }))}">
-        ${btn("region", t('colorby.region'))}${btn("status", t('colorby.status'))}
-      </div>
-    </div>`;
-}
-
-function westtecColorByBlockHtml(entry: LayerDef) {
-  if (!entry.westtecColorLayer) return "";
-  const label = t(entry.titleKey);
-  const btn = (m: string, text: string) =>
-    `<button type="button" class="gen-mode-btn" data-westtec-colorby="${m}">${escapeHtml(text)}</button>`;
-  return `
-    <div class="gen-mode">
-      <div class="gen-mode-toggle" role="group" aria-label="${escapeHtml(t('colorby.groupAria', { label }))}">
-        ${btn("scenario", t('colorby.scenario'))}${btn("dataset", t('colorby.dataset'))}
-      </div>
-    </div>`;
-}
-
-function weatherVarBlockHtml(entry: LayerDef) {
-  if (!entry.weatherVarLayer) return "";
-  const label = t(entry.titleKey);
-  const options = WEATHER_VARIABLES.map(v => {
-    const vLabel = v.labelKey ? t(v.labelKey) : v.label;
-    return `<option value="${v.id}">${escapeHtml(vLabel)}</option>`;
-  }).join("");
-  return `
-    <div class="gen-mode">
-      <select class="weather-var-select" data-weather-var-select
-              aria-label="${escapeHtml(t('weather.varAria', { label }))}">${options}</select>
-    </div>`;
-}
-
-function nriHazardBlockHtml(entry: LayerDef) {
-  if (!entry.nriHazardLayer) return "";
-  const label = t(entry.titleKey);
-  const options = NRI_HAZARDS.map(h =>
-    `<option value="${h.id}">${escapeHtml(h.label)}</option>`,
-  ).join("");
-  return `
-    <div class="gen-mode">
-      <select class="weather-var-select" data-nri-hazard-select
-              aria-label="${escapeHtml(t('layer.hazardAria', { label }))}">${options}</select>
-    </div>`;
-}
-
-// Grid Operations: grouping and glyph selects and the numbers checkbox (the bubble key is #gridOpsLegend).
-function gridOpsBlockHtml(entry: LayerDef) {
-  if (!entry.gridOpsLayer) return "";
-  const label = t(entry.titleKey);
-  const opts = (ids: readonly string[], key: string) =>
-    ids.map(id => `<option value="${id}">${escapeHtml(t(`gridOps.${key}.${id}`))}</option>`).join("");
-  return `
-    <div class="gen-mode">
-      <select class="weather-var-select" data-grid-group-select
-              aria-label="${escapeHtml(t('gridOps.groupAria', { label }))}">${opts(GROUP_BYS, "group")}</select>
-      <select class="weather-var-select" data-grid-glyph-select
-              aria-label="${escapeHtml(t('gridOps.glyphAria', { label }))}">${opts(GRID_GLYPHS, "glyph")}</select>
-      <label class="grid-numbers"><input type="checkbox" data-grid-numbers-toggle> ${escapeHtml(t('gridOps.numbers'))}</label>
-    </div>`;
-}
-
-function routeConcernBlockHtml(entry: LayerDef) {
-  if (!entry.routeConcernLayer) return "";
-  const label = t(entry.titleKey);
-  const groups = CONCERN_GROUPS.map(g => {
-    const options = CONCERNS.filter(c => c.group === g)
-      .map(c => `<option value="${c.id}">${escapeHtml(t(c.labelKey))}</option>`).join("");
-    return `<optgroup label="${escapeHtml(t(concernGroupKey(g)))}">${options}</optgroup>`;
-  }).join("");
-  return `
-    <div class="gen-mode">
-      <select class="weather-var-select" data-route-concern-select
-              aria-label="${escapeHtml(t('layer.routeConcernAria', { label }))}">${groups}</select>
     </div>`;
 }
 

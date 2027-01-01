@@ -2,14 +2,20 @@
 // Imported by: add-all-layers.ts (ensureLayerData — defaultOn bootstrap),
 //              visibility.ts (ensureLayerData), map-layers-wecc.ts (ensureLayerData),
 //              live-staleness.ts (fetchGeojson, liveGeneratedUtc),
-//              ../query/dataset-query.ts (loadSource, liveGeneratedUtc),
+//              ../query/dataset-query.ts (liveGeneratedUtc),
+//              ../query/dataset-view.ts, ../templates/per-region.ts, ../ui/ui-line.ts,
+//              ../ui/route/substation-index.ts (loadFeatures),
+//              ../popup-earlier-fires.ts, ../ui/line-fires-section.ts (loadSource),
 //              ui/ui-legends.ts + ../diagnostics.ts (liveFeed — pull time and
 //              subfeed status, one precedence for every display).
 // Deps: state.ts, state-bus.ts (emits 'layer:data' after a source's features
 //       land), diag-log.ts (recordDiagEvent — records ensureLayerData failures
 //       for the diagnostics panel); registry/index.ts (layerById — reads a
 //       layer's fromZoom threshold); layer-source.ts (layerDataUrl,
-//       layerSourceId — which file, into which source); utils/utils.ts (isGzipUrl).
+//       layerSourceId — which file, into which source); utils/utils.ts (isGzipUrl);
+//       live/feed-age.ts (pullAgeMs).
+// A first load never replaces a held live pull with an older one, nor a pull
+// with a readable time by one without.
 // ensureLayerData's contract: "fetch this if the zoom allows" — a source
 // whose LayerDef sets fromZoom is withheld below that zoom (for every registry
 // id that shares it, per layerSourceId(), too), so every caller
@@ -21,12 +27,14 @@
 // loadSource is the same fetch without the gate, for a query the user asked
 // for: it fills state.sourcesData and the (hidden) map source, and never
 // touches visibility or the URL, so a later switch-on reuses the load.
+// loadFeatures is loadSource plus its answer: the features, or null.
 
 import type { GeoJSONSource } from 'maplibre-gl';
-import { state } from '../state.js';
+import { state, type AppState } from '../state.js';
 import { emit } from '../state-bus.js';
 import { recordDiagEvent } from '../diag-log.js';
 import { isGzipUrl } from '../utils/utils.js';
+import { pullAgeMs } from '../live/feed-age.js';
 import { layerById } from '../../src/registry/index.js';
 import { layerDataUrl, layerSourceId } from './layer-source.js';
 
@@ -73,6 +81,14 @@ export function loadSource(registryId: string): Promise<void> {
   return fetchSource(layerSourceId(registryId));
 }
 
+/** Load registry layer `registryId`'s GeoJSON file, whatever the zoom, and give its features; null when it could not
+ *  be loaded. Never rejects. The array is the map's own data: a caller does not change a feature in place. */
+export async function loadFeatures(registryId: string): Promise<GeoJSON.Feature[] | null> {
+  await loadSource(registryId);
+  const src = layerSourceId(registryId);
+  return state.sourcesLoaded[src] ? (state.sourcesData[src] ?? []) as GeoJSON.Feature[] : null;
+}
+
 // A live source's pull time and per-subfeed status: the first feature's
 // properties, falling back to the FeatureCollection-level values stashed in
 // state.liveFcMeta (needed when `features` is empty). `feedLastOk` is written
@@ -96,6 +112,15 @@ export function liveGeneratedUtc(sourceKey: string): string | undefined {
   return liveFeed(sourceKey).generatedUtc;
 }
 
+/** Stash a file's FeatureCollection-level metadata: the fallback for a live layer whose `features` is empty, and
+ *  what the wildfire strip reads. A no-op for a file without it. The first load and the poll (live-staleness.ts)
+ *  both go through here, so they keep the same keys. */
+export function keepFcMeta(sourceKey: string, geojson: AppState['liveFcMeta'][string]): void {
+  if (geojson.generated_utc === undefined && geojson.feed_status === undefined) return;
+  const { generated_utc, feed_status, feed_last_ok, lines_date, sample, board } = geojson;
+  state.liveFcMeta[sourceKey] = { generated_utc, feed_status, feed_last_ok, lines_date, sample, board };
+}
+
 function fetchSource(registryId: string): Promise<void> {
   const url = layerDataUrl(registryId);
   if (!url || state.sourcesLoaded[registryId]) return Promise.resolve();
@@ -109,17 +134,9 @@ function fetchSource(registryId: string): Promise<void> {
       const current = liveGeneratedUtc(registryId);
       state.sourcesLoaded[registryId] = true;
       if (current && incoming && incoming < current) return;
+      if (pullAgeMs(incoming) === null && pullAgeMs(current) !== null) return;
       state.sourcesData[registryId] = geojson.features || [];
-      // Stash FeatureCollection-level metadata (generated_utc/feed_status/feed_last_ok) as a
-      // fallback for live layers when `features` is empty — harmless no-op for
-      // non-live layers since these keys simply come out undefined.
-      if (geojson.generated_utc !== undefined || geojson.feed_status !== undefined) {
-        state.liveFcMeta[registryId] = {
-          generated_utc: geojson.generated_utc,
-          feed_status: geojson.feed_status,
-          feed_last_ok: geojson.feed_last_ok,
-        };
-      }
+      keepFcMeta(registryId, geojson);
       const src = state.map?.getSource(registryId) as GeoJSONSource | undefined;
       if (src && typeof src.setData === 'function') {
         src.setData(geojson);

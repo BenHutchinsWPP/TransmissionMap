@@ -111,6 +111,12 @@ describe('EXPERIENCES state presets', () => {
     }
   });
 
+  it('no experience pairs 3D terrain with the globe projection', () => {
+    for (const exp of EXPERIENCES) {
+      expect(exp.state.terrain3d && exp.state.projection === 'globe', `"${exp.id}"`).toBeFalsy();
+    }
+  });
+
   it('legendFilters name real legends and real buckets', () => {
     for (const exp of EXPERIENCES) {
       for (const [key, ids] of Object.entries(exp.state.legendFilters ?? {})) {

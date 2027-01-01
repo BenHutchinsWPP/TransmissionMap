@@ -331,7 +331,7 @@ const SEARCH_SOURCES = [
 ];
 ```
 
-- `fields[0]` is used as the display name in results; all fields are matched against the query.
+- The first filled field is the name a result shows; all fields are matched against the query. Put first the fields `featureName()` reads (**§10**): `npm test` compares the two.
 - Order determines priority — put higher-signal sources earlier.
 - Omitting this entry means the layer is invisible to search even when enabled.
 
@@ -383,6 +383,15 @@ the file registers every id into `POPUP_RENDERERS`, which `popup.ts` calls on cl
 ```
 
 `row(key, val)` renders nothing when `val` is null/empty/zero. `websiteRow(url)` renders a link or nothing. `title(text)` is the popup header.
+
+### Give the feature the same name everywhere
+
+`featureName()` in `src/registry/feature-name.ts` names a feature in the click
+picker, in the chat's spatial joins and in the My Data list. It reads the layer's `FIELD_ROLES` label,
+or `name` when the layer has none, so most layers need no edit. When the popup is
+titled by another field, add the layer to `FALLBACK_FIELD` or `RULES` there. Add a
+row per map layer to `assets/feature-names.cases.json`: `npm test` checks that every
+clickable layer has one and that the popup title contains the name.
 
 Anchor (in `assets/popup.ts`): `>>> ADD-LAYER: clickable-layers`
 Anchor (in `assets/popup-format.ts`): `>>> ADD-LAYER: popup-renderers`
@@ -475,10 +484,11 @@ Update `docs/data-sources.md`:
 [ ] assets/layers/add-all-layers.ts       — ...planMyLayer() in the applyLayerPlan() list
 [ ] assets/ui/ui-search.ts               — SEARCH_SOURCES entry (sourceId, label, fields)
 [ ] assets/popup-format.ts                — renderer tuple in the _defs table (clickable layers)
+[ ] assets/feature-names.cases.json       — a row per clickable map layer; src/registry/feature-name.ts too when the popup title is not the FIELD_ROLES label (§10)
 [ ] assets/filters.ts                     — bus subscription (if new filter type)
 [ ] assets/ui/ui-filters.ts              — emit events (if new filter type)
 [ ] index.html                            — layer-rows-* div (if new group: full section + `PANEL_GROUPS` in ui/ui-layer-rows.ts)
-[ ] assets/ui/panel-mirror.ts             — a value line in syncPanel() (only if the row gets a new control whose value is view state; the template renders it neutral)
+[ ] assets/ui/layer-controls.ts           — a description in CONTROLS (only if the row gets a new control whose value is one view setting); any other view-state control: a value line in panel-mirror.ts syncPanel(), rendered neutral by the template
 [ ] index.html                            — source credit <li data-source-credit="...">
 [ ] docs/layers/my-layer.md               — layer documentation
 [ ] docs/layers/README.md                  — add the layer to the index prose

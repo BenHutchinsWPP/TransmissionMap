@@ -94,6 +94,8 @@ export default async function drawer(ctx) {
       const lp = await open(c, lk);
       await settle(lp.page);
       if (await lp.page.isVisible('#closeLayers')) { await lp.page.click('#closeLayers'); await settle(lp.page); }
+      // Probed before the tap and parsed: a dev server may answer a missing path with the app page and 200.
+      const hasLines = await lp.page.evaluate(() => fetch('/data/analysis/index.json').then(r => r.json()).then(() => true, () => false));
       const pick = await pickLine(lp.page, OSM, pass.phone ? { box: [10, 10, 80, 0.45] } : undefined);
       let reason = pick ? null : 'no OSM line to tap in view';
       const openLine = async p => {
@@ -112,7 +114,8 @@ export default async function drawer(ctx) {
         await btn.click();
         await p.waitForSelector('#td-line:not([hidden]) .lt-grid', { timeout: 60000 });
       };
-      if (pick) {
+      if (!hasLines) reason = 'data/analysis/ is not on this machine';
+      else if (pick) {
         try {
           out.lineFid = String(pick.fid);
           // After a drag the old tap point is under the drawer: the tab opens through its own opener (line-open.ts, which the
@@ -125,10 +128,11 @@ export default async function drawer(ctx) {
           await dragGrip(lp.page);
           await closePane(lp.page, 'line');
           out.steps.push(...await paneLife(lp.page, 'line', viaOpener, true));
-        } catch (e) { reason = `the popup offered no Line tools (data/analysis/ unavailable?): ${String(e.message).split('\n')[0]}`; }
+        } catch (e) { reason = `the popup offered no Line tools: ${String(e.message).split('\n')[0]}`; }
       }
       if (reason) { out.skipped.line = reason; await shot(lp.page, `drawer-line-skipped-${pass.name}`).catch(() => {}); log('  pick ' + JSON.stringify(pick && { x: pick.x, y: pick.y })); }
-      pcheck(pass, `[${pass.name}] line pane ${reason ? 'skipped: ' + reason : 'reached through ' + out.lineOpenedBy}`, true);
+      if (!hasLines) log(`SKIP  [${pass.name}] line pane: ${reason}`);
+      else pcheck(pass, `[${pass.name}] line pane ${reason ? 'not reached: ' + reason : 'reached through ' + out.lineOpenedBy}`, !reason);
       await lp.page.close();
     }
 

@@ -14,6 +14,10 @@
 //         asOwnStep(fn)          the commits fn makes form their own step, never
 //                                merged with the one before or after (map-api.ts:
 //                                one call, one step, however fast calls come).
+//         'undo:as' (bus)        for freshness-gate.ts, which cannot import this
+//                                module: only the map's layers are taken, as a
+//                                step of their own ('step') or into the entry on
+//                                the map, keeping redo ('amend'); null ends either.
 //       A write equal to the top is skipped (a language change writes with no
 //       view change); one within REPLACE_MS of the last replaces the top (a
 //       burst of commits is one entry; a range slider commits once, on
@@ -26,13 +30,13 @@
 //       open; a dirty story stays dirty. A restored toggle does what its control
 //       does (a tribal layer re-opens its disclaimer, terrain rebuilds).
 //
-// Deps: state-bus.js (on 'url:write' / 'map:ready', emit 'undo:changed'),
+// Deps: state-bus.js (on 'url:write' / 'map:ready' / 'undo:as', emit 'undo:changed'),
 //       url-state-codec.js (formatUrlState, parseUrlState),
-//       view-state.js (applyView, currentView).
+//       view-state.js (applyView, currentView, resolveView).
 
 import { on, emit } from './state-bus.js';
 import { formatUrlState, parseUrlState } from './url-state-codec.js';
-import { applyView, currentView } from './view-state.js';
+import { applyView, currentView, resolveView } from './view-state.js';
 
 const CAP = 50;
 const REPLACE_MS = 400;
@@ -41,6 +45,7 @@ let past: string[] = [];   // past.at(-1) is the view on the map
 let future: string[] = [];
 let lastWrite = 0;         // when the top was last written by a commit; 0 after a restore
 let restoring = false;
+let gateAs: 'step' | 'amend' | null = null;   // the last 'undo:as'
 let stamp = 0;            // bumped whenever the stack changes: a step's identity
 
 const snapshot = () => formatUrlState(currentView()).join('&');
@@ -55,18 +60,39 @@ export function resetHistory() {
 }
 
 on('map:ready', resetHistory);
+on('undo:as', (as) => {
+  gateAs = as;
+  lastWrite = 0;
+});
 
 export function asOwnStep<T>(fn: () => T): T {
   lastWrite = 0;
   try { return fn(); } finally { lastWrite = 0; }
 }
 
+// An entry's text → its view. It came from this session, so its vx is held to no link cap.
+const viewOf = (s: string) => parseUrlState(new URLSearchParams(s), { vxMaxChars: Infinity });
+
+// The entry on the map with the map's layers in it, and nothing else new: a
+// slider being dragged or a year being played has not committed its value yet.
+const withMapLayers = () => formatUrlState({
+  ...resolveView(viewOf(past.at(-1)!)), layerVisibility: currentView().layerVisibility,
+}).join('&');
+
 on('url:write', () => {
   if (!past.length || restoring) return;
-  const s = snapshot();
+  const s = gateAs ? withMapLayers() : snapshot();
   if (s === past.at(-1)) return;
   const now = Date.now();
   stamp++;
+  if (gateAs === 'amend') {
+    past[past.length - 1] = s;
+    // An entry left equal to its neighbour goes, so every Undo and Redo shows a change.
+    if (s === past.at(-2)) past.pop();
+    if (s === future.at(-1)) future.pop();
+    emit('undo:changed');
+    return;
+  }
   if (past.length > 1 && now - lastWrite < REPLACE_MS) {
     past[past.length - 1] = s;
     if (s === past.at(-2)) past.pop();   // on then off again: no step left
@@ -77,11 +103,10 @@ on('url:write', () => {
   emit('undo:changed');
 });
 
-// The snapshot came from this session, so its vx is held to no link cap.
 function restore(s: string) {
   restoring = true;
   try {
-    applyView(parseUrlState(new URLSearchParams(s), { vxMaxChars: Infinity }));
+    applyView(viewOf(s));
   } finally {
     restoring = false;
   }

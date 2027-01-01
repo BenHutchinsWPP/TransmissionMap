@@ -12,14 +12,35 @@
 //       (layerSource), layer-plan.ts (LayerPlan type), state, nexrad-radar.ts
 //       (GEOMET_RADAR, geometTiles), constants (EMPTY_FC, RADAR_TILE_URL,
 //       WEATHER_WASH_OPACITY, COUNTY_SRC*),
-//       src/colors/buckets.ts (NRI_RATINGS; bucketColorExpr over NWS_GROUP_BUCKETS).
+//       src/colors/buckets.ts (NRI_RATINGS; bucketColorExpr over NWS_GROUP_BUCKETS),
+//       src/registry/index.ts (layerById), near-stretch.ts (planNearCasings, planNearLinks).
+//
+// planWildfireBoard() is the Wildfire table layer ("wildfire-board"), one flame
+// per fire by its status, or the dashed ring when the row is `quiet`; [] when the registry does not hold the layer
+// (production builds). Its wildfire-board-near-casing/link/label layers are
+// planned with the live feed's near layers, on the "wildfire-live" source; its
+// wildfire-board-stretches layer is wildfire-stretches.ts's.
+//
+// planWildfireAhead() is the Near-term layer ("wildfire-ahead"): a fill and the
+// warning (solid) and watch (dashed) outlines of each alert; [] when the registry
+// does not hold the layer. Its labels are wildfire-ahead-labels.ts's.
+//
+// planFireHistoryLines() is the Past layer ("fire-history-lines"): the
+// stretches of lines inside recorded past fire perimeters, one see-through brown
+// line wider than the transmission line under it; [] when the registry does not
+// hold the layer. planFireHistoryFires() is the outlines of those fires
+// ("fire-history-fires"): one see-through brown fill, darker where outlines
+// overlap, with a solid edge, and a dashed edge in its place on the
+// preliminary (NIFC) fires; [] likewise.
 //
 // All live data shares one source ("wildfire-live") and one GeoJSON file.
 // _type field distinguishes: "smoke" | "perimeter" | "hotspot" | "incident"
 // Three registry entries control separate layer groups via mapLayerIds:
 //   wildfire-smoke     → wildfire-smoke-fill, wildfire-smoke-line
-//   wildfire-live      → wildfire-perimeters-fill/line, wildfire-hotspots-heat/circle
-//   wildfire-incidents → wildfire-incidents-circle
+//   wildfire-live      → wildfire-perimeters-fill/line, wildfire-hotspots-heat/circle,
+//                        wildfire-live-near-casing/link/label
+//   wildfire-incidents → wildfire-incidents-circle, wildfire-incidents-near-casing/link/label
+// The near-* layers (near-stretch.ts) draw _type "near_line" for the fire whose popup is open.
 //
 // planNwsAlerts() is a separate live GeoJSON source ("nws-alerts") — NOAA/NWS
 // active alert polygons, colored by the server-computed `_group` prop.
@@ -46,9 +67,11 @@ import {
 } from '../constants.js';
 import { countyBoundariesSource, planRaster } from './layer-init.js';
 import { layerSource } from './layer-source.js';
+import { planNearCasings, planNearLinks } from './near-stretch.js';
 import type { LayerPlan } from './layer-plan.js';
 import { GEOMET_RADAR, geometTiles } from '../live/nexrad-radar.js';
 import { NRI_RATINGS, NWS_GROUP_BUCKETS, bucketColorExpr } from '../../src/colors/buckets.js';
+import { layerById } from '../../src/registry/index.js';
 
 function smokeFillOpacity(factor: number): ExpressionSpecification {
   return [
@@ -145,7 +168,9 @@ export function planWildfireLiveAreas(): LayerPlan {
       "line-width": 2,
       "line-opacity": 0.9,
     },
-  } as LayerSpecification }];
+  } as LayerSpecification },
+
+  ...planNearCasings()];
 }
 
 export function planWildfireLivePoints(): LayerPlan {
@@ -215,6 +240,9 @@ export function planWildfireLivePoints(): LayerPlan {
     },
   } as LayerSpecification },
 
+  // Below the incidents, so a fire's icon and name win over the distance label.
+  ...planNearLinks(),
+
   // ── Named incident points — human-reported; always visible, above hotspots ─
   { layer: {
     id: "wildfire-incidents-circle",
@@ -251,6 +279,104 @@ export function planWildfireLivePoints(): LayerPlan {
       "text-halo-width": 1.5,
       "text-halo-blur": 0.5,
     },
+  } as LayerSpecification }];
+}
+
+// ─── Wildfire table layer (development builds) ─────────────────────────────
+export function planWildfireBoard(): LayerPlan {
+  if (!layerById("wildfire-board")) return [];
+  return [layerSource("wildfire-board"), { layer: {
+    id: "wildfire-board-symbols",
+    type: "symbol",
+    source: "wildfire-board",
+    layout: {
+      "icon-image": [
+        "case", ["==", ["get", "quiet"], true], "wildfire-nodata",
+        ["match", ["get", "status"],
+          ["Line now inside", "Nearer", "New on the list", "Farther"], "wildfire-changed",
+          "No change", "wildfire-same",
+          "No newer data", "wildfire-nodata",
+          "No longer listed", "wildfire-gone",
+          "wildfire-plain",
+        ],
+      ],
+      "icon-allow-overlap": true,
+      // The distance is in miles and written as the table's cell is, whatever the display unit.
+      "text-field": ["step", ["zoom"], "", 6,
+        ["concat", ["get", "fire"], "\n", ["to-string", ["get", "nearest_mi"]], " mi"]],
+      "text-font": ["Noto Sans Regular"],
+      "text-variable-anchor": ["top", "bottom"],
+      "text-radial-offset": 0.9,
+      "text-size": ["interpolate", ["linear"], ["zoom"], 6, 10, 12, 13, 16, 15],
+      "text-max-width": 8,
+      "text-optional": true,
+    },
+    paint: {
+      "text-color": "#1a1a2e",
+      "text-halo-color": "#ffffff",
+      "text-halo-width": 1.5,
+      "text-halo-blur": 0.5,
+    },
+  } as LayerSpecification }];
+}
+
+// ─── Wildfire: Near-term (development builds) ──────────────────────────────
+export function planWildfireAhead(): LayerPlan {
+  if (!layerById("wildfire-ahead")) return [];
+  const outline = (id: string, product: string, color: string, dash?: number[]) => ({ layer: {
+    id,
+    type: "line",
+    source: "wildfire-ahead",
+    filter: ["==", ["get", "product"], product],
+    paint: { "line-color": color, "line-width": 2, ...(dash && { "line-dasharray": dash }) },
+  } as LayerSpecification });
+  return [layerSource("wildfire-ahead"), { layer: {
+    id: "wildfire-ahead-fill",
+    type: "fill",
+    source: "wildfire-ahead",
+    paint: {
+      "fill-color": ["match", ["get", "product"], "Fire Weather Watch", "#fde68a", "#f0abfc"],
+      "fill-opacity": 0.3,
+    },
+  } as LayerSpecification },
+  outline("wildfire-ahead-warning", "Red Flag Warning", "#86198f"),
+  outline("wildfire-ahead-watch", "Fire Weather Watch", "#92400e", [3, 2])];
+}
+
+// ─── Wildfire: Past (development builds) ──────────────────────────────
+export function planFireHistoryLines(): LayerPlan {
+  if (!layerById("fire-history-lines")) return [];
+  return [layerSource("fire-history-lines"), { layer: {
+    id: "fire-history-lines-stretch",
+    type: "line",
+    source: "fire-history-lines",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": "#7c2d12",
+      "line-width": ["interpolate", ["linear"], ["zoom"], 4, 4, 10, 8, 16, 14],
+      "line-opacity": 0.5,
+    },
+  } as LayerSpecification }];
+}
+
+export function planFireHistoryFires(): LayerPlan {
+  if (!layerById("fire-history-fires")) return [];
+  return [layerSource("fire-history-fires"), { layer: {
+    id: "fire-history-fires-fill",
+    type: "fill",
+    source: "fire-history-fires",
+    paint: {
+      "fill-color": "#7c2d12",
+      "fill-opacity": 0.18,
+      // A fill's edge cannot be dashed: the preliminary fires get theirs from the line layer above.
+      "fill-outline-color": ["match", ["get", "source"], "NIFC", "rgba(0,0,0,0)", "#7c2d12"],
+    },
+  } as LayerSpecification }, { layer: {
+    id: "fire-history-fires-preliminary",
+    type: "line",
+    source: "fire-history-fires",
+    filter: ["==", ["get", "source"], "NIFC"],
+    paint: { "line-color": "#7c2d12", "line-width": 1, "line-opacity": 0.5, "line-dasharray": [3, 2] },
   } as LayerSpecification }];
 }
 

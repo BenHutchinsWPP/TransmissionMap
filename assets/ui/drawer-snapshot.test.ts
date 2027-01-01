@@ -87,6 +87,13 @@ describe('parseDrawerSnapshot — the Visualize part', () => {
     expect(parseDrawerSnapshot({ ...snap, ask: false, table: null, viz: 5 })).toBeNull();
   });
 
+  it.each([
+    'by', 'split', 'measure', 'time', 'top', 'buckets', 'title', 'mode', 'area', 'where', 'layer2', 'where2', 'within',
+  ])('keeps a card holding %s', name => {
+    const held = { ...card, params: { [name]: 'x' } };
+    expect(parseDrawerSnapshot({ ...snap, viz: { layer: null, cards: [held] } })!.viz!.cards).toEqual([held]);
+  });
+
   it('keeps at most MAX_VIZ_CARDS cards', () => {
     const r = parseDrawerSnapshot({ ...snap, viz: { layer: null, cards: Array.from({ length: 9 }, () => card) } })!;
     expect(r.viz!.cards).toHaveLength(6);

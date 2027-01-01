@@ -24,6 +24,8 @@
 //                          the services in the view that may not fetch yet
 //                          (neither vetted nor approved this session), and the
 //                          visitor's Load: approve the URL, then draw.
+//         resolveView(data)  a parsed link as a whole view; undo.ts edits an
+//                          entry of its history with it.
 //       Both entry points resolve `data` over the codec's defaultView() first,
 //       so a field the data leaves out (the codec omits defaults) lands at its
 //       default instead of keeping the last view's value — a story, a link or
@@ -31,19 +33,20 @@
 //       settles each exclusive layer group on one member, so a link that names
 //       two boots and applies to the same single layer.
 //
-// Adding a view field: a UrlStateData field with its param and default in
-// url-state-codec.ts, then its write in writeState() and its map call in
-// applyView() here (or in repaintView(), when cold boot must paint it
-// too). A field with its own setter is called from both seedView() and
-// applyView() instead, and that setter must write state before its map
-// guard. Nothing else has to learn about it.
+// Adding a view field: a plain setting is a record row in
+// src/registry/view-settings.ts (type, row, link order), a state field of the
+// same name in state.ts and, if the map must react, one SETTERS row here (that
+// setter must write state before its map guard). seedView() runs before the map
+// exists, so the map side is also painted from state at map load: by the layer's
+// builder, repaintView(), or a call in map.ts's load handler. Any other field is a
+// UrlStateData field in url-state-codec.ts plus its write in writeState() and
+// its paint in applyView()/repaintView().
 //
 // AppState by kind (fields not listed are the map handle, popups and caches):
-//   view (in the link): basemap, basemapLabels, projection, terrain3d, buildings3d,
-//     hillshade, smokeOpacity, layerVisibility, layerFilters, legendFilters, mwFilter,
-//     yearFilter (enabled/year), genMode, ogfColorBy, westtecColorBy, weatherVar,
-//     nriHazard, routeConcern, gridHour, gridGroup, gridGlyph, gridNumbers, regionScope, where, styleOverrides, sel and services (all in the `vx` param),
-//     area (the `af` param).
+//   view (in the link): the settings in VIEW_SETTING_KEYS (`region` is
+//     regionScope; yearFilter's enabled/year only), layerVisibility, layerFilters,
+//     legendFilters, genMode, where, styleOverrides, sel and services (all in the
+//     `vx` param), area (the `af` param).
 //   device preference (localStorage): display units live in units.ts, not AppState.
 //   personal data: userLayers, userLayerCounter, drawDefaultColor, selectedDrawId,
 //     userHighlightKey, draw.
@@ -56,7 +59,8 @@
 // Camera stays outside the view: map.ts owns the hash's position segment, and
 // applyView() takes it as a separate argument.
 //
-// Deps: state.js, url-state-codec.js (defaultView, UrlStateData, CameraView),
+// Deps: state.js, src/registry/view-settings.js (pickViewSettings, the setting types),
+//       url-state-codec.js (defaultView, UrlStateData, CameraView),
 //       visibility.js (setLayerVisibility, settleExclusiveGroups, applyAllGenModes),
 //       basemap.js (switchBasemap, switchProjection),
 //       terrain.js (setTerrain3d, setBuildings3d, setHillshade),
@@ -68,7 +72,8 @@
 //       services/service-render.js (renderServices), services/service-trust.js
 //       (approve, isAllowed), src/registry/view-validate.js (validateServices).
 
-import { state } from './state.js';
+import { state, type AppState } from './state.js';
+import { pickViewSettings, type ViewSettings, type SettingKey } from '../src/registry/view-settings.js';
 import { defaultView, type UrlStateData, type CameraView } from './url-state-codec.js';
 import {
   setLayerVisibility, settleExclusiveGroups, applyAllGenModes,
@@ -110,7 +115,7 @@ function copySel(s: UrlStateData['sel']): Selection | null {
 
 const copyServices = (list: UrlStateData['services']): LinkedService[] => structuredClone(list ?? []);
 
-function resolve(data: Partial<UrlStateData>): View {
+export function resolveView(data: Partial<UrlStateData>): View {
   const v = defaultView();
   // Keyed fields merge per key: a link lists only the layers and filters that
   // differ from their defaults.
@@ -125,19 +130,44 @@ function resolve(data: Partial<UrlStateData>): View {
   v.area = data.area ? { kind: data.area.kind, codes: [...data.area.codes] } : null;
   v.sel = copySel(data.sel);
   v.services = copyServices(data.services);
-  for (const k of [
-    'mwFilter', 'yearFilter', 'ogfColorBy', 'westtecColorBy', 'weatherVar', 'nriHazard', 'routeConcern',
-    'gridHour', 'gridGroup', 'gridGlyph', 'gridNumbers', 'smokeOpacity', 'basemap', 'projection', 'terrain3d', 'buildings3d', 'hillshade', 'basemapLabels', 'region',
-  ] as const) {
-    if (data[k] !== undefined) (v as unknown as Record<string, unknown>)[k] = data[k];
-  }
+  Object.assign(v, pickViewSettings(data));
   return v;
 }
 
-// The state-only half, shared by both entry points. Fields with a live-map
-// side (layer visibility, basemap, projection, 3D, weather variable, NRI
-// hazard, route concern) go through their setters in seedView() and applyView() instead;
-// switchBasemap() reads the labels flag set here.
+// The settings with a map side: each setter writes its state fields itself.
+interface MapSetter {
+  takes: readonly (SettingKey & keyof AppState)[];  // the settings it writes to state itself
+  when: 'before' | 'after';                         // the layer switches
+  onlyChanged?: true;                               // applyView() skips it when state already holds the values
+  set: (v: ViewSettings) => void;
+}
+// 'before' the layers switch on, so the weather wash and NRI fill come up
+// showing the variable and hazard the view asked for.
+const SETTERS: readonly MapSetter[] = [
+  { takes: ['basemap'], when: 'before', set: v => switchBasemap(v.basemap) },
+  { takes: ['projection'], when: 'before', onlyChanged: true, set: v => switchProjection(v.projection) },
+  { takes: ['weatherVar'], when: 'before', set: v => setWeatherVar(v.weatherVar) },
+  { takes: ['nriHazard'], when: 'before', set: v => setNriHazard(v.nriHazard) },
+  { takes: ['routeConcern'], when: 'before', set: v => setRouteConcern(v.routeConcern) },
+  { takes: ['gridHour', 'gridGroup', 'gridGlyph', 'gridNumbers'], when: 'before',
+    set: v => setGridView(v.gridHour, v.gridGroup, v.gridGlyph, v.gridNumbers) },
+  { takes: ['terrain3d'], when: 'after', onlyChanged: true, set: v => setTerrain3d(v.terrain3d) },
+  { takes: ['buildings3d'], when: 'after', onlyChanged: true, set: v => setBuildings3d(v.buildings3d) },
+  { takes: ['hillshade'], when: 'after', onlyChanged: true, set: v => setHillshade(v.hillshade) },
+];
+const SET_ON_MAP = new Set<string>(SETTERS.flatMap(s => s.takes));
+
+function runSetters(when: MapSetter['when'], v: View, skipUnchanged: boolean) {
+  for (const s of SETTERS) {
+    if (s.when !== when) continue;
+    if (skipUnchanged && s.onlyChanged && s.takes.every(k => state[k] === v[k])) continue;
+    s.set(v);
+  }
+}
+
+// The state-only half, shared by both entry points. Layer visibility and the
+// settings in SETTERS go through their setters in seedView() and applyView()
+// instead; switchBasemap() reads the labels flag set here.
 function writeState(v: View) {
   Object.assign(state.legendFilters, v.legendFilters);
   Object.assign(state.layerFilters, v.layerFilters);
@@ -147,15 +177,13 @@ function writeState(v: View) {
   state.area = v.area ? normalizeArea(v.area) : null;
   state.sel = copySel(v.sel);
   state.services = copyServices(v.services);
-  state.mwFilter = { ...v.mwFilter };
+  const { mwFilter, yearFilter, region, ...rest } = pickViewSettings(v);
+  state.mwFilter = { ...mwFilter };
   // min/max are the slider's bounds, set once in ui.ts's init(); not part of a view.
-  state.yearFilter.enabled = v.yearFilter.enabled;
-  state.yearFilter.year = v.yearFilter.year;
-  state.ogfColorBy = v.ogfColorBy as typeof state.ogfColorBy;
-  state.westtecColorBy = v.westtecColorBy as typeof state.westtecColorBy;
-  state.smokeOpacity = v.smokeOpacity;
-  state.basemapLabels = v.basemapLabels;
-  state.regionScope = v.region;
+  state.yearFilter.enabled = yearFilter.enabled;
+  state.yearFilter.year = yearFilter.year;
+  state.regionScope = region;
+  Object.assign(state, Object.fromEntries(Object.entries(rest).filter(([k]) => !SET_ON_MAP.has(k))));
 }
 
 // The same setters applyView() calls, each of which writes its state field
@@ -163,18 +191,11 @@ function writeState(v: View) {
 // visibility is the exception: setLayerVisibility() returns before writing
 // until the map is ready, so the seed writes it directly.
 export function seedView(data: Partial<UrlStateData>) {
-  const v = resolve(data);
+  const v = resolveView(data);
   writeState(v);
-  switchBasemap(v.basemap);
-  switchProjection(v.projection);
-  setWeatherVar(v.weatherVar);
-  setNriHazard(v.nriHazard);
-  setRouteConcern(v.routeConcern);
-  setGridView(v.gridHour, v.gridGroup, v.gridGlyph, v.gridNumbers);
+  runSetters('before', v, false);
   Object.assign(state.layerVisibility, v.layerVisibility);
-  setTerrain3d(v.terrain3d);
-  setBuildings3d(v.buildings3d);
-  setHillshade(v.hillshade);
+  runSetters('after', v, false);
 }
 
 /** Repaint the whole view from state: re-applies smoke opacity, re-filters
@@ -193,17 +214,10 @@ export function repaintView(): DroppedStyle[] {
 export function applyView(data: Partial<UrlStateData>, camera?: CameraView & { mode?: CameraMode }): DroppedStyle[] {
   if (!state.mapReady || !state.map) return [];
   const map = state.map;
-  const v = resolve(data);
+  const v = resolveView(data);
 
   writeState(v);
-  switchBasemap(v.basemap);
-  if (state.projection !== v.projection) switchProjection(v.projection);
-  // Before the layers switch on, so the weather wash and NRI fill come up
-  // showing the variable and hazard this view asked for.
-  setWeatherVar(v.weatherVar);
-  setNriHazard(v.nriHazard);
-  setRouteConcern(v.routeConcern);
-  setGridView(v.gridHour, v.gridGroup, v.gridGlyph, v.gridNumbers);
+  runSetters('before', v, true);
 
   // Only layers whose visibility changes are touched. Off before on: a layer
   // the view turns off gives up its map layers before the ones it turns on
@@ -215,9 +229,7 @@ export function applyView(data: Partial<UrlStateData>, camera?: CameraView & { m
     if (on && !state.layerVisibility[id]) setLayerVisibility(id, true, false);
   }
 
-  if (state.terrain3d !== v.terrain3d) setTerrain3d(v.terrain3d);
-  if (state.buildings3d !== v.buildings3d) setBuildings3d(v.buildings3d);
-  if (state.hillshade !== v.hillshade) setHillshade(v.hillshade);
+  runSetters('after', v, true);
 
   // Returned for a caller that shows them (a view file); recorded either way,
   // since in a story a skipped key is an authoring slip.
@@ -236,30 +248,13 @@ export function applyView(data: Partial<UrlStateData>, camera?: CameraView & { m
 }
 
 export function currentView(): View {
+  const live: ViewSettings = { ...state, region: state.regionScope };
   return {
+    ...pickViewSettings(live),
     layerVisibility: state.layerVisibility,
     legendFilters: state.legendFilters,
     layerFilters: state.layerFilters,
-    mwFilter: state.mwFilter,
-    yearFilter: state.yearFilter,
     genMode: state.genMode,
-    ogfColorBy: state.ogfColorBy,
-    westtecColorBy: state.westtecColorBy,
-    weatherVar: state.weatherVar,
-    nriHazard: state.nriHazard,
-    routeConcern: state.routeConcern,
-    gridHour: state.gridHour,
-    gridGroup: state.gridGroup,
-    gridGlyph: state.gridGlyph,
-    gridNumbers: state.gridNumbers,
-    smokeOpacity: state.smokeOpacity,
-    basemap: state.basemap,
-    projection: state.projection,
-    terrain3d: state.terrain3d,
-    buildings3d: state.buildings3d,
-    hillshade: state.hillshade,
-    basemapLabels: state.basemapLabels,
-    region: state.regionScope,
     where: copyWhere(state.where),
     style: copyStyle(state.styleOverrides),
     area: state.area && { kind: state.area.kind, codes: [...state.area.codes] },

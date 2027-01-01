@@ -23,7 +23,8 @@
 //       endExperienceLink, activeExperienceId), view-state.js (applyView,
 //       CameraMode), url-state.js (writeUrlState), url-state-codec.js (defaultView, UrlStateData),
 //       state-bus.js, registry/experiences.js (the catalogue),
-//       registry/index.js (LAYERS, for the gallery badges).
+//       registry/index.js (LAYERS, for the gallery badges),
+//       registry/view-settings.js (pickViewSettings).
 
 import { state } from './state.js';
 import {
@@ -34,6 +35,7 @@ import { LAYERS } from '../src/registry/index.js';
 import { applyView, type CameraMode } from './view-state.js';
 import { writeUrlState } from './url-state.js';
 import { defaultView, type UrlStateData } from './url-state-codec.js';
+import { pickViewSettings } from '../src/registry/view-settings.js';
 import { emit } from './state-bus.js';
 import { beginExperience, endExperienceLink, activeExperienceId } from './experience-link.js';
 
@@ -79,13 +81,7 @@ export function experienceUrlState(preset: MapExperience['state']): UrlStateData
   for (const [key, ids] of Object.entries(preset.legendFilters ?? {})) view.legendFilters[key] = new Set(ids);
   for (const [layerId, ids] of Object.entries(preset.layerFilters ?? {})) view.layerFilters[layerId] = new Set(ids);
   Object.assign(view.genMode, preset.genMode);
-  if (preset.ogfColorBy) view.ogfColorBy = preset.ogfColorBy;
-  if (preset.westtecColorBy) view.westtecColorBy = preset.westtecColorBy;
-  if (preset.weatherVar) view.weatherVar = preset.weatherVar;
-  if (preset.smokeOpacity !== undefined) view.smokeOpacity = preset.smokeOpacity;
-  if (preset.basemap) view.basemap = preset.basemap;
-  view.terrain3d = !!preset.terrain3d;
-  view.hillshade = !!preset.hillshade;
+  Object.assign(view, pickViewSettings(preset));
   if (preset.where) view.where = preset.where;
   if (preset.style) view.style = preset.style;
   if (preset.area) view.area = preset.area;

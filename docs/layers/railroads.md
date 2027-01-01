@@ -52,7 +52,7 @@ No field renaming — original BTS column names are preserved.
 | Column | Type | Fill | Notes |
 |--------|------|------|-------|
 | FRAARCID | int | 100% | FRA arc id; unique per line; the stable feature id |
-| RROWNER1 | str | high | Primary rail owner (reporting mark, e.g. `DMVW`, `BNSF`, `UP`). Popup title + search. |
+| RROWNER1 | str | high | Primary rail owner (reporting mark, e.g. `DMVW`, `BNSF`, `UP`); `XXXX` = unknown owner. Popup title + search. |
 | NET | str | 100% | Network class. M=Main, O=Other, Y=Yard, I=Industrial, S=Siding, X=Out of service, A=Abandoned, T=Transit, R=Removed/rail-trail, F=Ferry |
 | PASSNGR | str | ~7% | Passenger service code (A/V/C/B/T/…); null = freight-only. Popup shows "Yes" when set. |
 | TRACKS | int | 100% | Number of tracks; 0 means not recorded |

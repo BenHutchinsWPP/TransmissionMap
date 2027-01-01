@@ -38,15 +38,17 @@ and a pasted link restore a view identically:
    its load handler paints the link's `where`/`style` with `paintLinkedView()`.
 
 > **The silent footgun: a new field on `MapExperience.state` has to be
-> representable in `assets/url-state-codec.ts`.** A preset that can't be written
-> to the URL is a story whose link shows a different map: `experienceUrlState()`
-> can set a field on the `UrlStateData` it builds, but if
-> `formatUrlState`/`parseUrlState` don't know that field, it never reaches a
-> shared link and never survives a reload. So adding state to a preset means
-> adding it to the codec first (see [url-state.md](url-state.md)), not just to
-> `MapExperience.state`. `experiences.test.ts` § 1 pins this: it round-trips
-> every catalogue entry through the codec and fails on a field the codec can't
-> carry.
+> representable in the link.** A preset that can't be written to the URL is a
+> story whose link shows a different map. Every plain view setting
+> (`src/registry/view-settings.ts`) is already a preset field, and
+> `experienceUrlState()` copies the ones a preset names, so a new setting needs
+> no story code. Any other new field needs parse/format in
+> `assets/url-state-codec.ts` (see [url-state.md](url-state.md)) and a line in
+> `experienceUrlState()`. `assets/experiences.test.ts` § 1 round-trips every
+> catalogue entry through the codec and fails on a field the codec can't carry.
+
+An entry does not pair `terrain3d` with `projection: 'globe'`;
+`src/registry/experiences.test.ts` checks it.
 
 A preset may also carry `where` (field conditions) and `style` (opacity / size /
 colour overrides), both keyed by registry layer id — the link's `vx` param (see
@@ -115,7 +117,7 @@ on the story. See [url-state.md](url-state.md).
 Anything that changes a shared param *without the reader asking for it* must call
 `rebaselineExperience()` (`assets/experience-link.ts`) first, or the diff reads it as an
 edit and the story is falsely marked modified. Callers today: the stale-feed
-kill switches in `live-staleness.ts` and `odin-outages.ts`, the `lang:changed`
+kill switch in `freshness-gate.ts`, the `lang:changed`
 subscription in `url-state.ts`, and the region dropdown's click handler in
 `assets/ui/ui.ts`.
 
@@ -129,10 +131,12 @@ subscription in `url-state.ts`, and the region dropdown's click handler in
 [ ] Aerial stories stay at or under AERIAL_MAX_ZOOM
 [ ] Category is one of ExperienceCategory and appears in EXPERIENCE_CATEGORY_ORDER
 [ ] 2–4 takeaways; keywords for anything the title doesn't already say
-[ ] A new MapExperience.state field is representable in assets/url-state-codec.ts
-    (parseUrlState/formatUrlState) — a field the codec doesn't know reaches the
+[ ] A new MapExperience.state field other than a plain view setting is
+    representable in assets/url-state-codec.ts (parseUrlState/formatUrlState) and
+    copied in experienceUrlState() — a field the codec doesn't know reaches the
     map from the catalogue but never reaches a shared link; experiences.test.ts
     round-trips every preset through the codec and fails when one appears
+[ ] terrain3d is not paired with projection: 'globe'
 [ ] An area (state.area) names a kind and codes from src/registry/area-filter.ts;
     its layers are in layersOn, and a layer the area cannot reach is expected to
     draw whole

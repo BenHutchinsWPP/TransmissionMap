@@ -51,14 +51,14 @@ export interface AppState {
   nriHazard: string;  // FEMA National Risk Index hazard shown — an NRI_HAZARDS id
   routeConcern: string; // Routing constraints concern shown — a CONCERNS id (src/colors/route-constraints.ts)
   gridHour: number | null;               // Grid Operations hour-ending, epoch ms; null = the latest the data holds
-  gridGroup: "ba" | "region" | "interconnect" | "wecc"; // Grid Operations grouping (grid-ops/ba-graph.ts GROUP_BYS)
+  gridGroup: "ba" | "region" | "interconnect" | "wecc" | "zone"; // Grid Operations grouping (grid-ops/ba-graph.ts GROUP_BYS)
   gridGlyph: "bubble" | "disc";          // Grid Operations glyph (grid-ops/ba-graph.ts GRID_GLYPHS)
   gridNumbers: boolean | null;           // Grid Operations numbers on bubbles; null = auto (shown unless grouped by WECC area)
   yearFilter: YearFilter;
   yearPlayback: YearPlayback;
   sourcesLoaded: Record<string, boolean>;
   sourcesData: Record<string, unknown[]>;
-  liveFcMeta: Record<string, { generated_utc?: string; feed_status?: Record<string, string>; feed_last_ok?: Record<string, string | null> }>;
+  liveFcMeta: Record<string, { generated_utc?: string; feed_status?: Record<string, string>; feed_last_ok?: Record<string, string | null>; lines_date?: string | null; sample?: boolean; board?: Record<string, number | string | null> }>;
   regionScope: LayerScope;
 }
 
@@ -90,7 +90,7 @@ export const state: AppState = {
   draw: null,           // MapboxDraw instance
   drawDefaultColor: '#f97316', // color applied to newly drawn features
   selectedDrawId: null,  // id of the drawn feature currently selected in edit mode
-  userHighlightKey: null, // id/uid of the user feature highlighted from My Data
+  userHighlightKey: null, // the My Data feature highlighted: a drawing's id, or <filename>/<uid>
   legendFilters:       {},    // legendKey → Set<bucketId>  — keyed by LEGEND_FILTERS[].key; init in init()
   mwFilter: { min: 0, max: 10000 }, // global MW range filter for all generator layers
   genMode: {},          // registryId → "icons" | "heat" | "both" (heat-capable gen layers); init in init()

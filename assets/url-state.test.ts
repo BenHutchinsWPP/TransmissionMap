@@ -177,6 +177,14 @@ describe('Grid Operations grouping link', () => {
     expect(formatUrlState({ ...dv, gridGroup: 'wecc' })).toContain('gg=w');
     expect(parseUrlState(new URLSearchParams('gg=zz')).gridGroup).toBeUndefined();
   });
+  it('gg=z round-trips as the WECC region grouping; gg=y opens it and is written back as gg=z', () => {
+    const dv = defaultView();
+    for (const code of ['z', 'y']) {
+      const { gridGroup } = parseUrlState(new URLSearchParams(`gg=${code}`));
+      expect(gridGroup, code).toBe('zone');
+      expect(formatUrlState({ ...dv, gridGroup: gridGroup! }), code).toContain('gg=z');
+    }
+  });
 });
 
 describe('Grid Operations numbers link', () => {
@@ -638,6 +646,16 @@ describe('parseUrlState – invalid values are dropped', () => {
     expect(data.ogfColorBy).toBeUndefined();
     expect(data.westtecColorBy).toBeUndefined();
     expect(data.layerVisibility).toEqual({});
+  });
+
+  // Catches an old shared link failing to open once a layer it names is gone from the registry.
+  it('opens a link naming layers the registry does not hold, without them', () => {
+    const condition = { field: 'fire_id', op: '=', value: 'x' };
+    const vx = 'j' + btoa(JSON.stringify({ v: 1, w: { 'no-such-layer': [condition] } })).replace(/=+$/, '');
+    const data = parse(`l=NOPE1.WFH.NOPE2&vx=${vx}`);
+    expect(data.layerVisibility).toEqual({ 'fire-history-lines': true });
+    expect(data.where).toEqual({});
+    expect(data.dropped).toEqual([expect.stringMatching(/^vx\.w\.no-such-layer: /)]);
   });
 
   it('keeps a gen mode only when that layer offers it', () => {

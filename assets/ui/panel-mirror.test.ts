@@ -41,7 +41,8 @@ import { wireLangChanged, wireRegionSelect } from './ui.js';
 import { renderPanel, syncPanel, commitArea, commitSelection, commitWhere, conditionLabel, whereLabel } from './panel-mirror.js';
 import { mwToPos } from '../filters.js';
 import { loadDictionary, setLocale } from '../../src/i18n/index.js';
-import { wireGenModeToggle, wireRouteConcernSelect, wireGridOpsSelects, wireLayerFilterPanels } from './ui-filters.js';
+import { wireGenModeToggle, wireLayerFilterPanels } from './ui-filters.js';
+import { wireLayerControls } from './layer-controls.js';
 import { parseUrlState } from '../url-state-codec.js';
 import { CONCERNS, CONCERN_GROUPS } from '../../src/colors/route-constraints.js';
 import { areaFlag } from '../../src/registry/area-filter.js';
@@ -90,8 +91,7 @@ const GEN = 'eia-generators';
 
 wireLangChanged();
 wireGenModeToggle();
-wireRouteConcernSelect();
-wireGridOpsSelects();
+wireLayerControls();
 
 let urlWrites = 0;
 on('url:write', () => { urlWrites++; });
@@ -203,6 +203,9 @@ function expectPanelMatchesState(where = '') {
   const regions = [...document.querySelectorAll<HTMLElement>('.region-menu-item--active')].map(i => i.dataset.region);
   expect(regions, `${where} region`).toEqual([state.regionScope]);
 }
+
+// Tests here repaint and check every panel control, some several times: seconds of work on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe('panel mirror', () => {
   it('the route-concern select follows a pick, Reset and an Undo replay', () => {
@@ -478,6 +481,8 @@ describe('panel mirror', () => {
     expect(conditionLabel({ field: 'nominal_kv', op: '>=', value: 230 })).toBe('Nominal (kV) ≥ 230');
     expect(conditionLabel({ field: 'fuel', op: 'in', value: ['SUN', 'WND'] })).toBe('Fuel: SUN, WND');
     expect(conditionLabel({ field: 'fuel', op: 'not_in', value: ['SUN'] })).toBe('Fuel ≠ SUN');
+    expect(conditionLabel({ field: 'small', op: '!=', value: true })).toBe('not small');   // the chip of hidden small fires
+    expect(conditionLabel({ field: 'nominal_kv', op: '!=', value: 1 })).toBe('Nominal (kV) ≠ 1');
     expect(conditionLabel({ field: 'states', op: 'contains_any', value: ['TX', 'NM', 'OK', 'LA', 'AR'] })).toBe('States: TX, NM, OK +2 more');
     expect(whereLabel([{ field: 'a', op: '=', value: 1 }, { field: 'b', op: '=', value: 2 }])).toBe('2 filters');
     expect(whereLabel([{ field: 'a', op: '>', value: 1 }, { field: 'a', op: '<', value: 9 }])).toBe('A > 1 · A < 9');

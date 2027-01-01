@@ -8,7 +8,8 @@
 // resetHistory re-baselines, a commit after an undo clears redo, an undone `where` change
 // fetches nothing, opens no dialog and writes the URL once, the stack caps at
 // 50, a write that changes no view param (a language change) is no entry, and
-// commits made through asOwnStep stay apart however quickly they come.
+// commits made through asOwnStep stay apart however quickly they come;
+// a return by the freshness gate of a live feed is a step too, its switch-off is none.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { LayerSpecification } from 'maplibre-gl';
 
@@ -34,11 +35,13 @@ import { addAllLayers } from './layers/add-all-layers.js';
 import { setWhere, setArea, setSelection, effectiveFilter } from './filters.js';
 import { setLayerVisibility } from './visibility.js';
 import { seedView, currentView, applyView } from './view-state.js';
-import { emit } from './state-bus.js';
+import { emit, on } from './state-bus.js';
 import { formatUrlState } from './url-state-codec.js';
 import './url-state.js';
 import { undo, redo, canUndo, canRedo, resetHistory, asOwnStep } from './undo.js';
-import { wireMwFilter, wireSmokeOpacity, wireYearFilter, wireRouteConcernSelect } from './ui/ui-filters.js';
+import { freshnessGate, type GateConfig, type HeldPull } from './live/freshness-gate.js';
+import { wireMwFilter, wireSmokeOpacity, wireYearFilter } from './ui/ui-filters.js';
+import { wireLayerControls } from './ui/layer-controls.js';
 
 type Spec = LayerSpecification & { paint?: Record<string, unknown>; layout?: Record<string, unknown>; filter?: unknown };
 
@@ -111,7 +114,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 wireYearFilter();   // delegated on document: wire once
-wireRouteConcernSelect();
+wireLayerControls();
 
 // A real drag: `input` events slower than REPLACE_MS apart, then one `change`.
 function drag(el: HTMLInputElement, values: number[]) {
@@ -389,5 +392,197 @@ describe('asOwnStep', () => {
     for (const o of [0.3, 0.4, 0.5]) asOwnStep(() => quick(o));
     expect(undoSteps()).toBe(3);
     expect(snap()).toBe(baseline);
+  });
+});
+
+describe('switches the freshness gate makes', () => {
+  const HOUR = 60 * 60_000;
+  const FIRES = 'wildfire-live', SMOKE = 'wildfire-smoke', INCIDENTS = 'wildfire-incidents';
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const shown = () => [FIRES, SMOKE, INCIDENTS].filter(id => state.layerVisibility[id]);
+  let pull: HeldPull | undefined;
+  let made = 0;   // gates of earlier tests go on listening: only the latest holds a pull
+
+  function feed(extra: Partial<GateConfig>, ...on: string[]) {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    for (const id of on) setLayerVisibility(id, true);
+    vi.advanceTimersByTime(500);
+    const mine = ++made;
+    return freshnessGate({
+      layerIds: [FIRES, SMOKE, INCIDENTS], maxAgeMs: HOUR,
+      dialogId: 'no-dlg', ageElId: 'no-age', reenableId: 'no-yes', dismissId: 'no-no',
+      held: () => (mine === made ? pull : undefined), ...extra,
+    });
+  }
+  afterEach(() => { pull = undefined; vi.unstubAllGlobals(); });
+
+  // Catches one Undo taking back the reader's own switch together with the layers that returned.
+  it('a return right after the reader switched a layer is a step of its own', () => {
+    const gate = feed({}, FIRES, INCIDENTS);
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    expect(shown()).toEqual([]);
+    vi.advanceTimersByTime(500);
+    setLayerVisibility(SMOKE, true);
+    vi.advanceTimersByTime(200);
+    pull = { utc: ago(0) };
+    gate.landed();
+    expect(shown()).toEqual([FIRES, SMOKE, INCIDENTS]);
+    undo();
+    expect(shown()).toEqual([SMOKE]);
+  });
+
+  // The held pull stays old: the feed answers each question after `ms` with the same file.
+  function oldFeed(ms: number) {
+    const gate = feed({ ask: () => { setTimeout(() => gate.settled(), ms); } });
+    pull = { utc: ago(2 * HOUR) };
+  }
+
+  // Catches Undo switching the layer on, the gate adding its switch-off as a new step, and so on without end.
+  it.each([100, 3000])('Undo gets past a switch-on over old data, answered after %i ms', async (ms) => {
+    oldFeed(ms);
+    commit(0.3);
+    setLayerVisibility(FIRES, true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(shown()).toEqual([]);
+    undo();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state.smokeOpacity).toBe(1);
+    expect(canUndo()).toBe(false);
+  });
+
+  // Catches a switch-off that adds a step, or that drops the steps the reader can redo.
+  it('a switch-off is no step: Undo and Redo walk the changes the reader made', async () => {
+    oldFeed(3000);
+    setLayerVisibility(FIRES, true);
+    setLayerVisibility(INCIDENTS, true);
+    vi.advanceTimersByTime(500);
+    commit(0.3);
+    commit(0.4);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(shown()).toEqual([]);
+    undo();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([state.smokeOpacity, shown()]).toEqual([0.3, []]);
+    redo();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([state.smokeOpacity, shown()]).toEqual([0.4, []]);
+    expect(canRedo()).toBe(false);
+  });
+
+  // Catches a value the reader has not let go of entering the history, and the one before it leaving.
+  it('a switch-off during a slider drag keeps the value before the drag', () => {
+    const gate = feed({}, FIRES);
+    state.smokeOpacity = 0.6;   // dragged, not committed
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    vi.advanceTimersByTime(500);
+    commit(0.3);
+    undo();
+    expect([state.smokeOpacity, shown()]).toEqual([1, []]);
+  });
+
+  // Catches the value under the reader's thumb entering the history with the layers that return.
+  it('a return during a slider drag leaves the drag a step of its own', () => {
+    const gate = feed({}, FIRES);
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    state.smokeOpacity = 0.6;   // dragged, not committed
+    pull = { utc: ago(0) };
+    gate.landed();
+    vi.advanceTimersByTime(500);
+    commit(0.6);
+    undo();
+    expect([state.smokeOpacity, shown()]).toEqual([1, [FIRES]]);
+  });
+
+  // Catches the menu going on offering an Undo that the switch-off took away.
+  it('a switch-off that drops the only step announces it', () => {
+    const gate = feed({}, FIRES);
+    let offered = canUndo();
+    expect(offered).toBe(true);
+    on('undo:changed', () => { offered = canUndo(); });
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    expect(offered).toBe(false);
+  });
+
+  // Catches a Redo that is offered and changes nothing.
+  it('a switch-off that leaves the view of the next Redo takes that Redo away', async () => {
+    oldFeed(3000);
+    setLayerVisibility(FIRES, true);
+    vi.advanceTimersByTime(500);
+    setLayerVisibility(FIRES, false);
+    vi.advanceTimersByTime(500);
+    undo();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(shown()).toEqual([]);
+    expect(canRedo()).toBe(false);
+  });
+
+  // Catches later changes of the reader going unrecorded after a switch that failed.
+  it('a switch that throws leaves the history recording', () => {
+    const gate = feed({}, FIRES);
+    const map = state.map!;
+    state.map = new Proxy(map, { get: (m, k) => (k === 'setLayoutProperty' ? () => { throw new Error('gone'); } : m[k as keyof typeof m]) });
+    pull = { utc: ago(2 * HOUR) };
+    expect(() => gate.landed()).toThrow('gone');
+    state.map = map;
+    commit(0.3);
+    commit(0.4);
+    undo();
+    expect(state.smokeOpacity).toBe(0.3);
+  });
+
+  // Catches a URL write per layer, each a view the reader never saw.
+  it('two layers switch with one URL write', () => {
+    const gate = feed({}, FIRES, INCIDENTS);
+    let writes = 0;
+    on('url:write', () => { writes++; });
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    expect([shown(), writes]).toEqual([[], 1]);
+    pull = { utc: ago(0) };
+    gate.landed();
+    expect([shown(), writes]).toEqual([[FIRES, INCIDENTS], 2]);
+  });
+
+  // Catches the switch-off of several layers eating a step that differs by one of them.
+  it('a switch-off of two layers keeps the step before', () => {
+    const gate = feed({}, FIRES);
+    setLayerVisibility(INCIDENTS, true);
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    expect(shown()).toEqual([]);
+    undo();
+    expect(shown()).toEqual([FIRES]);
+  });
+
+  // Catches the reader's next change joining the return, so one Undo takes back both.
+  it('a change right after a return is a step of its own', () => {
+    const gate = feed({}, FIRES);
+    pull = { utc: ago(2 * HOUR) };
+    gate.landed();
+    pull = { utc: ago(0) };
+    gate.landed();
+    vi.advanceTimersByTime(200);
+    state.smokeOpacity = 0.3;
+    emit('url:write');
+    undo();
+    expect([state.smokeOpacity, shown()]).toEqual([1, [FIRES]]);
+  });
+
+  // Catches the gate's look at a fresh feed cutting the reader's burst of changes in two.
+  it('a fresh pull with nothing to return leaves a burst one step', () => {
+    const gate = feed({}, FIRES);
+    const before = snap();
+    pull = { utc: ago(0) };
+    state.smokeOpacity = 0.3;
+    emit('url:write');
+    gate.landed();
+    state.smokeOpacity = 0.4;
+    emit('url:write');
+    undo();
+    expect(snap()).toBe(before);
   });
 });

@@ -1,6 +1,7 @@
-// ─── Panel mirror — the one writer of panel control values ───────────────────
+// ─── Panel mirror — paints panel control values from state ───────────────────
 // The layer-row templates (ui-layer-rows.ts) and index.html render structure;
-// this module writes every control value that comes from `state`, so a view
+// this module writes every control value that comes from `state` (a row's
+// view-setting inputs through layer-controls.ts, which a pick also uses), so a view
 // applied in code (Reset, a story, Undo, a view file) and a re-render
 // (language, region) leave the panel showing what the map shows.
 //   renderPanel()       rebuild the layer rows (ui-layer-rows.ts panelRows() over
@@ -29,8 +30,9 @@
 //   updateYearSliderUI() / updateYearPlayBtn() / updateMwSliderUI() /
 //   updateSmokeOpacityUI()  one control on its own, for ui-filters.ts's input
 //                       handlers and playback. updateMwSliderUI() paints the
-//                       range and inputs from the slider positions, so a drag
-//                       never snaps through the MW rounding.
+//                       range from the slider positions, so a drag never snaps,
+//                       and the boxes from state.mwFilter, so a typed or linked
+//                       value shows as it is.
 // Subscriptions: 'layer:visibility' (visibility.ts's setLayerVisibility)
 // repaints that layer's row, so the app must import this module (ui.ts does);
 // 'view:applied' repaints every value, and rebuilds the rows first only when
@@ -43,15 +45,15 @@
 // updateDomTranslations() and then renderPanel(), since the region label is
 // copied from the freshly translated menu item.
 // Deps: state.js, registry/index.js (LAYERS, layerById), visibility.js
-//       (heatRampShown, modeOf), filters.js (mwToPos, mwPosToMw, setArea, setSelection,
-//       setWhere), ui-layer-rows.js (panelRows, hasPanelRow), state-bus.js, src/i18n/index.js
+//       (heatRampShown, modeOf), filters.js (mwToPos, setArea, setSelection,
+//       setWhere), src/colors/ramps.js (MW_SLIDER_MAX), ui-layer-rows.js (panelRows, hasPanelRow), layer-controls.js (syncLayerControls), state-bus.js, src/i18n/index.js
 //       (t, getLocale), src/registry/area-filter.js (areaFlag),
 //       src/registry/view-validate.js (selectionSize), ../area-labels.ts
 //       (chip names; loads the lazy label table when an area is set).
 // Imported by: ui.ts (init, language and region changes), ui-area.ts and
 //              dev-console.ts (commitArea), ui-selection.ts, ui-table.ts and
 //              dev-console.ts (commitSelection), ui-filters.ts
-//              (syncPanel after a mode or colour-by click; the one-control helpers;
+//              (syncPanel after a mode click; the one-control helpers;
 //              commitWhere for the row chip's ×), map-api.ts (commitWhere).
 
 import { state } from '../state.js';
@@ -59,11 +61,12 @@ import { LAYERS, layerById } from '../../src/registry/index.js';
 import type { LayerDef, Selection } from '../../src/types.js';
 import type { Condition } from '../../src/registry/condition-compile.js';
 import { heatRampShown, modeOf } from '../visibility.js';
-import { mwToPos, mwPosToMw, setArea, setSelection, setWhere } from '../filters.js';
+import { mwToPos, setArea, setSelection, setWhere } from '../filters.js';
+import { MW_SLIDER_MAX } from '../../src/colors/ramps.js';
 import { selectionSize } from '../../src/registry/view-validate.js';
 import { panelRows, hasPanelRow } from './ui-layer-rows.js';
+import { syncLayerControls } from './layer-controls.js';
 import { emit, on } from '../state-bus.js';
-import { numbersShown } from '../grid-ops/ba-graph.js';
 import { humanise } from '../utils/field-label.js';
 import { t, getLocale } from '../../src/i18n/index.js';
 import { areaFlag, type AreaFilter } from '../../src/registry/area-filter.js';
@@ -132,10 +135,6 @@ export function syncPanel(layerId?: string) {
   syncRegionSelect();
 }
 
-function setActive(sel: string, isActive: (b: HTMLElement) => boolean) {
-  document.querySelectorAll<HTMLElement>(sel).forEach(b => b.classList.toggle("gen-mode-btn--active", isActive(b)));
-}
-
 function syncRow(entry: LayerDef) {
   const id = entry.id;
   const on = !!state.layerVisibility[id];
@@ -165,23 +164,10 @@ function syncRow(entry: LayerDef) {
     const mode = modeOf(entry);
     const ramp = document.getElementById(`${id}-heat-ramp`);
     if (ramp) ramp.hidden = !heatRampShown(entry, on, mode);
-    setActive(`.gen-mode-btn[data-gen-mode-layer="${id}"]`, b => b.dataset.genMode === mode);
+    document.querySelectorAll<HTMLElement>(`.gen-mode-btn[data-gen-mode-layer="${id}"]`)
+      .forEach(b => b.classList.toggle("gen-mode-btn--active", b.dataset.genMode === mode));
   }
-  if (entry.ogfStatusLayer) setActive("[data-ogf-colorby]", b => b.dataset.ogfColorby === state.ogfColorBy);
-  if (entry.westtecColorLayer) setActive("[data-westtec-colorby]", b => b.dataset.westtecColorby === state.westtecColorBy);
-  const select = (sel: string, value: string) => {
-    const el = document.querySelector<HTMLSelectElement>(sel);
-    if (el) el.value = value;
-  };
-  if (entry.weatherVarLayer) select("select[data-weather-var-select]", state.weatherVar);
-  if (entry.nriHazardLayer) select("select[data-nri-hazard-select]", state.nriHazard);
-  if (entry.gridOpsLayer) {
-    select("select[data-grid-group-select]", state.gridGroup);
-    select("select[data-grid-glyph-select]", state.gridGlyph);
-    const gn = document.querySelector<HTMLInputElement>("input[data-grid-numbers-toggle]");
-    if (gn) gn.checked = numbersShown(state.gridNumbers, state.gridGroup);
-  }
-  if (entry.routeConcernLayer) select("select[data-route-concern-select]", state.routeConcern);
+  syncLayerControls(entry);
   if (entry.filterBuckets) {
     document.querySelectorAll<HTMLInputElement>(`input[data-filter-layer="${id}"][data-bucket-id]`)
       .forEach(c => { c.checked = !!state.layerFilters[id]?.has(c.dataset.bucketId!); });
@@ -229,6 +215,7 @@ const OP_SIGN: Record<string, string> = { '=': '=', '!=': '≠', '<': '<', '<=':
 export function conditionLabel(c: Condition): string {
   const name = humanise(c.field);
   if (c.op === 'has') return name;
+  if (c.op === '!=' && c.value === true) return t('layer.whereNot', { name: name.toLowerCase() });
   const vals = (Array.isArray(c.value) ? c.value : [c.value]).map(String);
   const list = vals.length > 3 ? `${vals.slice(0, 3).join(', ')} ${t('table.more', { n: vals.length - 3 })}` : vals.join(', ');
   return OP_SIGN[c.op] ? `${name} ${OP_SIGN[c.op]} ${list}` : `${name}: ${list}`;
@@ -399,8 +386,8 @@ export function updateMwSliderUI() {
     rangeEl.style.width = (rightPct - leftPct) + "%";
   }
 
-  if (minInput && document.activeElement !== minInput) minInput.value = String(mwPosToMw(minPos));
-  if (maxInput && document.activeElement !== maxInput) maxInput.value = maxPos >= SMAX ? "" : String(mwPosToMw(maxPos));
+  if (minInput && document.activeElement !== minInput) minInput.value = String(state.mwFilter.min);
+  if (maxInput && document.activeElement !== maxInput) maxInput.value = state.mwFilter.max >= MW_SLIDER_MAX ? "" : String(state.mwFilter.max);
 
   minEl.style.zIndex = (minPos >= maxPos - MW_POS_GAP) ? "2" : "1";
   maxEl.style.zIndex = (minPos >= maxPos - MW_POS_GAP) ? "1" : "2";
