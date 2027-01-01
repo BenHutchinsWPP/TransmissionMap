@@ -102,7 +102,7 @@ async function decodeUV(suffix: string, version: string):
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.src = `${weatherLiveUrl(`wind_uv${suffix}.png`)}?_=${encodeURIComponent(version)}`;
-  await img.decode();
+  await img.decode().catch(() => img.decode()); // twice, as paintImage() does in weather-live.ts
 
   const off = document.createElement('canvas');
   off.width = img.naturalWidth;
@@ -114,25 +114,17 @@ async function decodeUV(suffix: string, version: string):
   return { data: imageData.data, width: off.width, height: off.height };
 }
 
-// Fetches meta.json + wind_uv.png. Returns false (logs, doesn't throw) on any
-// failure so a missing/broken feed just skips particles — the wash still
-// shows wind.
-async function loadField(suffix: string, version: string): Promise<boolean> {
+// Fetches meta.json + wind_uv.png; null when either is missing, so a broken
+// feed just skips particles — the wash still shows wind. Like decodeUV, it
+// leaves the module state to the caller.
+async function loadField(suffix: string, version: string) {
   const resp = await fetch(weatherLiveUrl('meta.json'), { cache: 'no-cache' });
-  if (!resp.ok) return false;
+  if (!resp.ok) return null;
   const meta = await resp.json() as WindMeta;
   const wind = meta.vars?.wind;
-  if (!wind) return false;
-  bbox = wind.bbox;
-  uvMin = wind.uv_min;
-  uvMax = wind.uv_max;
-
+  if (!wind) return null;
   const uv = await decodeUV(suffix, version);
-  if (!uv) return false;
-  uvData = uv.data;
-  uvWidth = uv.width;
-  uvHeight = uv.height;
-  return true;
+  return uv && { wind, uv };
 }
 
 // Hot-swaps the u/v field to another forecast step WITHOUT restarting the
@@ -141,18 +133,22 @@ async function loadField(suffix: string, version: string): Promise<boolean> {
 // start/stop wipes every trail each step. bbox/uv_min/uv_max are per-bake
 // constants shared by all steps, so no meta.json refetch. Falls back to a
 // full start if the animation isn't running (e.g. the initial load failed).
-export async function updateWindField(suffix = '', version = ''): Promise<void> {
+// A field that fails to load stops the animation. Resolves false only when
+// this load failed and no newer start, stop or swap replaced it.
+export async function updateWindField(suffix = '', version = ''): Promise<boolean> {
   if (!running) return startWindParticles(suffix, version);
   const seq = ++loadSeq;
   const uv = await decodeUV(suffix, version).catch((err: unknown) => {
     console.warn('[TransmissionMap] wind field step load failed', err);
     return null;
   });
-  // Superseded by a newer load/stop, or failed — keep the current field.
-  if (!uv || seq !== loadSeq || !running) return;
+  // Superseded by a newer load/stop: leave the animation to that one.
+  if (seq !== loadSeq || !running) return true;
+  if (!uv) { stopWindParticles(); return false; }
   uvData = uv.data;
   uvWidth = uv.width;
   uvHeight = uv.height;
+  return true;
 }
 
 // Bilinear-samples decoded (u, v) in m/s at a lon/lat; null outside the bbox
@@ -314,21 +310,28 @@ function frame(now: number) {
 
 // Starts (or restarts, if already running) the particle animation for the
 // given forecast-step suffix ("" = the base "now" step; "_12h" etc — see
-// meta.json `steps`). No-op if the map isn't ready or the wind field can't
-// be loaded — the color wash alone still conveys wind.
-export async function startWindParticles(suffix = '', version = ''): Promise<void> {
+// meta.json `steps`). No particles if the map isn't ready or the wind field
+// can't be loaded. Resolves false only when this load failed and no newer
+// start or stop replaced it.
+export async function startWindParticles(suffix = '', version = ''): Promise<boolean> {
   stopWindParticles();
-  if (!state.map) return;
+  if (!state.map) return true;
   const seq = ++loadSeq;
 
-  const ok = await loadField(suffix, version).catch((err: unknown) => {
+  const field = await loadField(suffix, version).catch((err: unknown) => {
     console.warn('[TransmissionMap] wind particle field failed to load', err);
-    return false;
+    return null;
   });
-  if (!ok || !bbox) return;
   // A stop() or newer start may have superseded this while loadField() was
   // in flight.
-  if (!state.map || seq !== loadSeq) return;
+  if (!state.map || seq !== loadSeq) return true;
+  if (!field) return false;
+  bbox = field.wind.bbox;
+  uvMin = field.wind.uv_min;
+  uvMax = field.wind.uv_max;
+  uvData = field.uv.data;
+  uvWidth = field.uv.width;
+  uvHeight = field.uv.height;
 
   canvas = document.createElement('canvas');
   canvas.className = 'wind-particle-canvas';
@@ -348,6 +351,7 @@ export async function startWindParticles(suffix = '', version = ''): Promise<voi
 
   running = true;
   rafId = requestAnimationFrame(frame);
+  return true;
 }
 
 /** Fades the particle canvas (now and on any later start) to `o` ∈ [0,1]. */

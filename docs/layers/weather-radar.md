@@ -64,4 +64,9 @@ baked color ramp by the IEM tile server (no client-side ramp, no hover readout).
   when the frame changes, so every tile renders the same scan. The same frame
   change cache-busts the two GeoMet sources (an ignored `_=` param), refreshing
   Canada on the same cadence.
+- **Scan age**: the radar legend's chip (`#radarAge`) shows the age of the US scan on
+  the map, read from the frame name, with the scan's local time as its tooltip: green to
+  20 min, amber to 60 min, then red. It reads "Radar Intensity down" when the index gives
+  no answer and no scan is known yet. The first failure of a run is in the diagnostics
+  log. Canada's service gives no scan time, so the chip does not describe it.
 - Precip-type overlays and animation are tracked as future work — see roadmap notes.

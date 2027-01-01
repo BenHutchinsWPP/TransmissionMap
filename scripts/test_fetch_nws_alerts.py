@@ -1,10 +1,23 @@
 """Smoke tests for fetch_nws_alerts.py's pure parsing/curation logic:
 UGC->FIPS derivation, zone-URL parsing, coordinate rounding, and curate()'s
 polygon/zone-join split. Guards the malformed-SAME-code regression (a 5-char
-SAME code must never leak into a joined FIPS list).
+SAME code must never leak into a joined FIPS list). Also runs main() against
+canned replies: one without a `features` list, or an empty US list, counts as a
+failed fetch.
+fixtures/wildfire/nws-fire-alerts.json is a real reply cut to two fire alerts.
 """
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
 import unittest
+import urllib.parse
+from pathlib import Path
+from unittest import mock
 
+import fetch_nws_alerts
 from fetch_nws_alerts import (
     _county_ugc_to_fips,
     _parse_zone_url,
@@ -163,6 +176,129 @@ class TestCurate(unittest.TestCase):
         self.assertEqual(kept, [])
         self.assertEqual(zone_alerts, [])
         self.assertEqual(stats["dropped"], 1)
+
+    def test_curate_keeps_sent_time_references_and_event_code(self):
+        path = Path(__file__).parent / "fixtures" / "wildfire" / "nws-fire-alerts.json"
+        watch, warning = json.loads(path.read_text(encoding="utf-8"))["features"]
+        warning["geometry"] = {"type": "Point", "coordinates": [-98, 28]}
+        kept, zone_alerts, *_ = curate([watch, warning], "2026-07-16T12:00:00Z")
+        picked = [{k: p[k] for k in ("sent", "references", "eventCode")}
+                  for p in (zone_alerts[0], kept[0]["properties"])]
+        self.assertEqual(picked, [
+            {
+                "sent": "2026-12-22T12:48:00-06:00",
+                "references": ["urn:oid:2.49.0.1.840.0.6ef5aabc96c31790e61041a77783629859a4e0a0.001.1"],
+                "eventCode": "FWA",
+            },
+            {"sent": "2026-12-22T12:48:00-06:00", "references": [], "eventCode": "FWW"},
+        ])
+
+    def test_curate_without_references_or_event_code(self):
+        alert = _alert("Heat Advisory", same=["048201"])
+        for references in (None, [{"sender": "NWS"}]):
+            with self.subTest(references):
+                alert["properties"].update(references=references, eventCode={"SAME": ["NWS"]})
+                entry = curate([alert], "2026-07-16T12:00:00Z")[1][0]
+                self.assertEqual((entry["sent"], entry["references"], entry["eventCode"]), (None, [], None))
+
+
+NO_LIST = {"title": "Unexpected Problem", "status": 200}
+US_ALERT = _alert(
+    "Tornado Warning",
+    geometry={"type": "Point", "coordinates": [-97.1, 32.6]},
+    alert_id="us-1",
+)
+PREVIOUS = {
+    "type": "FeatureCollection",
+    "generated_utc": "2026-07-16T11:00:00Z",
+    "features": [{
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [-75.0, 45.0]},
+        "properties": {"id": "ca-1", "country": "CA", "generated_utc": "2026-07-16T11:00:00Z"},
+    }],
+}
+
+
+class TestMainReplies(unittest.TestCase):
+    """main() against canned replies, over a known previous output."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = os.path.join(tmp.name, "nws_alerts.geojson")
+        with open(self.out, "w") as f:
+            json.dump(PREVIOUS, f)
+        with open(self.out, "rb") as f:
+            self.before = f.read()
+
+    def run_main(self, us, ca):
+        """`us` maps a URL to its reply; `ca` is the reply to every Canadian request."""
+        def reply(req, timeout=None):
+            host = urllib.parse.urlparse(req.full_url).hostname
+            body = us[req.full_url] if host == "api.weather.gov" else ca
+            return io.BytesIO(json.dumps(body).encode())
+
+        with (
+            mock.patch("urllib.request.urlopen", reply),
+            mock.patch("time.sleep"),
+            mock.patch.object(sys, "argv", ["fetch_nws_alerts.py", "-o", self.out]),
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            fetch_nws_alerts.main()
+
+    def assert_fails_and_keeps_file(self, us):
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main(us, {"features": []})
+        self.assertEqual(ctx.exception.code, 1)
+        with open(self.out, "rb") as f:
+            self.assertEqual(f.read(), self.before)
+
+    def written(self):
+        with open(self.out) as f:
+            return json.load(f)
+
+    def test_us_reply_without_a_list_fails_and_keeps_the_file(self):
+        self.assert_fails_and_keeps_file({fetch_nws_alerts.NWS_ALERTS_URL: NO_LIST})
+
+    def test_us_second_page_without_a_list_fails_and_keeps_the_file(self):
+        page2 = "https://api.weather.gov/alerts/active?cursor=2"
+        self.assert_fails_and_keeps_file({
+            fetch_nws_alerts.NWS_ALERTS_URL: {"features": [US_ALERT], "pagination": {"next": page2}},
+            page2: NO_LIST,
+        })
+
+    def test_empty_us_list_fails_and_keeps_the_file(self):
+        self.assert_fails_and_keeps_file({fetch_nws_alerts.NWS_ALERTS_URL: {"features": []}})
+
+    def test_us_list_without_a_curated_event_is_a_good_reply(self):
+        advisory = _alert("Small Craft Advisory", alert_id="us-2")
+        self.run_main({fetch_nws_alerts.NWS_ALERTS_URL: {"features": [advisory]}}, {"features": []})
+        out = self.written()
+        self.assertEqual((out["features"], out["stats"]["fetched"]), ([], 1))
+        self.assertGreater(out["generated_utc"], PREVIOUS["generated_utc"])
+
+    def test_canadian_reply_without_a_list_carries_the_previous_alerts(self):
+        self.run_main({fetch_nws_alerts.NWS_ALERTS_URL: {"features": [US_ALERT]}}, NO_LIST)
+        out = self.written()
+        self.assertEqual(out["feed_status"], {"eccc": "failed"})
+        self.assertEqual([f["properties"]["id"] for f in out["features"]], ["us-1", "ca-1"])
+
+    def test_carried_canadian_alerts_take_this_runs_pull_time(self):
+        """The page reads the feed's age from the first feature, here a carried alert: no US alert has a polygon."""
+        zone_only = _alert("Heat Advisory", same=["048201"], alert_id="us-3")
+        self.run_main({fetch_nws_alerts.NWS_ALERTS_URL: {"features": [zone_only]}}, NO_LIST)
+        out = self.written()
+        self.assertEqual(len(out["zone_alerts"]), 1)
+        self.assertGreater(out["generated_utc"], PREVIOUS["generated_utc"])
+        self.assertEqual([(f["properties"]["id"], f["properties"]["generated_utc"]) for f in out["features"]],
+                         [("ca-1", out["generated_utc"])])
+
+    def test_empty_canadian_list_is_a_good_reply(self):
+        self.run_main({fetch_nws_alerts.NWS_ALERTS_URL: {"features": [US_ALERT]}}, {"features": []})
+        out = self.written()
+        self.assertEqual(out["feed_status"], {"eccc": "ok"})
+        self.assertEqual([f["properties"]["id"] for f in out["features"]], ["us-1"])
 
 
 if __name__ == "__main__":

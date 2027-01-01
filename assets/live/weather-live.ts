@@ -12,6 +12,9 @@
 //       4–10.5 h old (cycles publish ~3.5–4.5 h after cycle time), so run age
 //       says nothing about pipeline health; only pull age tells us the feed
 //       died.
+// Failed loads: a picture that fails to load shows as no picture, and a wind
+//       field that fails as no particles. The chip names the variable as down
+//       (amber), and the 60 s timer tries the load again.
 // Why not initLiveStaleness(): that factory setData()s a GeoJSONSource. This is a
 //       raster. Wired by hand instead, like odin-outages.ts — the shared poll loop
 //       (live-poll.ts: interval + return-to-page), own chip — but with only a
@@ -23,7 +26,7 @@
 // Deps: i18n (t, for the play button label and the age chip), state-bus (on 'layer:visibility' and 'style:weather'), state (map, layerVisibility, weatherVar),
 //       constants (weatherLiveUrl, WEATHER_WASH_OPACITY), style-overrides (effectiveOverride), raster-probes
 //       (setWeatherLutStep, ensureRasterLut, updateRasterArrow), registry/conditions (WEATHER_VARIABLES, for the
-//       feed-down label), live-staleness (fmtAgeShort, for the age chip),
+//       feed-down label), feed-age (pullAgeMs, chipLevel and fmtAgeShort, for the age chip),
 //       diag-log.ts (recordDiagEvent — records refetch failures for the
 //       diagnostics panel), live-poll.ts (pollWhileVisible).
 //       Dynamically import()s weather-particles.ts (the
@@ -32,7 +35,7 @@
 //       Passes the view's opacity override on to it (setParticleOpacity), so
 //       the particles fade with the wash.
 // Wired from ui/ui.ts init() via initWeatherLive(); setWeatherVar() is called
-// from ui-filters.ts when the dropdown in the layer row changes.
+// from ui/layer-controls.ts when the dropdown in the layer row changes.
 // The wash opacity folds in the view's opacity override
 // (state.styleOverrides["weather-live"]); style-overrides.ts emits
 // 'style:weather' when it changes (it never calls this module), and
@@ -45,7 +48,7 @@ import type { ImageSource } from 'maplibre-gl';
 import { state } from '../state.js';
 import { weatherLiveUrl, WEATHER_WASH_OPACITY } from '../constants.js';
 import { ensureRasterLut, setWeatherLutStep, updateRasterArrow } from '../raster-probes.js';
-import { fmtAgeShort } from './live-staleness.js';
+import { chipLevel, fmtAgeShort, pullAgeMs } from './feed-age.js';
 import { WEATHER_VARIABLES } from '../../src/registry/conditions.js';
 import { recordDiagEvent } from '../diag-log.js';
 import { pollWhileVisible } from './live-poll.js';
@@ -74,6 +77,18 @@ function fileVar(): string {
   return v?.file ?? state.weatherVar;
 }
 
+// True when the last bake failed for a variable the view shows: its picture,
+// or the wind its particles follow.
+function shownVarDown(): boolean {
+  return feedStatus?.[fileVar()] === "failed"
+    || (PARTICLE_VARS.has(state.weatherVar) && feedStatus?.wind === "failed");
+}
+
+// The step the map shows. A failed variable has no step files from this bake,
+// and older ones may still be served, so its view stays on the base step;
+// stepIdx keeps the bar's own position for the other variables.
+const shownIdx = () => shownVarDown() ? baseIdx : stepIdx;
+
 // True for a variable that shows particles/hover cursor but no color wash
 // (Windstream) — see BLANK_PIXEL above.
 function noWash(): boolean {
@@ -89,11 +104,14 @@ let particlesModule: typeof import('./weather-particles.js') | undefined;
 // what keeps playback smooth) while a new bake or variable switch restarts.
 let particleBakeKey: string | undefined;
 let particleSuffix: string | undefined;
+// True while the last wind field asked for has failed to load.
+let windFailed = false;
 
 // Starts/stops/restarts/retargets the particle animation to match current
 // visibility + selected variable + painted field. Safe to call
 // unconditionally after any visibility, variable, or data change — it no-ops
-// when nothing relevant moved.
+// when nothing relevant moved. A field that fails to load clears both keys, so
+// the next call tries it again.
 async function syncWindParticles(): Promise<void> {
   const shouldRun = isVisible() && PARTICLE_VARS.has(state.weatherVar);
   if (!shouldRun) {
@@ -102,10 +120,11 @@ async function syncWindParticles(): Promise<void> {
       particleBakeKey = undefined;
       particleSuffix = undefined;
     }
+    if (windFailed) { windFailed = false; renderWeatherAge(); }
     return;
   }
   const bakeKey = `${generatedUtc}:${state.weatherVar}`;
-  const suffix = steps[stepIdx]?.suffix ?? "";
+  const suffix = steps[shownIdx()]?.suffix ?? "";
   if (bakeKey === particleBakeKey && suffix === particleSuffix) return;
   const sameBake = bakeKey === particleBakeKey;
   particleBakeKey = bakeKey;
@@ -115,8 +134,20 @@ async function syncWindParticles(): Promise<void> {
   particlesModule.setParticleOpacity(styleOpacity());
   // generatedUtc rides along as the cache-busting query so the particle field
   // and the wash always come from the same bake.
-  if (sameBake) await particlesModule.updateWindField(suffix, generatedUtc ?? "");
-  else await particlesModule.startWindParticles(suffix, generatedUtc ?? "");
+  const loaded = sameBake
+    ? await particlesModule.updateWindField(suffix, generatedUtc ?? "")
+    : await particlesModule.startWindParticles(suffix, generatedUtc ?? "");
+  if (particleBakeKey !== bakeKey || particleSuffix !== suffix) return;
+  if (loaded === false) {
+    if (!windFailed) recordDiagEvent('live', `weather-live: wind field failed to load (step "${suffix}")`);
+    windFailed = true;
+    particleBakeKey = undefined;
+    particleSuffix = undefined;
+    renderWeatherAge();
+  } else if (windFailed) {
+    windFailed = false;
+    renderWeatherAge();
+  }
 }
 
 const REGISTRY_ID = "weather-live";
@@ -137,23 +168,27 @@ let generatedUtc: string | undefined;
 
 // Age of the loaded bake and the cutoff it is judged against, for the
 // diagnostics panel (diagnostics.ts). Same generatedUtc and MAX_AGE_MS the
-// stale guard uses, so the two cannot disagree. ageMs is null before the
-// first successful load.
-export function weatherFreshness(): { ageMs: number | null; maxAgeMs: number } {
-  const t = generatedUtc ? Date.parse(generatedUtc) : NaN;
-  return { ageMs: Number.isNaN(t) ? null : Date.now() - t, maxAgeMs: MAX_AGE_MS };
+// stale guard uses, so the two cannot disagree. held: a bake's meta has
+// loaded, which always fills `steps`. ageMs is null before the
+// first successful load and for a time that cannot be read (pullAgeMs).
+export function weatherFreshness(): { held: boolean; ageMs: number | null; maxAgeMs: number } {
+  return { held: steps.length > 0, ageMs: pullAgeMs(generatedUtc), maxAgeMs: MAX_AGE_MS };
 }
+// The bake refreshes every ~3 h, so a healthy feed sits anywhere in 0–3.5 h;
+// only beyond that does the chip go amber.
+const FRESH_MS = 210 * 60_000;
+// The chip's colour level; no bake loaded counts as stale.
+const level = (degraded = false) => chipLevel(pullAgeMs(generatedUtc), FRESH_MS, MAX_AGE_MS, degraded);
 // True once the last successful bake is older than MAX_AGE_MS (or no bake has
 // loaded at all). Drives both the red age chip and the timebar's date label —
 // one predicate so the two can never disagree.
 function isStale(): boolean {
-  const t = generatedUtc ? Date.parse(generatedUtc) : NaN;
-  return Number.isNaN(t) || Date.now() - t > MAX_AGE_MS;
+  return level() === "stale";
 }
 
 let feedStatus: Record<string, string> | undefined;
 let varsMeta: Record<string, WeatherMetaVar> | undefined;
-// `${generated_utc}:${weatherVar}:${stepIdx}` of what's currently painted —
+// `${generated_utc}:${weatherVar}:${shownIdx()}` of what's currently painted —
 // lets a var/step switch force a repaint even when generated_utc hasn't moved.
 let paintedKey: string | undefined;
 let inflight = false;
@@ -213,6 +248,12 @@ let fading = false;   // a crossfade is in flight: it owns both layers' opacity
 
 const pair = () => frontIsB ? { frontId: B_ID, backId: REGISTRY_ID } : { frontId: REGISTRY_ID, backId: B_ID };
 
+// The latest picture address that failed to load, and its variable's file id;
+// both unset once a picture loads.
+let failedUrl: string | undefined;
+let failedVar: string | undefined;
+
+// Crossfades to the picture at `url`, or to a blank one when it fails to load.
 export async function paintImage(url: string, coords?: ImageCorners): Promise<void> {
   const map = state.map;
   if (!map) return;
@@ -225,15 +266,28 @@ export async function paintImage(url: string, coords?: ImageCorners): Promise<vo
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = url;
-  await img.decode().catch(() => { /* fade unwarmed; updateImage still loads it */ });
+  const loadingVar = fileVar();
+  let failed = false;
+  // decode() can reject once for a good picture, so ask twice; a missing or damaged one rejects both.
+  await img.decode().catch(() => img.decode()).catch(() => { failed = true; });
   if (seq !== paintSeq || !state.map) return;
+  if (failed) {
+    paintedKey = undefined; // the next paintCurrent() loads it again
+    if (!failedUrl) recordDiagEvent('live', `weather-live: picture failed to load: ${url}`);
+    failedUrl = url;
+    failedVar = loadingVar;
+  } else {
+    failedUrl = undefined;
+    failedVar = undefined;
+  }
+  renderWeatherAge();
   // A superseded fade stopped mid-frame with `back` still partly visible:
   // settle the pair first, or updateImage() swaps a showing texture (a pop).
   if (fading) {
     fading = false;
     applyWeatherOpacity();
   }
-  back.updateImage({ url, ...(coords ? { coordinates: coords } : {}) });
+  back.updateImage({ url: failed ? BLANK_PIXEL : url, ...(coords ? { coordinates: coords } : {}) });
   frontIsB = !frontIsB;
 
   const start = performance.now();
@@ -356,15 +410,11 @@ async function refetch(): Promise<void> {
 // falls back to refetch() when no meta has loaded yet.
 function paintCurrent(): void {
   if (!steps.length) return;
-  // A variable whose last bake failed has no per-step files (phase 3 skips it
-  // and the orphan cleanup removed the previous run's) — pin it to the base
-  // step, whose files are always left in place.
-  if (feedStatus?.[fileVar()] === "failed") stepIdx = baseIdx;
-
-  const key = `${generatedUtc}:${state.weatherVar}:${stepIdx}`;
+  const idx = shownIdx();
+  const key = `${generatedUtc}:${state.weatherVar}:${idx}`;
   if (key === paintedKey) { renderWeatherAge(); renderTimebar(); void syncWindParticles(); return; }
   paintedKey = key;
-  const suffix = steps[stepIdx].suffix;
+  const suffix = steps[idx].suffix;
 
   const v = varsMeta?.[fileVar()];
   // bbox is [w, s, e, n]; the image source wants NW, NE, SE, SW corners. Reading
@@ -383,7 +433,7 @@ function paintCurrent(): void {
     coords,
   );
   // Warm the next step (wrapping, matching playback order) for smooth stepping.
-  preloadStep((stepIdx + 1) % steps.length);
+  preloadStep((idx + 1) % steps.length);
 
   // Point the hover LUTs at this bake and step; a grid for any other one stops
   // being sampled, and one still in flight is discarded when it lands. The
@@ -401,9 +451,6 @@ function repaint(): void {
   else void refetch();
 }
 
-// Called when the variable dropdown in the layer row changes (ui-filters.ts).
-// Swaps which baked file the image/LUT point at; a no-op if it's already the
-// selected variable.
 // ── Time slider (bottom bar) ──────────────────────────────────
 // #weatherTimebar in index.html: play button + range input over meta.steps +
 // a label with the scrubbed step's local day, time and short timezone, and a
@@ -445,9 +492,9 @@ function trackNow() {
 function renderTimebar() {
   const bar = document.getElementById("weatherTimebar");
   if (!bar) return;
-  // Hidden for a failed variable too — its per-step files don't exist, so
-  // there is nothing to scrub (paintCurrent pins it to the base step).
-  const show = isVisible() && steps.length > 1 && feedStatus?.[fileVar()] !== "failed";
+  // Hidden for a failed variable too: it has no step files from this bake, and
+  // older ones may still be served, so the map shows the base step (shownIdx).
+  const show = isVisible() && steps.length > 1 && !shownVarDown();
   bar.style.display = show ? "" : "none";
   // Lets the legends / layers panel yield the bottom strip to the bar via
   // CSS (see .has-timebar rules in style.css) — a layout shift, not z-order.
@@ -531,6 +578,9 @@ function setWeatherStep(i: number) {
   if (isVisible()) repaint();
 }
 
+// Called when the variable dropdown in the layer row changes (ui/layer-controls.ts).
+// Swaps which baked file the image/LUT point at; a no-op if it's already the
+// selected variable.
 export function setWeatherVar(v: string) {
   if (state.weatherVar === v) return;
   state.weatherVar = v;
@@ -554,11 +604,12 @@ function renderWeatherAge() {
   const pulled = generatedUtc ? Date.parse(generatedUtc) : NaN;
   const run = runUtc ? Date.parse(runUtc) : NaN;
   const then = Number.isNaN(run) ? pulled : run;
-  if (Number.isNaN(then)) { el.textContent = ""; el.removeAttribute("title"); return; }
-  const age = Number.isNaN(run)
+  // No stamps: no meta has loaded, or no usable bake is on record and only the variables that are down can be named.
+  if (Number.isNaN(then) && !down().length) { el.textContent = ""; el.removeAttribute("title"); return; }
+  const age = Number.isNaN(then) ? "" : Number.isNaN(run)
     ? t("age.old", { age: fmtAgeShort(Date.now() - then) })
     : t("age.run", { age: fmtAgeShort(Date.now() - then) });
-  el.textContent = down().length ? `${age} · ${down().join(", ")}` : age;
+  el.textContent = [age, down().join(", ")].filter(Boolean).join(" · ");
   const titleParts: string[] = [];
   if (!Number.isNaN(pulled)) {
     titleParts.push(t("age.pulled", { time: new Date(pulled).toLocaleTimeString(undefined, {
@@ -567,24 +618,22 @@ function renderWeatherAge() {
   }
   if (runUtc) titleParts.push(t("age.modelRun", { run: `${runUtc}${step != null ? ` +${step}h` : ""}` }));
   el.title = titleParts.join(" · ");
-  const pulledMin = Number.isNaN(pulled) ? Infinity : Math.max(0, (Date.now() - pulled) / 60_000);
-  const stale = isStale();
-  // The bake refreshes every ~3 h, so a healthy feed sits anywhere in 0–3.5 h;
-  // only beyond that does the chip go amber.
-  const level = stale ? "stale" : pulledMin <= 210 ? "fresh" : "aging";
-  el.className = "legend-age legend-age--"
-    + (down().length && level === "fresh" ? "aging" : level);
+  el.className = `legend-age legend-age--${level(down().length > 0)}`;
 }
 
 // A dead upstream must not read as calm weather: surface it on the chip,
-// naming whichever variable's feed_status isn't "ok".
+// naming whichever variable's feed_status isn't "ok", the shown variable whose
+// picture failed to load, and wind when its field failed to load.
 function down(): string[] {
-  return Object.entries(feedStatus ?? {})
+  const ids = new Set(Object.entries(feedStatus ?? {})
     .filter(([, s]) => s !== "ok")
-    .map(([varId]) => {
-      const v = WEATHER_VARIABLES.find(w => w.id === varId);
-      return t("age.feedDown", { name: v ? (v.labelKey ? t(v.labelKey) : v.label) : varId, age: "" });
-    });
+    .map(([varId]) => varId));
+  if (failedUrl && failedVar === fileVar()) ids.add(failedVar);
+  if (windFailed) ids.add("wind");
+  return [...ids].map((varId) => {
+    const v = WEATHER_VARIABLES.find(w => w.id === varId);
+    return t("age.feedDown", { name: v ? (v.labelKey ? t(v.labelKey) : v.label) : varId, age: "" });
+  });
 }
 
 // Applies state.layerVisibility["weather-live"] to particles/timebar/companion
@@ -637,6 +686,7 @@ export function initWeatherLive() {
   setInterval(() => {
     renderWeatherAge();
     trackNow();
+    if (isVisible() && (failedUrl || windFailed)) paintCurrent();
     if (isVisible()) renderTimebar();
   }, 60_000);
 }

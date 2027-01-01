@@ -30,11 +30,18 @@
 //       never disappears); features with no matching alert are unpainted.
 //       `nws_multi` feature-state flags >1 matching alert and thickens the
 //       outline.
-// Deps: state-bus (on 'layer:visibility', on 'layer:data'), state (map, layerVisibility), constants (DATA),
+// Deps: state-bus (on 'layer:visibility', on 'layer:data', emit 'nws-zones:settled'), state (map, layerVisibility), constants (DATA),
 //       layers/layer-init.ts (ensureCountyBoundaries), layers/layer-source.ts
 //       (pmtilesUrl), layers/layer-plan.ts (setMapLayerVisibility), src/colors/buckets.ts (NWS_GROUP_BUCKETS — same
 //       palette map-layers-conditions.ts's NWS_GROUP_COLOR paints the storm
-//       polygons with; reused here, not duplicated).
+//       polygons with; reused here, not duplicated), diag-log.ts (recordDiagEvent),
+//       live/feed-age.ts (pullAgeMs), live/live-poll.ts (pollWhileVisible),
+//       live/freshness-gate.ts (the FreshnessGate type).
+// Exports: initNwsZoneJoin, judgeZonesBy, refetchZoneAlerts, clearZoneAlerts,
+//       pruneExpiredZoneAlerts, setZoneGroupFilter, zoneFeatureLit, lookupByZone,
+//       lookupByFips, compareZoneAlerts, zoneAlertsDown (ui/ui-legends.ts: the
+//       alert chip's "US down", read again on each 'nws-zones:settled'),
+//       ZoneAlertEntry.
 // Wired from ui/ui.ts init() via initNwsZoneJoin(), which listens for the
 //       'layer:data' bus event (id "nws-alerts") emitted by the
 //       layers/layer-data.ts loader and nws-staleness.ts's refresh factory, and does its OWN fetch of
@@ -45,14 +52,19 @@
 //       live-staleness.ts/layers/layer-data.ts fetch paths are left untouched.
 //       Zone visibility follows the nws-alerts layer through the
 //       'layer:visibility' bus event visibility.ts's setLayerVisibility() emits.
-// Staleness wiring (in nws-staleness.ts): the kill-switch watches
-//       #nwsStaleDialog's `open` attribute via MutationObserver and calls
-//       clearZoneAlerts() the moment the modal opens (no callback hook exists
-//       on live-staleness.ts's factory). Expiry pruning reuses the polygon prune tick: this
-//       module exports pruneExpiredZoneAlerts(), called from nws-staleness.ts's
-//       pruneExpiredAlerts() (which the shared factory invokes on every prune
-//       point — post-refetch, initial 'layer:data' load, and the 60s tick),
-//       so joined zones/counties expire on the same cadence as the polygons.
+// Staleness wiring: nws-staleness.ts hands the polygon feed's freshness gate
+//       and cutoff to judgeZonesBy(), which also starts the retry of a failed
+//       zone fetch (every 5 min while the nws-alerts layer is on; a request
+//       without an answer is aborted after 2 min; failures are logged). A zone
+//       or county is painted only while the gate allows drawing and either the
+//       zone pull's own `generated_utc` is inside the cutoff, or the reader
+//       accepted the held polygon pull and the zone pull is as new (or both
+//       times are unreadable). The gate's clear hook calls clearZoneAlerts(),
+//       which unpaints and keeps the alerts; its draw hook calls
+//       pruneExpiredZoneAlerts() and refetchZoneAlerts(). Expiry pruning reuses
+//       the polygon prune tick: nws-staleness.ts's pruneExpiredAlerts() calls
+//       pruneExpiredZoneAlerts() at every prune point (post-refetch, initial
+//       'layer:data' load, 60 s tick), which also re-runs the freshness rule.
 
 import type { ExpressionSpecification, LayerSpecification } from 'maplibre-gl';
 import { state } from '../state.js';
@@ -61,7 +73,15 @@ import { ensureCountyBoundaries } from '../layers/layer-init.js';
 import { pmtilesUrl } from '../layers/layer-source.js';
 import { setMapLayerVisibility } from '../layers/layer-plan.js';
 import { NWS_GROUP_BUCKETS } from '../../src/colors/buckets.js';
-import { on } from '../state-bus.js';
+import { emit, on } from '../state-bus.js';
+import { recordDiagEvent } from '../diag-log.js';
+import { pullAgeMs } from './feed-age.js';
+import { pollWhileVisible } from './live-poll.js';
+import type { FreshnessGate } from './freshness-gate.js';
+
+// A zone fetch without an answer is aborted after ABORT_MS; a failed one is retried every RETRY_MS.
+const ABORT_MS = 2 * 60_000;
+const RETRY_MS = 5 * 60_000;
 
 const ZONE_SRC = "nws_zones";
 const ZONE_SRC_LAYER = "nws_zones";
@@ -125,6 +145,43 @@ let keyGroups = new Map<string, ZoneAlertEntry[]>();
 let fipsIndex = new Map<string, ZoneAlertEntry[]>();
 // The current snapshot, so an expiry prune can rebuild the indexes from it.
 let allEntries: ZoneAlertEntry[] = [];
+// The held zone pull's `generated_utc`, as it came.
+let zoneUtc: string | undefined;
+// A zone fetch has ended, and whether the last one failed.
+let settled = false;
+let failed = false;
+
+// ── Freshness rule ──────────────────────────────────────────────────────────
+let polygons: Pick<FreshnessGate, 'mayDraw' | 'accepted'> = { mayDraw: () => true, accepted: () => null };
+let maxAge = Infinity;
+
+// The polygon feed's gate and cutoff, which the zone pull is judged against.
+// Also starts the retry of a failed zone fetch.
+export function judgeZonesBy(gate: Pick<FreshnessGate, 'mayDraw' | 'accepted'>, maxAgeMs: number): void {
+  polygons = gate;
+  maxAge = maxAgeMs;
+  pollWhileVisible({
+    intervalMs: RETRY_MS,
+    active: () => failed && !!state.layerVisibility["nws-alerts"],
+    run: refetchZoneAlerts,
+  });
+}
+
+function zonesMayDraw(): boolean {
+  const age = pullAgeMs(zoneUtc), pull = polygons.accepted();
+  if (!polygons.mayDraw()) return false;
+  if (age !== null && age <= maxAge) return true;                       // (i) its own time
+  if (!pull) return false;                                                // (ii) the reader accepted the held polygons
+  if (age === null || pullAgeMs(pull.utc) === null) return age === null && pullAgeMs(pull.utc) === null;
+  return Date.parse(zoneUtc!) >= Date.parse(pull.utc!);
+}
+
+// For the legend chip: the last zone fetch failed, or the held zone pull is past
+// the cutoff or has no readable time. False until a first fetch has ended.
+export function zoneAlertsDown(): boolean {
+  const age = pullAgeMs(zoneUtc);
+  return settled && (failed || age === null || age > maxAge);
+}
 
 // The tile `key` property extract_nws_zones.py computes: single-char type
 // prefix + ugc. Load-bearing contract — keep in sync with that script.
@@ -247,10 +304,16 @@ function clearFeature(tgt: typeof ZONE_TGT, id: string) {
   state.map.removeFeatureState(target, "nws_multi");
 }
 
-// Removes ONLY this module's feature-state keys, from both sources.
+// Unpaints every held zone and county, removing ONLY this module's feature-state
+// keys from both sources. The alerts stay held.
 export function clearZoneAlerts() {
   for (const key of keyGroups.keys()) clearFeature(ZONE_TGT, key);
   for (const fips of fipsIndex.keys()) clearFeature(COUNTY_TGT, fips);
+}
+
+// Unpaints and drops the held alerts.
+function forgetZoneAlerts() {
+  clearZoneAlerts();
   keyGroups = new Map();
   fipsIndex = new Map();
   allEntries = [];
@@ -272,6 +335,7 @@ function isExpired(entry: ZoneAlertEntry, now: number): boolean {
 export function pruneExpiredZoneAlerts(nowMs: number = Date.now()): void {
   const kept = allEntries.filter(e => !isExpired(e, nowMs));
   if (kept.length !== allEntries.length) rebuild(kept);
+  else repaint();
 }
 
 // Re-index `entries`, unpaint the keys/fips that dropped out (else they'd stay
@@ -302,13 +366,14 @@ function paintFeature(tgt: typeof ZONE_TGT, id: string, kept: ZoneAlertEntry[]) 
   );
 }
 
-// Re-paint everything from the current indexes, applying the active legend
-// filter: winner picked among matching alerts only; features whose alerts
-// all fail the filter are unpainted (cleared). Feature-state only sticks to
-// features present in currently-loaded tiles, so callers re-invoke this on
-// `sourcedata` the same way odin-outages.ts does (see initNwsZoneJoin).
+// Re-paint everything from the current indexes, or unpaint it all when the
+// freshness rule refuses. The active legend filter applies: winner picked
+// among matching alerts only; features whose alerts all fail the filter are
+// unpainted (cleared). MapLibre paints tiles that load later with the state it
+// holds (measured 2026-12-24, maplibre-gl 6.14.0).
 function repaint() {
   if (!state.map) return;
+  if (!zonesMayDraw()) { clearZoneAlerts(); return; }
   for (const [key, entries] of keyGroups) {
     const kept = entries.filter(matchesFilter);
     if (kept.length) paintFeature(ZONE_TGT, key, kept); else clearFeature(ZONE_TGT, key);
@@ -320,10 +385,14 @@ function repaint() {
 }
 
 // ── Main entry point: apply a freshly-fetched alerts FeatureCollection ─────
-function applyZoneAlerts(fc: { zone_alerts?: ZoneAlertEntry[] } | null | undefined) {
+function applyZoneAlerts(fc: { generated_utc?: string; zone_alerts?: ZoneAlertEntry[] } | null | undefined) {
   if (!state.map) return;
+  const utc = fc?.generated_utc;
+  // An undated answer never replaces a dated pull.
+  if (pullAgeMs(utc) === null && pullAgeMs(zoneUtc) !== null) throw new Error('no readable generated_utc');
+  zoneUtc = utc;
   const entries = fc?.zone_alerts ?? [];
-  if (!entries.length) { clearZoneAlerts(); return; }
+  if (!entries.length) { forgetZoneAlerts(); return; }
 
   ensureZoneLayers();
   ensureCountyBoundaries();
@@ -333,25 +402,29 @@ function applyZoneAlerts(fc: { zone_alerts?: ZoneAlertEntry[] } | null | undefin
 
 // ── Wiring: refetch DATA.nws_alerts (for the zone_alerts sidecar) whenever
 //    the polygon layer's own refresh factory lands fresh data, and re-paint
-//    on tile (re)load the same way odin-outages.ts does. ───────────────────
+//    after a WebGL context restore, which drops all feature-state. ─────────
 let inflight = false;
-// Exported for nws-staleness.ts: the kill-switch modal's "re-enable" button
-// must restore the zone/county join that clearZoneAlerts() wiped when the
-// modal opened (the shared factory only restores the polygon layers, and its
-// monotonic generated_utc dedup means no 'layer:data' will re-fire for the
-// same stale snapshot).
+// Exported for nws-staleness.ts, whose gate's draw hook calls it: entries the
+// freshness rule refuses are painted once a new enough zone pull lands.
 export async function refetchZoneAlerts(): Promise<void> {
   if (inflight) return;
   inflight = true;
+  const abort = new AbortController();
+  const abortTimer = setTimeout(() => abort.abort(), ABORT_MS);
   try {
-    const resp = await fetch(DATA.nws_alerts, { cache: "no-cache" });
+    const resp = await fetch(DATA.nws_alerts, { cache: "no-cache", signal: abort.signal });
     if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
-    const fc = await resp.json();
-    applyZoneAlerts(fc);
+    applyZoneAlerts(await resp.json());
+    failed = false;
   } catch (err) {
+    failed = true;
     console.warn("[TransmissionMap] NWS zone-alert refresh failed", err);
+    recordDiagEvent('live', `nws-alerts zones: ${err}`);
   } finally {
+    clearTimeout(abortTimer);
     inflight = false;
+    settled = true;
+    emit('nws-zones:settled');
   }
 }
 
@@ -363,12 +436,8 @@ export function initNwsZoneJoin() {
     void refetchZoneAlerts();
   });
 
-  // Re-apply feature-state whenever either source finishes (re)loading tiles.
-  state.map.on("sourcedata", (e) => {
-    const ev = e as { sourceId?: string; isSourceLoaded?: boolean };
-    if (!ev.isSourceLoaded) return;
-    if (ev.sourceId === ZONE_SRC || ev.sourceId === COUNTY_SRC) repaint();
-  });
+  // The restored style takes feature-state from its first idle on.
+  state.map.on("webglcontextrestored", () => { state.map?.once("idle", repaint); });
 
   // Keep the zone fill/line layers' visibility synced to the nws-alerts layer
   // instantly, rather than waiting on the next data refresh.

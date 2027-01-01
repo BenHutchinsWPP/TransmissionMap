@@ -1,6 +1,6 @@
 // ─── Stale-data dialog builder ────────────────────────────────────────────────
-// Role: builds the "live data is stale" <dialog> of one feed (wildfire, NWS, ODIN) from nodes and
-//       places it where index.html kept it (wildfire, odin, nws, then #creditsDialog) when the
+// Role: builds the "live data is stale" <dialog> of one feed (wildfire, the Wildfire table, the Near-term list, NWS,
+//       ODIN) from nodes and places it in a fixed order (wildfire, board, ahead, odin, nws, then #creditsDialog) when the
 //       feed's init function runs (called from ui.ts init()), so a
 //       new live layer adds a config line instead of a block of index.html. The title, the two body
 //       paragraphs, the buttons and the dialog's link all come from the `stale.<feed>.*` and
@@ -8,16 +8,17 @@
 //       string, so the translation runs here, once, before the feed's wiring looks the ids up.
 //       ui.ts's lang:changed handler re-translates the page, these dialogs included.
 // Deps: src/i18n/index.ts (updateDomTranslations), utils/utils-dom.ts (h).
-// Used by: wildfire-staleness.ts, nws-staleness.ts, odin-outages.ts.
+// Used by: wildfire-staleness.ts, wildfire-board-staleness.ts, wildfire-ahead-staleness.ts, nws-staleness.ts,
+//       odin-outages.ts.
 
 import { updateDomTranslations } from '../../src/i18n/index.js';
 import { h } from '../utils/utils-dom.js';
 
-const ORDER = ['wildfire', 'odin', 'nws'] as const;
+const ORDER = ['wildfire', 'board', 'ahead', 'odin', 'nws'] as const;
 const built = new Map<StaleDialogCfg['feed'], HTMLDialogElement>();
 
 export interface StaleDialogCfg {
-  feed: 'wildfire' | 'nws' | 'odin';   // the `stale.<feed>.*` string family
+  feed: 'wildfire' | 'board' | 'ahead' | 'nws' | 'odin';   // the `stale.<feed>.*` string family
   dialogId: string;
   ageElId: string;                     // lives in the translated body 1
   reenableId: string;

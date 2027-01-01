@@ -18,8 +18,11 @@ const fid = (t: Target) => `${t.source}/${t.id}`;
 async function setup() {
   const { state } = await import('../state.js');
   const bags = new Map<string, Record<string, unknown>>();
+  const handlers = new Map<string, () => void>();
+  const listen = (type: string, fn: () => void) => { handlers.set(type, fn); };
   const map = {
-    on: vi.fn(),
+    on: vi.fn(listen),
+    once: vi.fn(listen),
     getSource: vi.fn(() => ({})),
     getLayer: vi.fn(() => undefined),
     addSource: vi.fn(),
@@ -40,7 +43,7 @@ async function setup() {
   const bus = await import('../state-bus.js');
   mod.initNwsZoneJoin();
   const bag = (src: typeof ZONE, id: string) => bags.get(`${src.source}/${id}`) ?? {};
-  return { map, mod, bus, bag };
+  return { map, mod, bus, bag, bags, fire: (type: string) => handlers.get(type)?.() };
 }
 
 let snapshot: ZoneAlertEntry[] = [];
@@ -58,7 +61,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-07-16T12:00:00Z'));
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ zone_alerts: snapshot }) })));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ generated_utc: new Date().toISOString(), zone_alerts: snapshot }) })));
 });
 
 afterEach(() => {
@@ -147,5 +150,42 @@ describe('nws-zone-join', () => {
     expect(bag(COUNTY, '41051')).toEqual({ odin_out: 5 });
 
     for (const [, key] of map.removeFeatureState.mock.calls) expect(NWS_KEYS).toContain(key);
+  });
+
+  // Catches warnings going blank under a live legend after the browser resets the GPU.
+  it('paints zones and counties again on the first idle after a WebGL context restore', async () => {
+    const { bag, bags, bus, fire } = await setup();
+    await deliver(bus, [alert({ zones: [['forecast', 'CAZ041']], fips: ['06037'] })]);
+    bags.clear();   // MapLibre rebuilds the style without its feature-state
+    fire('webglcontextrestored');
+    expect(bags.size).toBe(0);   // the rebuilt style is not loaded yet
+    fire('idle');
+    expect(bag(ZONE, 'zCAZ041').nws_group).toBe('other');
+    expect(bag(COUNTY, '06037').nws_group).toBe('other');
+  });
+
+  // Catches the legend chip staying green while the zone alerts are missing, or warning before the first answer.
+  it('says the zone alerts are down after a failed fetch, and once the held pull is past the cutoff', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('document', { addEventListener: vi.fn() });
+    vi.stubGlobal('window', { addEventListener: vi.fn() });
+    const { mod } = await setup();
+    mod.judgeZonesBy({ mayDraw: () => true, accepted: () => null }, 3 * 60 * 60_000);
+    expect(mod.zoneAlertsDown()).toBe(false);
+
+    const good = fetch;
+    const failing = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    // The second failure comes with a fresh pull held.
+    for (let round = 0; round < 2; round++) {
+      vi.stubGlobal('fetch', failing);
+      await mod.refetchZoneAlerts();
+      expect(mod.zoneAlertsDown()).toBe(true);
+      vi.stubGlobal('fetch', good);
+      await mod.refetchZoneAlerts();
+      expect(mod.zoneAlertsDown()).toBe(false);
+    }
+
+    vi.setSystemTime(new Date('2026-07-16T15:00:01Z'));
+    expect(mod.zoneAlertsDown()).toBe(true);
   });
 });

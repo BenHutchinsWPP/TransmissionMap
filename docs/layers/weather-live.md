@@ -58,8 +58,17 @@ within the hour. GFS is freely accessible via AWS Open Data at
   - `steps` (the time-slider list `[{step, valid_utc, suffix}]`)
 - **Degrades, never crashes:** a failed GRIB fetch marks that variable `"failed"` in
   `feed_status` and leaves its previous output files in place; variables whose inputs
-  all succeeded still publish. The script exits 0 either way. The age chip surfaces
-  both a stale bake (>12 h) and per-variable feed failures.
+  all succeeded still publish, and a forecast step needs only the inputs of those
+  variables. When no variable could be baked, only `feed_status` changes, so the 12 h
+  check keeps counting from the last real pull. The script exits 0 when it baked at least one
+  variable. When it baked none it exits 1 after writing `feed_status`, so the workflow tries
+  again; an unexpected error also exits 1 and leaves `meta.json` as it was. The search for a
+  cycle asks for no older one after `SELECT_BUDGET_S`, so three tries on a host that does not
+  answer end within the job's time limit and `feed_status` is still pushed. The age chip surfaces
+  both a stale bake (>12 h) and per-variable feed failures. A view that uses a failed
+  variable (Temp & Wind uses wind too) shows the base step only, without the time slider.
+  In the browser, a picture or wind field that fails to load is left blank, the chip says
+  that variable is down, and the load is retried each minute.
 
 ## Cadence and staleness
 
@@ -76,7 +85,8 @@ f000–f120. The layer therefore stamps **three clocks**:
 | `valid_utc` | the forecast valid time per step — shown on the timebar label, not the chip |
 
 The age chip text reads `run_utc` (fallback: `generated_utc` if a pre-run_utc
-meta is ever served) — e.g. `run 5h ago`; the pull clock + model run cycle
+meta is ever served) — e.g. `run 5h ago`; with neither stamp (no usable bake on
+record) it names only the variables that are down, in red; the pull clock + model run cycle
 ride in the hover title. A healthy feed always shows a run 4–10.5 h old
 (publication lag + up to 6 h between cycles), which is why the chip's
 **coloring** stays on `generated_utc`: run age can't distinguish a healthy

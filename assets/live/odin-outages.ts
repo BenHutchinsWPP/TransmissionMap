@@ -4,20 +4,29 @@
 //       `county_boundaries` vector source (owned by layers/layer-init.ts,
 //       promoteId=GEOID) via MapLibre feature-state, under the namespaced keys
 //       `odin_out`/`odin_n`/`odin_utils` so other county-keyed layers can share
-//       the same per-feature state bag. Feature-state only sticks to features in currently-loaded
-//       tiles, so we keep the parsed snapshot in module scope and RE-APPLY it on
-//       the source's `sourcedata` event, so panning/zooming into new tiles paints.
+//       the same per-feature state bag. MapLibre paints county tiles that load later with
+//       the state it holds (measured 2026-12-24, maplibre-gl 6.14.0), so a
+//       snapshot is not written again as tiles load, only on the first `idle`
+//       after a WebGL context restore, which rebuilds the style without its
+//       feature-state.
 //       Refreshes every 15 min while the layer is visible, and on return-to-page
-//       (live-poll.ts); a snapshot older than 6 h is not painted, the layer is
-//       switched off and #odinStaleDialog (built by stale-dialog.ts in initOdinOutages) explains why (the same kill switch as
-//       live-staleness.ts, until the reader accepts the risk).
+//       (live-poll.ts); a request without an answer is aborted after 2 min.
+//       When the page wakes, the held snapshot's age is judged right after that
+//       request goes out.
+//       The feed has a freshness gate (freshness-gate.ts), which decides every
+//       paint: a snapshot older than 6 h, or without a readable time, is held but
+//       not painted until the reader accepts it in #odinStaleDialog (built by
+//       stale-dialog.ts in initOdinOutages). When a snapshot passes 6 h, or the
+//       layer is switched on over one that has, it is unpainted, the feed is
+//       asked, and without a fresh answer within 10 s the layer is switched off
+//       and the dialog says why. A layer the gate switched off stays polled and
+//       returns with a fresh snapshot (freshness-gate.ts).
 // Source of truth for age = the snapshot's `generated_utc` (the legend chip too).
 // Deps: state (map, layerVisibility), constants (DATA, COUNTY_SRC*), diag-log.ts (recordDiagEvent —
-//       records refetch failures for the diagnostics panel), experience-link.ts
-//       (rebaselineExperience before the kill switch), live-poll.ts
-//       (pollWhileVisible — the refresh loop), state-bus.ts (on
-//       'layer:visibility' — re-runs the gate as the layer switches on), stale-dialog.ts (the
-//       modal's DOM), i18n (t,
+//       records refetch failures for the diagnostics panel), freshness-gate.ts
+//       (the safety rule), live-poll.ts (pollWhileVisible — the refresh loop),
+//       feed-age.ts (pullAgeMs, chipLevel), state-bus.ts (on 'layer:visibility' — asks the
+//       feed as the layer switches on), stale-dialog.ts (the modal's DOM), i18n (t,
 //       for the legend age chip = #odinAge in index.html).
 //       The map source/layers are built by layers/map-layers-conditions.ts
 //       (planOdinOutages); the click popup reads numbers from the feature-state set here, and
@@ -31,13 +40,12 @@
 // Wired from ui/ui.ts init() via initOdinOutages().
 
 import { state } from '../state.js';
-import { rebaselineExperience } from '../experience-link.js';
 import { DATA, COUNTY_SRC as SRC, COUNTY_SRC_LAYER as SRC_LAYER } from '../constants.js';
 import { escapeHtml } from '../utils/utils.js';
 import { recordDiagEvent } from '../diag-log.js';
-import { setLayerVisibility } from '../visibility.js';
 import { on } from '../state-bus.js';
-import { fmtAge } from './live-staleness.js';
+import { chipLevel, pullAgeMs } from './feed-age.js';
+import { freshnessGate, type FreshnessGate } from './freshness-gate.js';
 import { pollWhileVisible } from './live-poll.js';
 import { staleDialog } from './stale-dialog.js';
 import { t } from '../../src/i18n/index.js';
@@ -58,13 +66,15 @@ export const ODIN_STALE = {
 const REFRESH_MS = 15 * 60_000;
 // Above this pull age the snapshot is treated as unsafe and NOT painted.
 const MAX_AGE_MS = 6 * 60 * 60_000;   // 6 hours
+// A request without an answer is aborted after this, so the next poll can run.
+const ABORT_MS = 2 * 60_000;
 
 // A single utility's rollup within a county:
 // [displayName, customers_out, incident_count, earliest_start_iso?].
 // The 4th slot is null/absent when no incident in the group reported a start time.
 type OdinUtil = [string, number, number, (string | null)?];
 
-// Parsed snapshot kept in module scope so `sourcedata` can re-apply it.
+// The held snapshot: the gate decides when it is painted.
 // Third tuple slot (per-utility breakdown) is absent in older snapshots.
 let snapshot: Record<string, [number, number, OdinUtil[]?]> = {};
 // Per-county incident records for the popup pager, shipped in the SAME snapshot
@@ -76,28 +86,24 @@ let records: Record<string, Record<string, unknown>[]> = {};
 // dropped out of the new snapshot (else restored counties stay lit forever).
 let appliedFips = new Set<string>();
 let generatedUtc: string | undefined;
+let held = false;              // a snapshot has landed, dated or not
 let inflight = false;
-// Stale-data safety, mirroring live-staleness.ts for the GeoJSON feeds. That
-// factory drives a GeoJSON source; this layer is a feature-state join, so the
-// same behavior is wired by hand here.
-let acknowledged = false;      // reader accepted stale data — do not re-prompt
-let staleBlocked = false;      // snapshot is past MAX_AGE_MS and unacknowledged
-let disabledForStale = false;  // we turned the layer off, so re-enable restores it
+let gate: FreshnessGate;       // made by initOdinOutages()
 
-// Age of the painted snapshot and the cutoff it is judged against, for the
-// diagnostics panel (diagnostics.ts). Reads the same generatedUtc and
-// MAX_AGE_MS the unpaint guard above uses, so the two cannot disagree.
-// ageMs is null before the first successful pull.
-export function odinFreshness(): { ageMs: number | null; maxAgeMs: number } {
-  const t = generatedUtc ? Date.parse(generatedUtc) : NaN;
-  return { ageMs: Number.isNaN(t) ? null : Date.now() - t, maxAgeMs: MAX_AGE_MS };
+// Age of the held snapshot and the cutoff it is judged against, for the
+// diagnostics panel (diagnostics.ts). held: a snapshot has landed. ageMs is null
+// before the first successful pull and for a time that cannot be read (pullAgeMs).
+export function odinFreshness(): { held: boolean; ageMs: number | null; maxAgeMs: number } {
+  return { held, ageMs: pullAgeMs(generatedUtc), maxAgeMs: MAX_AGE_MS };
 }
 
-// Apply the whole in-memory snapshot as feature-state. Idempotent + cheap
-// (~few hundred counties), safe to call on every relevant tile load.
+// Apply the whole in-memory snapshot as feature-state, if the gate allows it.
+// Idempotent.
 function applyJoin() {
-  if (!state.map) return;
-  if (!state.map.getSource(SRC)) return;
+  if (!gate.mayDraw() || !state.map?.getSource(SRC)) return;
+  for (const fips of appliedFips) {
+    if (!(fips in snapshot)) clearFips(fips);   // dropped out of the new snapshot
+  }
   for (const fips in snapshot) {
     const v = snapshot[fips];
     state.map.setFeatureState(
@@ -105,6 +111,7 @@ function applyJoin() {
       { odin_out: v[0], odin_n: v[1], odin_utils: v[2] ?? null },
     );
   }
+  appliedFips = new Set(Object.keys(snapshot));
 }
 
 // A county is painted only once applyJoin() has written `odin_out` for it; the
@@ -125,80 +132,54 @@ function clearFips(fips: string) {
   state.map.removeFeatureState(target, "odin_utils");
 }
 
-// Unpaint everything we've painted (used when a snapshot goes stale).
+// Unpaint everything we've painted. The snapshot stays held, so accepting it can
+// paint it again.
 function clearJoin() {
   for (const fips of appliedFips) clearFips(fips);
   appliedFips = new Set();
-  snapshot = {};
-  records = {};
 }
 
 async function refetch(): Promise<void> {
   if (!state.map || !state.map.getSource(SRC) || inflight) return;
   inflight = true;
+  const abort = new AbortController();
+  const abortTimer = setTimeout(() => abort.abort(), ABORT_MS);
   try {
-    const resp = await fetch(DATA.odin_outages, { cache: "no-cache" });
+    const resp = await fetch(DATA.odin_outages, { cache: "no-cache", signal: abort.signal });
     if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
     const data = await resp.json();
     const gen = data.generated_utc as string | undefined;
-
-    // Staleness gate: stale data is never painted. If a feed dies while the tab
-    // is open we must also UNPAINT what's already there — otherwise the map goes
-    // on showing hours-old outages while the legend quietly says "stale".
-    const then = gen ? Date.parse(gen) : NaN;
-    const next = (data.counties || {}) as Record<string, [number, number, OdinUtil[]?]>;
-    if (!Number.isNaN(then) && Date.now() - then > MAX_AGE_MS) {
-      clearJoin();
-      // Keep the snapshot in memory unpainted, so "re-enable" has something to
-      // show; appliedFips stays empty because nothing is on the map.
-      snapshot = next;
-      records = (data.records || {}) as Record<string, Record<string, unknown>[]>;
-      appliedFips = new Set();
-      generatedUtc = gen;
-      renderOdinAge();
-      enterStale(Date.now() - then);
-      return;
+    // A snapshot without a readable time never replaces one that has it.
+    if (pullAgeMs(gen) === null && pullAgeMs(generatedUtc) !== null) {
+      throw new Error("no readable generated_utc");
     }
-    exitStale();
-    // Clear feature-state for counties that dropped out of the new snapshot.
-    for (const fips of appliedFips) {
-      if (!(fips in next)) clearFips(fips);
-    }
-    snapshot = next;
-    records = (data.records || {}) as Record<string, Record<string, unknown>[]>;
-    appliedFips = new Set(Object.keys(next));
+    snapshot = (data.counties || {}) as typeof snapshot;
+    records = (data.records || {}) as typeof records;
     generatedUtc = gen;
-    applyJoin();
-    renderOdinAge();
+    held = true;
   } catch (err) {
     console.warn("[TransmissionMap] ODIN refresh failed", err);
     recordDiagEvent('live', `odin-outages: ${err}`);
-    // Re-evaluate staleness of last-known data; if older than MAX_AGE_MS, unpaint.
-    const then = generatedUtc ? Date.parse(generatedUtc) : NaN;
-    if (!Number.isNaN(then) && Date.now() - then > MAX_AGE_MS) {
-      clearJoin();
-      appliedFips = new Set();
-      enterStale(Date.now() - then);
-    }
-    renderOdinAge();
   } finally {
+    clearTimeout(abortTimer);
     inflight = false;
   }
+  gate.settled();
+  applyJoin();
+  renderOdinAge();
 }
 
 // ── Legend age chip ("updated 12 min ago") ────────────────────────────────────
 function renderOdinAge() {
   const el = document.getElementById("odinAge");
   if (!el) return;
-  if (!generatedUtc) { el.textContent = ""; return; }
-  const then = Date.parse(generatedUtc);
-  if (Number.isNaN(then)) { el.textContent = ""; return; }
-  const min = Math.max(0, Math.round((Date.now() - then) / 60_000));
+  const { ageMs, maxAgeMs } = odinFreshness();
+  if (ageMs === null) { el.textContent = ""; return; }
+  const min = Math.max(0, Math.round(ageMs / 60_000));
   el.textContent = min < 1 ? t("age.updatedNow") : t("age.updated", {
     age: min < 60 ? `${min} min` : min < 1440 ? `${Math.round(min / 60)}h` : `${Math.round(min / 1440)}d`,
   });
-  const stale = Date.now() - then > MAX_AGE_MS;
-  el.className = "legend-age legend-age--" + (stale ? "stale" : min <= 60 ? "fresh" : "aging");
+  el.className = `legend-age legend-age--${chipLevel(ageMs, 60 * 60_000, maxAgeMs)}`;
 }
 
 // ── Per-outage incident reports (popup ‹ › pager) ─────────────────────────────
@@ -290,60 +271,36 @@ function isVisible(): boolean {
   return !!state.layerVisibility[REGISTRY_ID];
 }
 
-// ── Stale-data gate ───────────────────────────────────────────────────────────
-// Past MAX_AGE_MS the layer is turned off and the reader is told why, rather
-// than left with an empty choropleth that looks like a broken layer.
-function enterStale(age: number) {
-  staleBlocked = true;
-  if (acknowledged || !isVisible()) return;   // nothing on screen → nothing unsafe
-  // The reader did not ask for this, so it must not read as editing their way
-  // out of an active Map Experience (see url-state.ts).
-  rebaselineExperience();
-  setLayerVisibility(REGISTRY_ID, false);
-  disabledForStale = true;
-  const dlg = document.getElementById(ODIN_STALE.dialogId) as HTMLDialogElement | null;
-  const ageEl = document.getElementById(ODIN_STALE.ageElId);
-  if (ageEl) ageEl.textContent = fmtAge(age);
-  if (dlg && !dlg.open) dlg.showModal();
-}
-
-function exitStale() {
-  staleBlocked = false;
-  acknowledged = false;   // fresh again → a future staleness re-prompts
-}
-
-function wireStaleDialog() {
-  const dlg = document.getElementById(ODIN_STALE.dialogId) as HTMLDialogElement | null;
-  document.getElementById(ODIN_STALE.reenableId)?.addEventListener("click", () => {
-    acknowledged = true;
-    if (disabledForStale) { setLayerVisibility(REGISTRY_ID, true); disabledForStale = false; }
-    applyJoin();
-    appliedFips = new Set(Object.keys(snapshot));
-    dlg?.close();
-  });
-  document.getElementById(ODIN_STALE.dismissId)?.addEventListener("click", () => {
-    disabledForStale = false;
-    dlg?.close();
-  });
-}
-
 export function initOdinOutages() {
   if (!state.map) return;
   staleDialog(ODIN_STALE);
-  wireStaleDialog();
+  // Poll only while something is on screen — on the interval and on return-to-page.
+  // Started before the gate, so that on a minute both timers share, the request
+  // goes out before a warning makes the poll inactive.
+  pollWhileVisible({
+    intervalMs: REFRESH_MS, active: () => gate.pollActive(), run: refetch,
+    onWake: () => gate.check(),
+  });
+  gate = freshnessGate({
+    ...ODIN_STALE,
+    layerIds: [REGISTRY_ID],
+    maxAgeMs: MAX_AGE_MS,
+    held: () => (held ? { utc: generatedUtc } : undefined),
+    clear: clearJoin,
+    draw: applyJoin,
+    ask: () => void refetch(),
+  });
 
-  // Re-apply the join whenever the source finishes (re)loading tiles — feature
-  // state only sticks to features present in currently-loaded tiles. This also
-  // covers the first paint: when the layer is enabled (user toggle or URL
-  // restore) the source starts loading its tiles → this fires → if we have no
-  // snapshot yet and the layer is visible, kick off the first fetch.
+  // The first fetch when the county source did not exist yet as the layer came
+  // on (refetch() needs it): the feed is asked once the source has loaded.
   state.map.on("sourcedata", (e) => {
     const ev = e as { sourceId?: string; isSourceLoaded?: boolean };
     if (ev.sourceId !== SRC || !ev.isSourceLoaded) return;
-    if (staleBlocked) return;
-    if (Object.keys(snapshot).length) { applyJoin(); return; }
-    if (isVisible() && !inflight) void refetch();
+    if (!held && isVisible()) void refetch();
   });
+
+  // The restored style takes feature-state from its first idle on.
+  state.map.on("webglcontextrestored", () => { state.map?.once("idle", applyJoin); });
 
   // Enabling the layer's panel checkbox fetches immediately (in parallel with
   // tile loading) rather than waiting on the first `sourcedata`.
@@ -353,11 +310,10 @@ export function initOdinOutages() {
     if (cb?.checked) void refetch();
   });
 
-  // A switch-on that fetches nothing new — Undo, a link — still meets the
-  // gate. A microtask, so the switch-off is its own URL write.
+  // Every switch-on — the checkbox, Undo, a link, a story — asks the feed. The
+  // request goes out in the event's own turn, ahead of the gate's age check.
   on('layer:visibility', ({ id, visible }) => {
-    if (!visible || id !== REGISTRY_ID || !staleBlocked) return;
-    queueMicrotask(() => enterStale(Date.now() - Date.parse(generatedUtc!)));
+    if (visible && id === REGISTRY_ID) void refetch();
   });
 
   // Raw-report pager inside the county popup (shell emitted by popup-format.ts).
@@ -379,8 +335,6 @@ export function initOdinOutages() {
   // URL-restored default-on (or already-visible) at load time.
   if (isVisible()) void refetch();
 
-  // Poll only while something is on screen — on the interval and on return-to-page.
-  pollWhileVisible({ intervalMs: REFRESH_MS, active: isVisible, run: refetch });
   // Keep the displayed age accurate while the page sits open.
   setInterval(renderOdinAge, 60_000);
 }

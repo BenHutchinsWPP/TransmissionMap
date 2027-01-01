@@ -17,10 +17,10 @@ Phase 2 additions:
   the same `features` array with `country: "CA"` (US features get
   `country: "US"`). ECCC fetch/parse failure carries forward the previous
   output's CA features (never a hard fail; expired ones are pruned
-  client-side) and is recorded via a `feed_status` dict on feature[0]'s
-  properties, mirroring the `feed_status` + carry-forward pattern in
-  fetch_wildfire_live.py (dict of sub-key → "ok"/"failed", read by
-  assets/ui/ui-legends.ts).
+  client-side) and is recorded in `feed_status` (dict of sub-key →
+  "ok"/"failed", read by assets/ui/ui-legends.ts). Both are done by
+  geo_common.py's run_sub_feed() and write_live_feed(), which
+  fetch_wildfire_live.py shares.
 
 Usage (dev + GH Actions — fetches live):
   python3 scripts/fetch_nws_alerts.py -o data/layers/nws_alerts.geojson
@@ -40,7 +40,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-from geo_common import read_prev_feed_last_ok, write_json_atomic
+from geo_common import run_sub_feed, write_live_feed
 
 NWS_ALERTS_URL = "https://api.weather.gov/alerts/active?status=actual"
 ECCC_ALERTS_URL = "https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=1000"
@@ -142,7 +142,7 @@ ECCC_EVENT_GROUPS: dict[str, str] = {
 
 KEPT_PROPS = [
     "event", "severity", "certainty", "urgency", "headline",
-    "onset", "ends", "expires", "areaDesc", "senderName", "id",
+    "onset", "ends", "expires", "areaDesc", "senderName", "id", "sent",
 ]
 
 # Marine area codes: marine UGCs are served under /zones/forecast/ too,
@@ -177,8 +177,11 @@ def _fetch_json(url: str) -> dict:
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
-                return json.load(r)
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+                data = json.load(r)
+            if not isinstance(data, dict) or not isinstance(data.get("features"), list):
+                raise ValueError(f"reply has no features list: {str(data)[:200]}")
+            return data
+        except (urllib.error.URLError, TimeoutError, ValueError) as e:
             if attempt == 2:
                 raise
             wait = 2 ** attempt
@@ -274,6 +277,16 @@ def _county_ugc_to_fips(ugc: str) -> str | None:
     return None
 
 
+def _kept_props(props: dict) -> dict:
+    """KEPT_PROPS, the ids of the earlier alerts this one follows, and its NWS event code ("FWW")."""
+    code = (props.get("eventCode") or {}).get("NationalWeatherService") or [None]
+    return {
+        **{k: props.get(k) for k in KEPT_PROPS},
+        "references": [r["identifier"] for r in props.get("references") or [] if r.get("identifier")],
+        "eventCode": code[0],
+    }
+
+
 def curate(features: list[dict], generated_utc: str) -> tuple[list[dict], list[dict], dict, dict, dict]:
     """Filter to allowlisted events. Non-null geometry -> polygon feature
     (kept). Null geometry -> zone_alerts sidecar entry (zone-joined), unless
@@ -303,7 +316,7 @@ def curate(features: list[dict], generated_utc: str) -> tuple[list[dict], list[d
         if f.get("geometry"):
             geom = dict(f["geometry"])
             geom["coordinates"] = _round_coords(geom["coordinates"])
-            out_props = {k: props.get(k) for k in KEPT_PROPS}
+            out_props = _kept_props(props)
             out_props["_group"] = group
             out_props["country"] = "US"
             out_props["generated_utc"] = generated_utc
@@ -375,7 +388,7 @@ def curate(features: list[dict], generated_utc: str) -> tuple[list[dict], list[d
             )
             continue
 
-        entry = {k: props.get(k) for k in KEPT_PROPS}
+        entry = _kept_props(props)
         entry["_group"] = group
         entry["zones"] = zones
         entry["fips"] = fips
@@ -396,9 +409,11 @@ def curate(features: list[dict], generated_utc: str) -> tuple[list[dict], list[d
     return kept, zone_alerts, kept_counts, zone_joined_counts, stats
 
 
-def load_previous_ca(filepath: str) -> list[dict]:
+def load_previous_ca(filepath: str, generated_utc: str) -> list[dict]:
     """Last-good CA features from the previous output file — carry-forward on
     ECCC failure, mirroring fetch_wildfire_live.py's load_previous_features().
+    They take this run's `generated_utc`: the page reads the whole feed's age
+    from the first feature. The age of the CA data is in `feed_last_ok`.
     Expired carried alerts are pruned client-side (nws-staleness.ts)."""
     try:
         with open(filepath) as f:
@@ -410,6 +425,7 @@ def load_previous_ca(filepath: str) -> list[dict]:
             if (ft.get("properties") or {}).get("country") == "CA"]
     for ft in kept:
         ft["properties"].pop("feed_status", None)
+        ft["properties"]["generated_utc"] = generated_utc
     return kept
 
 
@@ -504,6 +520,10 @@ def main():
             print(f"ERROR: NWS fetch failed after retries: {e}", file=sys.stderr)
             sys.exit(1)
 
+    if not nws_features:
+        print("ERROR: NWS returned no active alerts; keeping the last good file", file=sys.stderr)
+        sys.exit(1)
+
     total_fetched = len(nws_features)
     kept, zone_alerts, kept_counts, zone_joined_counts, curate_stats = curate(
         nws_features, generated_utc
@@ -517,12 +537,7 @@ def main():
         )
 
     # ── ECCC (Canada) — carries forward last-good CA alerts on any failure ──
-    # feed_status mirrors fetch_wildfire_live.py's pattern (dict of sub-key
-    # -> "ok"/"failed", read by assets/ui/ui-legends.ts) so the frontend
-    # legend-chip logic transfers unchanged in a later stage.
-    feed_status = {"eccc": "ok"}
-    eccc_kept: list[dict] = []
-    try:
+    def fetch_eccc() -> tuple[list[dict], str]:
         if args.input_eccc:
             print(f"Reading saved ECCC response {args.input_eccc}…", file=sys.stderr)
             with open(args.input_eccc) as f:
@@ -539,37 +554,22 @@ def main():
             print("Fetching ECCC active alerts…", file=sys.stderr)
             eccc_features = fetch_all_eccc(ECCC_ALERTS_URL)
 
-        eccc_kept, eccc_kept_counts, eccc_excluded_counts = curate_eccc(eccc_features, generated_utc)
+        features, eccc_kept_counts, eccc_excluded_counts = curate_eccc(eccc_features, generated_utc)
         for group in sorted(eccc_kept_counts):
             print(f"  eccc/{group}: kept {eccc_kept_counts[group]}", file=sys.stderr)
         if eccc_excluded_counts:
             top = sorted(eccc_excluded_counts.items(), key=lambda kv: -kv[1])
             print(f"  eccc excluded (unmatched/parity/geometry-null): {top}", file=sys.stderr)
-    except Exception as e:
-        feed_status["eccc"] = "failed"
-        print(f"WARNING: ECCC fetch/parse failed, carrying forward previous CA alerts: {e}", file=sys.stderr)
-        eccc_kept = load_previous_ca(args.output)
-        print(f"  carried forward {len(eccc_kept)} previous CA alerts", file=sys.stderr)
+        return features, "ok"  # no Canadian alerts is a normal quiet day
 
-    all_features = kept + eccc_kept
+    feed_status: dict[str, str] = {}
+    eccc_kept = run_sub_feed(
+        "eccc", fetch_eccc, lambda: load_previous_ca(args.output, generated_utc), feed_status)
 
-    fc: dict = {"type": "FeatureCollection", "features": all_features}
+    fc: dict = {"type": "FeatureCollection", "features": kept + eccc_kept}
     if zone_alerts:
         fc["zone_alerts"] = zone_alerts
-    if all_features:
-        all_features[0]["properties"]["feed_status"] = feed_status
-    # Top-level mirrors of generated_utc/feed_status — always present, even
-    # when features is empty, unlike the features[0] write above.
-    fc["generated_utc"] = generated_utc
-    fc["feed_status"] = feed_status
-    # Per-subfeed last-successful-pull stamps: fresh on "ok", carried from the
-    # previous output on failure — lets the frontend chip show outage duration.
-    last_ok_prev = read_prev_feed_last_ok(args.output)
-    fc["feed_last_ok"] = {
-        feed: generated_utc if status == "ok" else last_ok_prev.get(feed)
-        for feed, status in feed_status.items()
-    }
-    fc["stats"] = {
+    stats = {
         "fetched": total_fetched,
         "kept": len(kept),
         "zone_joined": len(zone_alerts),
@@ -580,7 +580,7 @@ def main():
     out_dir = os.path.dirname(args.output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    write_json_atomic(fc, args.output, separators=(",", ":"))
+    write_live_feed(args.output, fc, feed_status, generated_utc, stats=stats)
 
     if os.environ.get("GITHUB_ACTIONS"):
         if curate_stats["dropped"] > 0:

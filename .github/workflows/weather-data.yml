@@ -48,4 +48,4 @@ jobs:
       # the whole directory.
       outputs: data/layers/weather_live
       endpoints: https://noaa-gfs-bdp-pds.s3.amazonaws.com/
-      pip-packages: eccodes numpy pillow scipy
+      requirements: scripts/requirements-weather.txt

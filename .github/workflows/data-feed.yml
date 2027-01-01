@@ -35,8 +35,8 @@ on:
         description: "Job timeout — guard against a hung upstream fetch (default GitHub timeout is 6h)"
         type: number
         default: 10
-      pip-packages:
-        description: "Optional space-separated pip packages the scripts need"
+      requirements:
+        description: "Optional path on main of a hashed requirements file the scripts need"
         type: string
         default: ""
 
@@ -49,13 +49,16 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v5
+      # Third-party actions are pinned to commit SHAs (the release tag in the comment).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
         with:
           # Fully qualified on purpose: an unqualified `data` makes checkout
           # fetch with a `refs/heads/data*` glob, which also pulls the sibling
           # data branches.
           ref: refs/heads/data             # orphan branch — only the data files
-          token: ${{ secrets.GITHUB_TOKEN }}
+          # The repo is public, so fetching needs no token; the push step gets
+          # one in its own environment.
+          persist-credentials: false
 
       - name: Force IPv4 for network stability
         # Mitigates common GitHub Actions problem where broken IPv6 routes cause network failures.
@@ -82,20 +85,32 @@ jobs:
           done
           echo "::endgroup::"
 
-      - name: Install Python deps
-        if: inputs.pip-packages != ''
-        run: pip install --quiet ${{ inputs.pip-packages }}
+      - name: Fetch main for the scripts
+        # Scripts live on main; grab without switching branches. They must
+        # already be merged to main before this workflow can run, since the
+        # steps below read them from origin/main rather than the checked-out
+        # `data` ref.
+        run: git fetch origin main
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
+        if: inputs.requirements != ''
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Python deps
+        # Hash-checked, so only the exact wheels the file names install.
+        if: inputs.requirements != ''
+        env:
+          REQ: ${{ inputs.requirements }}
+        run: |
+          git show "origin/main:$REQ" > "$RUNNER_TEMP/requirements.txt"
+          pip install --quiet --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/requirements.txt"
 
       - name: Fetch feeds (with retries)
         id: fetch
         # Always exits 0 so the push step lands whatever succeeded; failures
         # are surfaced by the last step, AFTER the push.
         run: |
-          # Scripts live on main; grab without switching branches. They must
-          # already be merged to main before this workflow can run, since
-          # this reads them from origin/main rather than the checked-out
-          # `data` ref.
-          git fetch origin main
           # Shared helper the fetch scripts import (write_json_atomic). The
           # scripts run from /tmp, so their sibling module must be there too.
           git show "origin/main:scripts/geo_common.py" > /tmp/geo_common.py
@@ -150,12 +165,19 @@ jobs:
 
       - name: Amend rolling commit and force-push
         id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add ${{ inputs.outputs }}
           git diff --cached --quiet && echo "No change — skipping" && exit 0
           git commit --amend --no-edit --date=now
+          # Push credentials for this step only: git reads GIT_CONFIG_* from the
+          # environment, so no token is written to disk for the other steps to find.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"; echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git push --force-with-lease
 
       - name: Upload to R2 (live-wpptx-org)

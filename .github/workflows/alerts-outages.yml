@@ -57,4 +57,4 @@ jobs:
         https://ornl.opendatasoft.com
       # shapely: needed to simplify ECCC (Canada) alert polygons before
       # merging them into the feed (see fetch_nws_alerts.py eccc_to_feature).
-      pip-packages: shapely
+      requirements: scripts/requirements-alerts.txt

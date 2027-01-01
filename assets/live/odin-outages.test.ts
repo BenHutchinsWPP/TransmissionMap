@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { state as StateSingleton } from '../state.js';
+import type { emit as BusEmit } from '../state-bus.js';
 
 // The gate reaches visibility.js -> url-state.js -> url-state-codec.js, which
 // reads LEGEND_FILTERS at module load; mock both ends so the chain stays out.
-// The double keeps setLayerVisibility()'s contract: state plus panel checkbox.
+// The double keeps setLayerVisibility()'s contract: state, panel checkbox, then
+// 'layer:visibility' on the bus, all before it returns. The holder carries the
+// state and bus of the module graph under test, filled by makeMap().
+const graph = vi.hoisted(() => ({} as { state: typeof StateSingleton; emit: typeof BusEmit }));
 vi.mock('../visibility.js', () => ({
-  setLayerVisibility: vi.fn(async (id: string, on: boolean) => {
-    const { state } = await import('../state.js');
-    state.layerVisibility[id] = on;
+  setLayerVisibility: vi.fn((id: string, visible: boolean) => {
+    graph.state.layerVisibility[id] = visible;
     const cb = document.querySelector<HTMLInputElement>(`input[type=checkbox][data-layer-id="${id}"]`);
-    if (cb) cb.checked = on;
+    if (cb) cb.checked = visible;
+    graph.emit('layer:visibility', { id, visible });
   }),
 }));
 
@@ -24,31 +28,79 @@ if (!HTMLDialogElement.prototype.close) {
 
 const REFRESH_MS = 15 * 60_000;
 
+type Target = { source: string; sourceLayer: string; id: string };
+
+// A map double holding a real per-feature state bag, merged by setFeatureState
+// and cleared key by key by removeFeatureState, as MapLibre does. `on` keeps the
+// handlers so a test can fire them.
 // vi.resetModules() gives odin-outages.js its OWN copy of state.js's module
 // singleton, distinct from anything imported statically at file scope here —
-// so `state` must be re-imported dynamically, in the same reset module graph,
-// after each reset.
-async function setupMap() {
+// so `state` and the bus must be re-imported dynamically, in the same reset
+// module graph, after each reset.
+async function makeMap() {
   const { state } = await import('../state.js');
-  document.body.innerHTML = '<span id="odinAge"></span>';
+  graph.state = state;
+  graph.emit = (await import('../state-bus.js')).emit;
   state.layerVisibility = { 'odin-outages': true };
+  const bags = new Map<string, Record<string, unknown>>();
+  const handlers = new Map<string, (e: unknown) => void>();
   const map = {
-    on: vi.fn(),
-    getSource: vi.fn(() => ({})),
-    setFeatureState: vi.fn(),
-    removeFeatureState: vi.fn(),
+    on: vi.fn((type: string, fn: (e: unknown) => void) => { handlers.set(type, fn); }),
+    once: vi.fn((type: string, fn: (e: unknown) => void) => { handlers.set(type, fn); }),
+    getSource: vi.fn((): object | undefined => ({})),
+    setFeatureState: vi.fn((t: Target, s: Record<string, unknown>) => {
+      bags.set(t.id, { ...bags.get(t.id), ...s });
+    }),
+    removeFeatureState: vi.fn((t: Target, key?: string) => {
+      const bag = bags.get(t.id);
+      if (!bag) return;
+      if (key === undefined) bags.delete(t.id); else delete bag[key];
+    }),
   };
   state.map = map as unknown as typeof StateSingleton.map;
-  return map;
+  return {
+    map,
+    state,
+    painted: () => bags.get('06037')?.odin_out,
+    // MapLibre rebuilds the style without its feature-state, then settles.
+    restoreContext: () => {
+      bags.clear();
+      handlers.get('webglcontextrestored')?.({});
+      handlers.get('idle')?.({});
+    },
+    loadTiles: () => handlers.get('sourcedata')!({ sourceId: 'county_boundaries', isSourceLoaded: true }),
+  };
 }
+
+async function setupMap() {
+  document.body.innerHTML = '<span id="odinAge"></span>';
+  return (await makeMap()).map;
+}
+
+async function setupWithDialog() {
+  document.body.innerHTML =
+    '<input type="checkbox" data-layer-id="odin-outages" checked>' +
+    '<span id="odinAge"></span>';
+  return makeMap();
+}
+
+// Each init listens on the document and window, which outlive a module reset.
+let removeListeners: Array<() => void> = [];
 
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-07-16T12:00:00Z'));
+  removeListeners = [document, window].map((target: EventTarget) => {
+    const spy = vi.spyOn(target, 'addEventListener');
+    return () => {
+      for (const [type, fn, opts] of spy.mock.calls) target.removeEventListener(type, fn, opts);
+    };
+  });
 });
 
 afterEach(() => {
+  removeListeners.forEach((remove) => remove());
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -212,22 +264,6 @@ describe('odin-outages', () => {
 // Past MAX_AGE_MS the layer is switched off and the reader is told why. Without
 // this the layer unpainted silently, which is indistinguishable from a fault.
 describe('odin-outages stale modal', () => {
-  async function setupWithDialog() {
-    const { state } = await import('../state.js');
-    document.body.innerHTML =
-      '<input type="checkbox" data-layer-id="odin-outages" checked>' +
-      '<span id="odinAge"></span>';
-    state.layerVisibility = { 'odin-outages': true };
-    const map = {
-      on: vi.fn(),
-      getSource: vi.fn(() => ({})),
-      setFeatureState: vi.fn(),
-      removeFeatureState: vi.fn(),
-    };
-    state.map = map as unknown as typeof StateSingleton.map;
-    return { map, state };
-  }
-
   function serveAgedHours(h: number) {
     const gen = new Date(Date.now() - h * 60 * 60_000).toISOString();
     vi.stubGlobal('fetch', vi.fn(async () => ({
@@ -328,5 +364,313 @@ describe('odin-outages stale modal', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(dlg().open).toBe(false);
+  });
+});
+
+// ── Stale-data gate across polls, switches and tile loads ────────────────────
+describe('odin-outages stale-data gate', () => {
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+  // A feed answer for one county; an undefined `gen` makes an undated pull.
+  const answer = (gen: string | undefined, out = 1200) => async (_url?: unknown, _init?: RequestInit) => ({
+    ok: true,
+    json: async () => ({ generated_utc: gen, counties: { '06037': [out, 3] } }),
+  });
+  // A request that settles only if its signal aborts it.
+  const hang = (_url?: unknown, init?: RequestInit) => new Promise<never>((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const fail = async () => { throw new Error('network down'); };
+
+  const dlg = () => document.getElementById('odinStaleDialog') as HTMLDialogElement;
+  const tickBox = () => {
+    const box = document.querySelector<HTMLInputElement>('input[data-layer-id="odin-outages"]')!;
+    box.checked = true;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const accept = async () => {
+    document.getElementById('odinStaleReenable')!
+      .dispatchEvent(new Event('click', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  // Loads the layer against a feed that answers with `first`.
+  async function start(first: ReturnType<typeof answer>) {
+    const h = await setupWithDialog();
+    const feed = vi.fn(first);
+    vi.stubGlobal('fetch', feed);
+    const mod = await import('./odin-outages.js');
+    mod.initOdinOutages();
+    await vi.advanceTimersByTimeAsync(0);
+    const { setLayerVisibility } = await import('../visibility.js');
+    const setVisible = (on: boolean) => { void setLayerVisibility('odin-outages', on); };
+    return { ...h, feed, mod, setVisible };
+  }
+  type Loaded = Awaited<ReturnType<typeof start>>;
+
+  function expectFreshOnScreen(h: Loaded) {
+    expect(h.painted()).toBe(1200);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(dlg().open).toBe(false);
+  }
+
+  function expectSwitchedOffWithDialog(h: Loaded) {
+    expect(h.state.layerVisibility['odin-outages']).toBe(false);
+    expect(dlg().open).toBe(true);
+  }
+
+  // An 8 h old pull that the reader has accepted.
+  async function startAccepted() {
+    const h = await start(answer(ago(8 * HOUR)));
+    expect(h.painted()).toBeUndefined();
+    expectSwitchedOffWithDialog(h);
+    await accept();
+    expect(h.painted()).toBe(1200);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    return h;
+  }
+
+  // A pull painted 2 min inside the cutoff, then 3 min with no answer from the feed.
+  async function startCrossingCutoff() {
+    const h = await start(answer(ago(6 * HOUR - 2 * MIN)));
+    expectFreshOnScreen(h);
+    h.feed.mockImplementation(hang);
+    await vi.advanceTimersByTimeAsync(3 * MIN);
+    return h;
+  }
+
+  it('D1: accepted stale data stays painted through the next poll', async () => {
+    const h = await startAccepted();
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.feed.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(h.painted()).toBe(1200);
+  });
+
+  it('D2: accepted stale data stays painted when the next poll fails', async () => {
+    const h = await startAccepted();
+    h.feed.mockImplementation(fail);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.feed.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(h.painted()).toBe(1200);
+  });
+
+  // Catches outages going blank under a live legend after the browser resets the GPU.
+  it('paints accepted stale data again after a WebGL context restore', async () => {
+    const h = await startAccepted();
+    h.restoreContext();
+    expect(h.painted()).toBe(1200);
+  });
+
+  it('a WebGL context restore does not paint a pull past the cutoff', async () => {
+    const h = await startCrossingCutoff();
+    h.restoreContext();
+    expect(h.painted()).toBeUndefined();
+  });
+
+  // Catches outages staying blank until the first poll when the source comes after boot.
+  it('asks the feed once and paints when the county source appears after boot', async () => {
+    const h = await setupWithDialog();
+    h.map.getSource.mockReturnValue(undefined);
+    const feed = vi.fn(answer(ago(0)));
+    vi.stubGlobal('fetch', feed);
+    (await import('./odin-outages.js')).initOdinOutages();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(feed).not.toHaveBeenCalled();
+
+    h.map.getSource.mockReturnValue({});
+    h.loadTiles();
+    h.loadTiles();
+    await vi.advanceTimersByTimeAsync(0);
+    h.loadTiles();
+    expect(feed).toHaveBeenCalledTimes(1);
+    expect(h.painted()).toBe(1200);
+  });
+
+  it('D4: a pull that aged out on a failed poll is painted when the reader accepts it', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    h.feed.mockImplementation(fail);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.painted()).toBeUndefined();
+    expectSwitchedOffWithDialog(h);
+    await accept();
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(h.painted()).toBe(1200);
+  });
+
+  it('D5: a pull crossing the cutoff in an open tab is taken down within minutes', async () => {
+    const h = await start(answer(ago(6 * HOUR - 2 * MIN)));
+    expectFreshOnScreen(h);
+    await vi.advanceTimersByTimeAsync(4 * MIN);
+    expect(h.painted()).toBeUndefined();
+    expectSwitchedOffWithDialog(h);
+  });
+
+  it('D5: a pull past the cutoff is unpainted while its request is still pending', async () => {
+    const h = await startCrossingCutoff();
+    expect(h.painted()).toBeUndefined();
+  });
+
+  it('D5: a tile load does not paint a pull past the cutoff while its request is pending', async () => {
+    const h = await startCrossingCutoff();
+    h.loadTiles();
+    expect(h.painted()).toBeUndefined();
+  });
+
+  it('D5: a request unanswered 10 s past the cutoff check switches the layer off and warns', async () => {
+    const h = await startCrossingCutoff();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expectSwitchedOffWithDialog(h);
+  });
+
+  it('D11: a request that never settles does not stop later polls', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.feed.mockImplementation(hang);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.feed.mock.calls.length).toBeGreaterThanOrEqual(2);
+    h.feed.mockImplementation(answer(ago(0), 1500));
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.painted()).toBe(1500);
+  });
+
+  it('D6: a switch-on without a change event re-checks the age of the held pull', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.setVisible(false);
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    h.setVisible(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.painted()).toBeUndefined();
+    expectSwitchedOffWithDialog(h);
+  });
+
+  it('D9: an undated first pull is not painted and is warned about', async () => {
+    const h = await start(answer(undefined));
+    expect(h.feed).toHaveBeenCalledTimes(1);
+    expect(h.painted()).toBeUndefined();
+    expectSwitchedOffWithDialog(h);
+    expect(h.mod.odinFreshness()).toMatchObject({ held: true, ageMs: null });
+  });
+
+  it('D9: an undated pull does not replace a dated one', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.feed.mockImplementation(answer(undefined, 1500));
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.feed.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(h.painted()).toBe(1200);
+    expect(h.mod.odinFreshness().ageMs).toEqual(expect.any(Number));
+  });
+
+  it('D12: a return with a fresh pull does not mute the next warning', async () => {
+    const h = await start(answer(ago(8 * HOUR)));
+    expectSwitchedOffWithDialog(h);
+    h.feed.mockImplementation(answer(ago(0)));
+    tickBox();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.mod.odinFreshness().ageMs).toBe(0);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(dlg().open).toBe(false);
+    h.feed.mockImplementation(fail);
+    await vi.advanceTimersByTimeAsync(6 * HOUR + 15 * MIN);
+    expectSwitchedOffWithDialog(h);
+  });
+
+  it('after "Keep disabled", a switch-on paints the fresh pull the feed now serves', async () => {
+    const h = await start(answer(ago(8 * HOUR)));
+    expectSwitchedOffWithDialog(h);
+    document.getElementById('odinStaleDismiss')!.click();
+    h.feed.mockImplementation(answer(ago(0), 1500));
+    h.setVisible(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(h.painted()).toBe(1500);
+    expect(dlg().open).toBe(false);
+  });
+
+  // Catches the layer staying off although the feed is fresh again.
+  it('returns drawn at the next poll after "Keep disabled"', async () => {
+    const h = await start(answer(ago(8 * HOUR)));
+    expectSwitchedOffWithDialog(h);
+    document.getElementById('odinStaleDismiss')!.click();
+    h.feed.mockImplementation(answer(ago(-REFRESH_MS), 1500));
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(h.painted()).toBe(1500);
+    expect(dlg().open).toBe(false);
+  });
+
+  // P1
+  it('paints a fresh answer on switch-on after hours off, with no dialog', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.setVisible(false);
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    h.feed.mockImplementation(answer(ago(0), 1500));
+    h.setVisible(true);
+    tickBox();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.painted()).toBe(1500);
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    expect(dlg().open).toBe(false);
+  });
+
+  it('asks the feed once on a switch-on without a change event while the held pull is fresh', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.setVisible(false);
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    h.feed.mockImplementation(answer(ago(0), 1500));
+    h.setVisible(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.feed).toHaveBeenCalledTimes(2);
+    expect(h.painted()).toBe(1500);
+  });
+
+  // P2
+  it('neither paints nor warns when a stale pull lands while the layer is off', async () => {
+    let land!: () => void;
+    const late = answer(ago(8 * HOUR));
+    const h = await start(() => new Promise((resolve) => { land = () => resolve(late()); }));
+    h.setVisible(false);
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.mod.odinFreshness().ageMs).toBe(8 * HOUR);
+    expect(h.painted()).toBeUndefined();
+    expect(h.state.layerVisibility['odin-outages']).toBe(false);
+    expect(dlg().open).toBe(false);
+  });
+
+  it.each([
+    ['on visibilitychange', async () => { document.dispatchEvent(new Event('visibilitychange')); }],
+    ['after a clock jump with no event', async () => { await vi.advanceTimersByTimeAsync(1000); }],
+  ])('a waking page asks the feed and unpaints a stale pull %s', async (_name, wake) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.feed.mockImplementation(hang);
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    await wake();
+    expect(h.feed).toHaveBeenCalledTimes(2);
+    expect(h.painted()).toBeUndefined();
+    expect(h.state.layerVisibility['odin-outages']).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expectSwitchedOffWithDialog(h);
+  });
+
+  it('keeps a good pull painted when the next answer is stamped 2 h ahead', async () => {
+    const h = await start(answer(ago(0)));
+    expectFreshOnScreen(h);
+    h.feed.mockImplementation(answer(ago(-2 * HOUR), 1500));
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(h.feed).toHaveBeenCalledTimes(2);
+    expectFreshOnScreen(h);
   });
 });

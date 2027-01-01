@@ -3,13 +3,15 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WILDFIRE_LIVE } from './wildfire-staleness.js';
+import { BOARD_LIVE } from './wildfire-board-staleness.js';
+import { AHEAD_LIVE } from './wildfire-ahead-staleness.js';
 import { NWS_LIVE } from './nws-staleness.js';
 import { ODIN_STALE } from './odin-outages.js';
 import { staleDialog, type StaleDialogCfg } from './stale-dialog.js';
 
-// The fixture is each dialog as index.html shipped it, translated with the en strings.
+// The fixture is each dialog's markup, translated with the en strings: the first three as index.html shipped them.
 const fixture = JSON.parse(readFileSync(join(__dirname, 'stale-dialog.fixture.json'), 'utf8')) as Record<string, string>;
-const feeds = { wildfire: WILDFIRE_LIVE, nws: NWS_LIVE, odin: ODIN_STALE };
+const feeds = { wildfire: WILDFIRE_LIVE, board: BOARD_LIVE, ahead: AHEAD_LIVE, nws: NWS_LIVE, odin: ODIN_STALE };
 const locales = import.meta.glob<Record<string, string>>('../../src/i18n/locales/*.ts', { eager: true, import: 'default' });
 const norm = (html: string) => html.replace(/>\s+</g, '><').trim();
 

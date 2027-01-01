@@ -63,3 +63,84 @@ describe('pollWhileVisible', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('pollWhileVisible onWake', () => {
+  const HOURLY = 60 * 60_000;
+  const visibility = (value: 'visible' | 'hidden') =>
+    Object.defineProperty(document, 'visibilityState', { value, configurable: true });
+  // As after a sleep: the clock moves, no timer has run.
+  const jump = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  beforeEach(() => { vi.useFakeTimers(); visibility('visible'); });
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (document as { visibilityState?: string }).visibilityState;
+  });
+
+  function poll(active = () => true) {
+    const calls: string[] = [];
+    pollWhileVisible({
+      intervalMs: HOURLY, active,
+      run: () => { calls.push('run'); }, onWake: () => { calls.push('wake'); },
+    });
+    return calls;
+  }
+
+  it.each([
+    ['visibilitychange', show],
+    ['a bfcache restore', () => pageshow(true)],
+    ['a clock jump', () => { jump(11_000); vi.advanceTimersByTime(1000); }],
+  ])('runs after run on %s', (_name, wake) => {
+    const calls = poll();
+    wake();
+    expect(calls).toEqual(['run', 'wake']);
+  });
+
+  it('runs when the return gap skips the request', () => {
+    const calls = poll();
+    show();
+    vi.advanceTimersByTime(30_000);
+    show();
+    expect(calls).toEqual(['run', 'wake', 'wake']);
+  });
+
+  it('does not run on the interval', () => {
+    const calls = poll();
+    vi.advanceTimersByTime(HOURLY);
+    expect(calls).toEqual(['run']);
+  });
+
+  it('does not run on a clock jump while the page is hidden, nor on being visible after it', () => {
+    const calls = poll();
+    visibility('hidden');
+    jump(HOURLY / 2);
+    vi.advanceTimersByTime(1000);
+    visibility('visible');
+    vi.advanceTimersByTime(1000);
+    expect(calls).toEqual([]);
+  });
+
+  it('does not run on a 5 s clock gap', () => {
+    const calls = poll();
+    jump(5000);
+    vi.advanceTimersByTime(1000);
+    expect(calls).toEqual([]);
+  });
+
+  it('does not run while inactive', () => {
+    const calls = poll(() => false);
+    show();
+    pageshow(true);
+    jump(11_000);
+    vi.advanceTimersByTime(1000);
+    expect(calls).toEqual([]);
+  });
+
+  it('without onWake a clock jump sends nothing', () => {
+    const run = vi.fn();
+    pollWhileVisible({ intervalMs: HOURLY, active: () => true, run });
+    jump(11_000);
+    vi.advanceTimersByTime(1000);
+    expect(run).not.toHaveBeenCalled();
+  });
+});

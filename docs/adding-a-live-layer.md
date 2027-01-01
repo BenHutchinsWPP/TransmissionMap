@@ -42,9 +42,12 @@ everything under "Frontend".
   (`{"perimeters_us": "ok", "smoke": "failed"}`). A successful pull with one
   dead upstream must not render as a calm day — the legend surfaces this.
   Alongside it, stamp a top-level `feed_last_ok` map (subfeed → ISO time of
-  its last successful pull; on failure carry the previous output's stamp via
-  `geo_common.read_prev_feed_last_ok()`) so the legend chip can show outage
-  duration ("… down 3h").
+  its last successful pull, the previous output's stamp after a failure) so the
+  legend chip can show outage duration ("… down 3h").
+  `geo_common.run_sub_feed()` runs one upstream and keeps its last good features
+  after a bad pull; `geo_common.write_live_feed()` stamps the two maps and the
+  top-level `generated_utc`, then writes the file atomically. The script itself
+  stamps `generated_utc` on its features.
 - Degrade, don't crash: an upstream that 500s should produce a stamped file
   with that feed marked failed, not an empty file.
 
@@ -66,7 +69,7 @@ jobs:
       scripts: scripts/fetch_<name>.py
       outputs: data/layers/<name>.geojson
       endpoints: https://upstream.example.gov   # pre-flight connectivity check
-      pip-packages: ""                          # only if the script needs deps
+      requirements: ""                          # a hashed requirements file on main, only if the script needs deps
 ```
 
 Three things that are easy to miss:
@@ -161,9 +164,11 @@ Then wire it in `assets/ui/ui-legends.ts` (see the "Live-data age readout"
 block). If the feed has a `feed_status` map, add the chip → upstream mapping to
 `CHIP_FEEDS` so a degraded upstream is visible.
 
-The chip's stale edge is the feed's kill-switch cutoff: pass `relAge()` the
-exported config's `maxAgeMs` (`<NAME>_LIVE.maxAgeMs`, step 7), never a literal,
-so the chip turns red exactly when the kill switch fires.
+The chip's colour is `chipLevel(pullAgeMs(utc), freshMs, maxAgeMs, degraded)`
+(`assets/live/feed-age.ts`). Its stale edge is the feed's kill-switch cutoff:
+pass the exported config's `maxAgeMs` (`<NAME>_LIVE.maxAgeMs`, step 7), never a
+literal, so the chip turns red exactly when the kill switch fires. `relAge(utc)`
+gives the chip's text and the pull time for its title.
 
 #### Two clocks: pull time vs valid time
 
@@ -225,9 +230,19 @@ the config to `LIVE_CONFIGS` in `assets/live/live-staleness.test.ts`, which chec
 that and the dialog ids.
 
 It auto-refetches on an interval and on return-to-page (mobile browsers freeze
-background timers) — through `pollWhileVisible()` in `assets/live/live-poll.ts` — and when the data is older than `maxAgeMs` it **auto-hides
-every layer on that source** and shows a blocking modal until the user
-explicitly accepts the risk. `staleDialog()` (`assets/live/stale-dialog.ts`) builds the
+background timers) — through `pollWhileVisible()` in `assets/live/live-poll.ts` — and when the page wakes
+(shown again, or a sleeping computer back with the page visible) the held data's age is judged right after that
+request. When the data is older than `maxAgeMs`, or carries no readable `generated_utc`, the feed's freshness gate
+(`assets/live/freshness-gate.ts`) empties the source at once and asks the feed. A fresh answer is drawn; with an old
+or failed answer, or none within 10 s, it **auto-hides every layer on that source** and shows a blocking modal until
+the user explicitly accepts the risk. A pull that lands that old, with the feed not being asked, hides them at once.
+While a layer the gate hid is still off, the feed stays polled, and a fresh pull brings that layer back and closes the
+modal. It stays off when the user has switched it since, when a view was applied (Reset, Undo, a story, a link), or when
+another layer of its `exclusiveGroup` is on. Code that switches layers off for a view of its own without `applyView()`
+also calls `setLayerVisibility(id, false, false)` for those already off, as `assets/ui/wildfire-open.ts` does.
+The held features stay in `state.sourcesData`, so tables and age chips still read them. Switching a loaded layer back
+on also asks the feed at once. Anything that draws the pull from somewhere other than the source hooks in through
+the config's `clear` and `draw`. `staleDialog()` (`assets/live/stale-dialog.ts`) builds the
 `<dialog>`; add `stale.<name>.title`, `.body1` (with the `<strong id="<name>StaleAge">`
 element) and `.body2` to every locale, and the feed to `StaleDialogCfg['feed']` and to `ORDER` in `stale-dialog.ts`.
 
@@ -242,11 +257,19 @@ pollWhileVisible({ intervalMs: 10 * 60_000, active: isVisible, run: refetch });
 ```
 
 `run` keeps its own in-flight guard; `active` is "is the layer on?", so a
-hidden layer never polls. Pick the staleness response by risk:
+hidden layer never polls. A feed with its own fetch behind a gate passes
+`active: () => gate.pollActive()`, which also covers a layer waiting to return, and
+`onWake: () => gate.check()`, so a woken page judges the held pull right after
+the request goes out. Pick the staleness response by risk:
 
-- **Safety-relevant** (outages): copy `odin-outages.ts` — not painted past
-  `MAX_AGE_MS`, layer switched off, `#odinStaleDialog` modal until the user
-  accepts the risk.
+- **Safety-relevant** (outages): use the gate, `freshnessGate()`
+  (`assets/live/freshness-gate.ts`) — not painted past `maxAgeMs`, layers
+  switched off, stale modal until the user accepts the risk or fresh data brings
+  the layers back. The feed gives it
+  four hooks: `held` (the pull it holds, with its time), `clear` (take it off the
+  map and keep it), `draw` (paint it) and `ask` (send a request, or join the one
+  in flight). It asks `mayDraw()` before every paint and calls `settled()`
+  when a request ends. `odin-outages.ts` is the example.
 - **Cosmetic** (a temperature field): copy `weather-live.ts` — keep painting,
   turn the age chip red, console warning only. There's no "wrong evacuation
   decision" risk from a stale temperature field.

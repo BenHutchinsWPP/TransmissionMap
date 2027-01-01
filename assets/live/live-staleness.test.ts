@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fmtAge, fmtAgeShort, downFor, feedIssue, initLiveStaleness } from './live-staleness.js';
+import { fmtAge, fmtAgeShort, downFor, feedIssue } from './feed-age.js';
+import { initLiveStaleness } from './live-staleness.js';
 import { state } from '../state.js';
 import { emit, on } from '../state-bus.js';
 import { WILDFIRE_LIVE } from './wildfire-staleness.js';
+import { BOARD_LIVE } from './wildfire-board-staleness.js';
+import { AHEAD_LIVE } from './wildfire-ahead-staleness.js';
 import { NWS_LIVE } from './nws-staleness.js';
 import { ODIN_STALE } from './odin-outages.js';
 import { staleDialog, type StaleDialogCfg } from './stale-dialog.js';
@@ -27,6 +30,10 @@ if (!HTMLDialogElement.prototype.showModal) {
 if (!HTMLDialogElement.prototype.close) {
   HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
 }
+
+// Every gate of this file listens to the one document: none may still wait to
+// return, and so poll, in a later test.
+afterEach(() => { emit('view:applied'); });
 
 let seq = 0;
 function uniqueKey(): string {
@@ -245,7 +252,8 @@ describe('staleness gate on a switch-on (Undo, a link)', () => {
     emit('layer:visibility', { id, visible: true });
   }
 
-  it('a stale layer switched on without a change event is switched off with the modal, once', async () => {
+  it('a stale layer switched on without a change event is switched off with the modal after 10 s, once', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
     const t = setupTest();
     state.layerVisibility[t.layerId] = false;
     t.init();
@@ -260,7 +268,10 @@ describe('staleness gate on a switch-on (Undo, a link)', () => {
     switchOn(t.layerId);
     switchOn(t.layerId);
     expect(state.layerVisibility[t.layerId]).toBe(true);   // vetted after the switch lands
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.layerVisibility[t.layerId]).toBe(true);   // the feed is being asked
+    expect(showModal).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
 
     expect(state.layerVisibility[t.layerId]).toBe(false);
     expect(showModal).toHaveBeenCalledTimes(1);
@@ -279,6 +290,131 @@ describe('staleness gate on a switch-on (Undo, a link)', () => {
   });
 });
 
+describe('a switch-on asks the feed', () => {
+  const HOUR = 60 * 60_000;
+  const pull = (utc: string) =>
+    [{ type: 'Feature', properties: { generated_utc: utc }, geometry: null }] as unknown as GeoJSON.Feature[];
+
+  // The layer is off and holds a pull of the given age; the feed serves one stamped now.
+  function heldPull(ageMs: number, loaded = true) {
+    const t = setupTest();
+    state.layerVisibility[t.layerId] = false;
+    t.init();
+    state.sourcesData[t.sourceKey] = pull(new Date(Date.now() - ageMs).toISOString());
+    if (loaded) state.sourcesLoaded[t.sourceKey] = true;
+    const utc = new Date().toISOString();
+    const current = pull(utc);
+    const fetchMock = vi.fn(async () => ({
+      ok: true, json: async () => ({ type: 'FeatureCollection', generated_utc: utc, features: current }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const switchOn = () => {
+      state.layerVisibility[t.layerId] = true;
+      emit('layer:visibility', { id: t.layerId, visible: true });
+    };
+    return { t, current, fetchMock, switchOn };
+  }
+
+  it('a pull inside the cutoff is replaced by the current one', async () => {
+    const { t, current, switchOn } = heldPull(2 * HOUR);
+    switchOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.sourcesData[t.sourceKey]).toEqual(current);
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+  });
+
+  it('a pull past the cutoff waits for the answer, and the current one is drawn with no dialog', async () => {
+    const { t, current, switchOn } = heldPull(7 * HOUR);
+    const dlg = document.getElementById(t.dialogId) as HTMLDialogElement;
+    switchOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(t.src.setData.mock.lastCall![0].features).toEqual(current);
+    expect(dlg.open).toBe(false);
+  });
+
+  it('the first load is left to ensureLayerData', async () => {
+    const { fetchMock, switchOn } = heldPull(2 * HOUR, false);
+    switchOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('a stale pull asks the feed before it warns', () => {
+  const HOUR = 60 * 60_000;
+  const pull = (utc: string) =>
+    [{ type: 'Feature', properties: { generated_utc: utc }, geometry: null }] as unknown as GeoJSON.Feature[];
+  const reply = (utc: string) =>
+    ({ ok: true, json: async () => ({ type: 'FeatureCollection', generated_utc: utc, features: pull(utc) }) });
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('after "Keep disabled", a switch-on draws the fresh pull the feed now serves', async () => {
+    const t = setupTest();
+    t.init();
+    state.sourcesData[t.sourceKey] = pull(new Date(Date.now() - 7 * HOUR).toISOString());
+    state.sourcesLoaded[t.sourceKey] = true;
+    fireLayerData(t.sourceKey);
+    const dlg = document.getElementById(t.dialogId) as HTMLDialogElement;
+    expect(dlg.open).toBe(true);
+    document.getElementById(t.dismissId)!.click();
+
+    const utc = new Date().toISOString();
+    vi.stubGlobal('fetch', vi.fn(async () => reply(utc)));
+    state.layerVisibility[t.layerId] = true;
+    emit('layer:visibility', { id: t.layerId, visible: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(t.src.setData.mock.lastCall![0].features).toEqual(pull(utc));
+    expect(dlg.open).toBe(false);
+  });
+
+  // A layer switched on over a pull that has passed the cutoff, the feed not answering until answer().
+  async function switchedOnStale() {
+    const t = setupTest();
+    state.layerVisibility[t.layerId] = false;
+    t.init();
+    const utc = new Date().toISOString();
+    const held = pull(utc);
+    state.sourcesData[t.sourceKey] = held;
+    state.sourcesLoaded[t.sourceKey] = true;
+    let land!: (r: unknown) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { land = resolve; })));
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    state.layerVisibility[t.layerId] = true;
+    emit('layer:visibility', { id: t.layerId, visible: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const answer = async () => { land(reply(utc)); await vi.advanceTimersByTimeAsync(0); };
+    const drawn = () => t.src.setData.mock.lastCall?.[0].features;
+    const dlg = document.getElementById(t.dialogId) as HTMLDialogElement;
+    return { t, held, answer, drawn, dlg };
+  }
+
+  it('draws nothing while the feed is silent, and warns at 10 s', async () => {
+    const { t, held, drawn, dlg } = await switchedOnStale();
+    expect(drawn()).toEqual([]);
+    expect(state.sourcesData[t.sourceKey]).toBe(held);
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(dlg.open).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state.layerVisibility[t.layerId]).toBe(false);
+    expect(dlg.open).toBe(true);
+  });
+
+  it('accepting fills the source again, and an unchanged answer leaves it filled', async () => {
+    const { t, held, answer, drawn } = await switchedOnStale();
+    await vi.advanceTimersByTimeAsync(10_000);
+    document.getElementById(t.reenableId)!.click();
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(drawn()).toEqual(held);
+    await answer();
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(drawn()).toEqual(held);
+  });
+});
+
 describe('refetchLive (via the refresh-interval timer)', () => {
   it('successful fetch with a newer generated_utc calls setData, updates state, and emits layer:data', async () => {
     const t = setupTest();
@@ -290,6 +426,7 @@ describe('refetchLive (via the refresh-interval timer)', () => {
     const payload = {
       type: 'FeatureCollection',
       generated_utc: newer,
+      lines_date: '2026-10-03', sample: true, board: { heat_places: 2 },
       features: [{ type: 'Feature', properties: { generated_utc: newer }, geometry: null }],
     };
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => payload }));
@@ -303,7 +440,7 @@ describe('refetchLive (via the refresh-interval timer)', () => {
 
     expect(t.src.setData).toHaveBeenCalledTimes(1);
     expect(state.sourcesData[t.sourceKey]).toEqual(payload.features);
-    expect(state.liveFcMeta[t.sourceKey]?.generated_utc).toBe(newer);
+    expect(state.liveFcMeta[t.sourceKey]).toMatchObject({ generated_utc: newer, lines_date: '2026-10-03', sample: true, board: { heat_places: 2 } });
     expect(dispatchSpy).toHaveBeenCalledWith(t.sourceKey);
   });
 
@@ -370,10 +507,118 @@ describe('refetchLive (via the refresh-interval timer)', () => {
   });
 });
 
-const LIVE_CONFIGS = { WILDFIRE_LIVE, NWS_LIVE };
+describe('a waking page', () => {
+  const HOUR = 60 * 60_000;
+  const pull = (utc: string) =>
+    [{ type: 'Feature', properties: { generated_utc: utc }, geometry: null }] as unknown as GeoJSON.Feature[];
+
+  afterEach(() => {
+    delete (document as { visibilityState?: string }).visibilityState;
+    vi.unstubAllGlobals();
+  });
+
+  const wakes = [
+    ['on visibilitychange', async () => { document.dispatchEvent(new Event('visibilitychange')); }],
+    ['after a clock jump with no event', async () => { await vi.advanceTimersByTimeAsync(1000); }],
+  ] as const;
+
+  // A fresh pull on screen, then the clock past the cutoff; the request stays
+  // open until land() answers it with a pull stamped at that moment.
+  function asleep() {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    const t = setupTest();
+    t.init();
+    state.sourcesData[t.sourceKey] = pull(new Date().toISOString());
+    state.sourcesLoaded[t.sourceKey] = true;
+    fireLayerData(t.sourceKey);
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    let answer!: (reply: unknown) => void;
+    const fetchMock = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const land = async () => {
+      const utc = new Date().toISOString();
+      answer({ ok: true, json: async () => ({ type: 'FeatureCollection', generated_utc: utc, features: pull(utc) }) });
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    const dlg = document.getElementById(t.dialogId) as HTMLDialogElement;
+    return { t, fetchMock, land, dlg };
+  }
+
+  it.each(wakes)('asks the feed and takes a stale pull down %s', async (_name, wake) => {
+    const { t, fetchMock, dlg } = asleep();
+    await wake();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(t.src.setData.mock.lastCall![0].features).toEqual([]);
+    expect(dlg.open).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state.layerVisibility[t.layerId]).toBe(false);
+    expect(dlg.open).toBe(true);
+  });
+
+  it('accepting after the fresh answer restores the layer and a later stale pull warns again', async () => {
+    const { t, land, dlg } = asleep();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(t.src.setData.mock.lastCall![0].features).toEqual([]);
+    expect(dlg.open).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state.layerVisibility[t.layerId]).toBe(false);
+    expect(dlg.open).toBe(true);
+    await land();
+    document.getElementById(t.reenableId)!.click();
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(dlg.open).toBe(false);
+    vi.setSystemTime(Date.now() + 7 * HOUR);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.layerVisibility[t.layerId]).toBe(false);
+    expect(dlg.open).toBe(true);
+  });
+});
+
+describe('a layer switched off for old data', () => {
+  const HOUR = 60 * 60_000;
+  const pull = (utc: string) =>
+    [{ type: 'Feature', properties: { generated_utc: utc }, geometry: null }] as unknown as GeoJSON.Feature[];
+
+  afterEach(() => {
+    delete (document as { visibilityState?: string }).visibilityState;
+    vi.unstubAllGlobals();
+  });
+
+  // Catches the layer staying off although the feed is fresh again.
+  it.each([
+    ['at the next poll', (refreshMs: number) => vi.advanceTimersByTimeAsync(refreshMs)],
+    ['when the page is shown again', async () => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+    }],
+  ])('returns drawn after "Keep disabled" %s', async (_name, pass) => {
+    const t = setupTest();
+    t.init();
+    state.sourcesData[t.sourceKey] = pull(new Date(Date.now() - 7 * HOUR).toISOString());
+    state.sourcesLoaded[t.sourceKey] = true;
+    fireLayerData(t.sourceKey);
+    const dlg = document.getElementById(t.dialogId) as HTMLDialogElement;
+    document.getElementById(t.dismissId)!.click();
+    expect(state.layerVisibility[t.layerId]).toBe(false);
+
+    const utc = new Date().toISOString();
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true, json: async () => ({ type: 'FeatureCollection', generated_utc: utc, features: pull(utc) }),
+    })));
+    await pass(t.refreshMs);
+
+    expect(state.layerVisibility[t.layerId]).toBe(true);
+    expect(t.src.setData.mock.lastCall![0].features).toEqual(pull(utc));
+    expect(dlg.open).toBe(false);
+  });
+});
+
+const LIVE_CONFIGS = { WILDFIRE_LIVE, BOARD_LIVE, AHEAD_LIVE, NWS_LIVE };
 
 describe('DOM-id drift-guard', () => {
-  it('every id referenced by the wildfire/nws/odin staleness configs exists in the built, translated dialog', () => {
+  it('every id referenced by the wildfire/board/ahead/nws/odin staleness configs exists in the built, translated dialog', () => {
     // Other tests in this file reset document.body, so build each dialog from its config afresh.
     document.body.innerHTML = '';
     const feeds = [

@@ -36,6 +36,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+from geo_common import write_json_atomic
+
 # GitHub-hosted runners sometimes have a broken/unreachable IPv6 route while
 # IPv4 works fine; urllib picks whichever getaddrinfo() returns first, which
 # is often the AAAA record, causing "Network is unreachable" (errno 101).
@@ -132,8 +134,9 @@ def build_snapshot(results: list[dict], source_modified: str | None, now: dateti
     snapshot dict. Each row is ONE outage record; the county/utility aggregates
     that drive the choropleth are derived here from the same rows that populate
     the popup incident cards, so the two can never disagree.
-    Raises ValueError if `results` is empty (treated as upstream failure —
-    a genuine zero-outage nationwide snapshot is essentially impossible)."""
+    Raises ValueError if `results` is empty or no row has a usable county FIPS
+    (treated as upstream failure — a genuine zero-outage nationwide snapshot is
+    essentially impossible)."""
     if not results:
         raise ValueError("empty results — treating as upstream failure, not zero outages")
 
@@ -186,6 +189,9 @@ def build_snapshot(results: list[dict], source_modified: str | None, now: dateti
         records.setdefault(fips, []).append({k: row.get(k) for k in CARD_FIELDS})
 
         total += out
+
+    if not counties:
+        raise ValueError(f"no usable county FIPS in {len(results)} rows")
 
     for fips, county in counties.items():
         utils = sorted(
@@ -349,8 +355,7 @@ def main():
         print(f"ERROR: {e} — refusing to write (keeping last good snapshot)", file=sys.stderr)
         sys.exit(1)
 
-    with open(args.output, "w") as f:
-        json.dump(snapshot, f, separators=(",", ":"))
+    write_json_atomic(snapshot, args.output)
 
     print(
         f"Wrote {snapshot['county_count']} counties "

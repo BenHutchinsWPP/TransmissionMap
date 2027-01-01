@@ -63,7 +63,13 @@ msl = Pa. Asserted, not assumed, on every decode.
 Degrades per-variable: a raw param fetch failure marks that param "failed";
 every variable depending on it is marked "failed" too and its prior output
 files are left untouched, but variables whose deps all succeeded still
-publish. Exits 0 either way — a dead upstream should not break the cron job.
+publish, at every step that has their params. When no variable could be baked,
+only feed_status changes in meta.json, so generated_utc stays the time of the
+last bake.
+
+Exits 0 when at least one variable was baked. Exits 1 after writing feed_status
+when none was, so the workflow tries again and the run turns red. An unexpected
+error also exits 1 and leaves meta.json as it was.
 """
 import argparse
 import gzip
@@ -71,6 +77,7 @@ import io
 import json
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -93,6 +100,9 @@ MAX_STEP_H = 120
 BACK_HOURS = 6      # time-slider range baked before the base "now" step
 FORWARD_HOURS = 24  # …and beyond it (all steps come from the same model run)
 MAX_CYCLES_BACK = 16  # ~4 days; the newest published cycle wins almost always
+# No further cycle is asked for after this many seconds, so that three tries on
+# a host that does not answer, and the push, fit in the job's 10 minutes.
+SELECT_BUDGET_S = 60
 
 # ─── Output grid ───────────────────────────────────────────────────────────
 # Native GFS grid, global 0.25 deg, 1440x721.
@@ -318,9 +328,9 @@ def parse_idx(text):
     return recs
 
 
-def fetch_index(cycle, step):
+def fetch_index(cycle, step, timeout=30):
     url = base_url(cycle, step) + ".idx"
-    raw = http_get(url, timeout=30).decode()
+    raw = http_get(url, timeout=timeout).decode()
     return parse_idx(raw)
 
 
@@ -340,10 +350,15 @@ def select_cycle(now):
     -> (cycle, step, records) or (None, None, None)."""
     needed = [(RAW_SPECS[p]["param"], RAW_SPECS[p]["level"]) for p in RAW_SPECS]
     fallback = None
+    deadline = time.monotonic() + SELECT_BUDGET_S
     for cycle in cycles_newest_first(now, MAX_CYCLES_BACK):
+        if time.monotonic() >= deadline:
+            print(f"  {SELECT_BUDGET_S} s passed; asking for no older cycle")
+            break
         step = nearest_step(cycle, now)
         try:
-            records = fetch_index(cycle, step)
+            # The timeout counts for each address of the host in turn, up to eight.
+            records = fetch_index(cycle, step, timeout=10)
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
             print(f"  {cycle:%Y-%m-%d %HZ} step f{step:03d}: no index ({e})")
             continue
@@ -631,12 +646,13 @@ def main():
     steps_list = prev_meta.get("steps") or []
     if computed and base_cycle is not None:
         ok_vars = [n for n in VARIABLES if status.get(n) == "ok"]
+        step_params = sorted({p for n in ok_vars for p in VARIABLES[n]["deps"]})
 
         def bake_step(s):
             """One non-base step: fetch its index + params, bake every ok var."""
             records_s = fetch_index(base_cycle, s)
             raws = {}
-            for param in needed_params:
+            for param in step_params:
                 spec = RAW_SPECS[param]
                 rec = find_record(records_s, spec["param"], spec["level"])
                 if rec is None:
@@ -693,8 +709,13 @@ def main():
         "vars": vars_meta,
         "steps": steps_list,
     }
+    if not computed:
+        # Nothing was baked: the previous stamps still describe the files.
+        meta = {**prev_meta, "feed_status": status}
     write_json_atomic(meta, meta_path, indent=1)
     print(f"\nWrote {meta_path}  feed_status={status}")
+    if not computed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
