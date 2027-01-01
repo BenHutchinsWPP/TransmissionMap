@@ -15,7 +15,8 @@
 //   lineGeometry(layerId, fid)      IDX → the GEO part holding the row → one row
 //                                   through the offset index
 //   chainGeometry(layerId, fid)     the way's chain in order (CHAINS, by chain
-//                                   statistics), each way's geometry and `rev`
+//                                   statistics), each way's geometry and `rev`, and the
+//                                   `snapshot` date of the build they were read from
 //   selectionGeometry(layerId, fids, bbox)  ≤ 1,000 ids: ≤ 20 one by one, more by
 //                                   the cheaper of two plans (`selectionPlan`, planned
 //                                   bytes from the footers and the bbox page index):
@@ -51,7 +52,7 @@ export type LineOutcome<T> = { ok: true; result: T } | { ok: false; reason: Line
 
 export interface IdxRow { row: number; length_km: number; chain: number; circuits: number; geometry?: 'line' | 'polygon' }
 export interface ChainWay { fid: string | number; rev: boolean; length_km: number; geometry: GeoJSON.Geometry }
-export interface Chain { chain: number; ways: ChainWay[]; startSub: number | null; endSub: number | null }
+export interface Chain { chain: number; ways: ChainWay[]; startSub: number | null; endSub: number | null; snapshot: string | null }
 export interface Selection { geometries: Map<string, GeoJSON.Geometry>; missing: (string | number)[] }
 export type Bbox = [number, number, number, number];
 
@@ -203,7 +204,7 @@ export function chainGeometry(layerId: string, fid: string | number): Promise<Li
       if (!g || String(g.fid) !== String(m.fid)) throw new Fail('stale-build');
       return { fid: typeof m.fid === 'bigint' ? Number(m.fid) : m.fid as string | number, rev: m.rev, length_km: m.length_km, geometry: g.geometry };
     });
-    return { chain: hit.chain, ways, startSub, endSub };
+    return { chain: hit.chain, ways, startSub, endSub, snapshot: ds.snapshot };
   });
 }
 

@@ -13,6 +13,10 @@ Map of this folder; each file's header comment is the source of truth.
     archive at its max zoom (the 1–4 tiles within 1.5 km of the end; pmtiles + `@mapbox/vector-tile`), whether or not the
     map has drawn it; null → the Line tab links the OSM id; also `substationPointsIn`/`substationPointsNear` (the substation points around a place, for the route planner's OpenStreetMap snap)
   - `along.ts` — walking the true geometry (pure): `assembleWays`, `pointAt`/`sliceAt`, `densify`, `faultPosition`, `orientEnds`
+  - `line-fires.ts` — `lineFires` (pure): the fire history rows of a chain or one way as bars in metres from end A, per
+    fire and as one union, with the ways outside the history's scope and those whose rows have no place on them
+  - `way-records.ts` — `wayRecords`: voltage, placement and country of OSM ways from the columns file of
+    `osm_transmission_lines` (the line files hold none), reading the row groups that meet the ways' box
   - `profile.ts` — `lineProfile`: densify at max(30 m, L / 4,999), USGS 3DEP, Terrarium for what 3DEP left empty, a
     source per sample and null (a gap) where neither answered; `profileStats` (2 m hysteresis), `profileCsv`
   - `fixtures/make-fixtures.py` — the mini line files `line-read.test.ts` reads (runs `build_line_parquet.py --fixture`)

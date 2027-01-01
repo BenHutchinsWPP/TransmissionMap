@@ -48,6 +48,36 @@
 .lt-prof-foot { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1.4fr); gap: 8px 18px; align-items: start; }
 @media (max-width: 760px) { .lt-prof-foot { grid-template-columns: minmax(0, 1fr); } }
 .lt-prof-credit { margin: 6px 0 0; color: var(--text-light); font-size: var(--text-xs); overflow-wrap: anywhere; }
+/* Recorded fires (line-fires-section.ts): one row per fire, a fixed label column, the track, the miles; the
+   crosshair lies over the track column of all rows. */
+.lt-fires { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--panel-border); display: flex; flex-direction: column; gap: 6px; }
+.lt-fires:focus { outline: none; }
+.lt-fires p { margin: 0; }
+.lt-fires .td-btn { white-space: normal; }
+.lt-fires-planning { font-weight: 600; }
+.lt-fires-note, .lt-fires-readout { color: var(--text-mid); }
+.lt-fires-credit { color: var(--text-light); font-size: var(--text-xs); }
+.lt-fires-strip { --lt-label: 11em; --lt-miles: 5.5em; display: flex; flex-direction: column; gap: 2px; }
+.lt-fires-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lt-fires-rows { position: relative; display: flex; flex-direction: column; gap: 2px; }
+.lt-fires-row { display: grid; grid-template-columns: var(--lt-label) minmax(0, 1fr) var(--lt-miles); gap: 8px; align-items: center; }
+.lt-fires-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-fires-track { position: relative; height: 14px; background: #f1f5f9; touch-action: pan-y; cursor: crosshair; }
+.lt-fires-bar { position: absolute; top: 2px; bottom: 2px; min-width: 2px; background: #c2410c; pointer-events: none; }
+.lt-fires-all .lt-fires-bar { background: #7c2d12; }
+.lt-fires-all { font-weight: 600; }
+.lt-fires-row--on .lt-fires-label { font-weight: 700; }
+.lt-fires-row--on .lt-fires-bar { outline: 2px solid #0f172a; }
+.lt-fires-miles { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lt-fires-cursor { position: absolute; top: 0; bottom: 0; inset-inline-start: calc(var(--lt-label) + 8px); inset-inline-end: calc(var(--lt-miles) + 8px); pointer-events: none; }
+.lt-fires-cursor-line { position: absolute; top: 0; bottom: 0; width: 1px; background: #0f172a; }
+.lt-fires-ends { display: flex; justify-content: space-between; color: var(--text-light); font-size: var(--text-xs); }
+.lt-fires-readout { min-height: 1.4em; font-variant-numeric: tabular-nums; }
+.lt-fires-there { display: block; overflow-wrap: anywhere; }
+/* Opened from the Past view: the way back above the title, the locator under the fires. */
+.lt-back { margin-bottom: 6px; }
+.lt-fires + .lt-grid { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--panel-border); }
+@media (max-width: 640px) { .lt-fires-strip { --lt-label: 7em; } }
 @media (pointer: coarse) {
   .lt-num { min-height: 40px; font-size: 16px; }
   .lt .td-btn { min-height: 40px; }

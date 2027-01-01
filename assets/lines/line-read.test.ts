@@ -129,6 +129,12 @@ describe('chainGeometry', () => {
     const got = await chainGeometry(OSM, 1005);
     expect(got.ok && got.result.ways.map(w => w.fid)).toEqual([1005]);
   });
+
+  it('carries the date of the build it was read from', async () => {
+    index = index.replaceAll('"snapshot": null', '"snapshot": "2026-11-30"');
+    const got = await chainGeometry(OSM, 21);
+    expect(got.ok && got.result.snapshot).toBe('2026-11-30');
+  });
 });
 
 describe('selectionGeometry', () => {

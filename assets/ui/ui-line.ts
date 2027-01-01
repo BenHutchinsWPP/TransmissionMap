@@ -2,7 +2,11 @@
 // Role: the fault locator (docs/line-tools.md) and the
 //       elevation profile (line-profile.ts) for one
 //       transmission line of a layer with line GeoParquet (LayerDef.data.analysis),
-//       opened from the popup's "Line tools" button through line-open.ts.
+//       opened from the popup's "Line tools" button through line-open.ts, or by
+//       popup.ts's click on a line in the wildfire Past view (`fromPast`: a
+//       "‹ Past fires" button above the title brings the table tab into view,
+//       Recorded fires stands above the locator and loads at once, and a line
+//       that cannot be read says so of the fire history too).
 //   openLineTools(req, from)   read the line's chain (lines/line-read.ts
 //       chainGeometry + lookup), show it — ways, length, the ends A and B (HIFLD:
 //       SUB_1 / SUB_2, placed at the ends by the HIFLD substations of those
@@ -15,33 +19,43 @@
 //       of the line length). Locate walks the TRUE geometry (lines/along.ts): a
 //       pin per distance with its coordinates (copy, zoom, add to My Data), the
 //       uncertainty span drawn on the line, and the gap between two pins.
+//       A redraw keeps the text typed in the fields; Locate, Clear and a change
+//       of the distance unit fill them from the submitted values.
 //   Refusals in words: the reader failed (never the tile geometry), the line is
 //   in pieces more than 5 m apart (the pieces are drawn), a distance past the
 //   far end. Scope: the whole chain (the default when it has more than one way)
-//   or the clicked way only. Below the locator, the Profile section
+//   or the clicked way only. Below the locator, the Recorded fires section
+//   (line-fires-section.ts firesSection; OSM, development builds) and the Profile section
 //   (line-profile.ts profileSection) for the same scope and orientation, its fault
 //   pins on the chart and its crosshair as the `lt-hover` marker on the map.
+//   What Recorded fires shows is drawn by line-fires-map.ts while the tab is in view.
 // Map: sources and layers prefixed `lt-`, added and removed (never
 //   visibility-toggled); no pointer input. Session only: no URL write, no undo
 //   step, not kept in tm-drawer — a reload drops the pins.
 // Deps: utils/utils-dom.ts (hx), overlay-layers.ts (setGeojson, removeOverlay), state.ts, state-bus.ts (on: lang:changed, units:changed), drawer.ts
 //       (openPane, panel, paneOpen, drawerPadding; closing the pane runs onClose), lines/line-read.ts,
 //       lines/along.ts, lines/osm-substation.ts, user-data/user-data.ts (addCopiedFeatures), line-profile.ts,
-//       layers/layer-data.ts (loadSource: the HIFLD substations), layers/layer-source.ts,
-//       src/registry (layerById), src/registry/osm-fid.ts (osmRef), src/units.ts,
+//       line-fires-section.ts, line-fires-map.ts, line-open.ts (pastOpen), wildfire-open.ts (openWildfireView),
+//       layers/layer-data.ts (loadFeatures: the HIFLD substations),
+//       src/registry (layerById), src/registry/feature-name.ts (featureName: the title),
+//       src/registry/osm-fid.ts (osmRef), src/units.ts,
 //       i18n (t). Loaded by: line-open.ts (dynamic import).
 
 import type { LayerSpecification } from 'maplibre-gl';
 import { state } from '../state.js';
 import { on } from '../state-bus.js';
-import { openPane, panel, paneOpen, drawerPadding } from './drawer.js';
+import { openPane, panel, paneOpen, selectPane, drawerPadding } from './drawer.js';
 import { chainGeometry, lookup, type Chain, type LineFailure } from '../lines/line-read.js';
 import { assembleWays, faultPosition, orientEnds, pointAt, sliceAt, JOIN_TOL_M, type Assembled, type Pos } from '../lines/along.js';
-import { loadSource } from '../layers/layer-data.js';
-import { layerSourceId } from '../layers/layer-source.js';
+import { loadFeatures } from '../layers/layer-data.js';
 import { addCopiedFeatures } from '../user-data/user-data.js';
 import { profileSection, cancelProfile, type ProfileHost } from './line-profile.js';
+import { firesSection, cancelFires, type FiresHost, type LineMarks } from './line-fires-section.js';
+import { showLineFires, pointOutline } from './line-fires-map.js';
+import { pastOpen } from './line-open.js';
+import { openWildfireView } from './wildfire-open.js';
 import { layerById } from '../../src/registry/index.js';
+import { featureName } from '../../src/registry/feature-name.js';
 import { osmRef } from '../../src/registry/osm-fid.js';
 import { osmSubstationName } from '../lines/osm-substation.js';
 import { getUnits, fmtDistance } from '../../src/units.js';
@@ -54,6 +68,7 @@ export interface LineRequest {
   layerId: string;
   fid: string | number;
   properties: Record<string, unknown>;
+  fromPast?: true;
 }
 
 type End = 'A' | 'B';
@@ -82,8 +97,10 @@ const SOURCES = ['lt-line', 'lt-span', 'lt-pts', 'lt-hover'];
 const LAYERS_ON_MAP = ['lt-hover', 'lt-pts-label', 'lt-pts', 'lt-span', 'lt-line', 'lt-line-casing'];
 let s: Session | null = null;
 let seq = 0;
-const unitKey = () => `${getUnits().distance}|${getUnits().elevation}`;
+const unitKey = () => `${getUnits().distance}|${getUnits().elevation}|${getUnits().area}`;
 let unitSeen = unitKey();
+let fireMarks: LineMarks | null = null;   // what Recorded fires last showed
+let inView = false;                       // the Line tab is the pane in view
 
 const unitM = () => getUnits().distance === 'mi' ? 1609.344 : 1000;
 const unitName = () => getUnits().distance;
@@ -93,10 +110,12 @@ export async function openLineTools(req: LineRequest, from?: HTMLElement | null)
   subscribe();
   const my = ++seq;
   cancelProfile();
+  cancelFires();
+  setFires(null);
   clearMap();
   s = { req, seq: my, status: 'loading', circuits: -1, scope: 'chain', flip: false, orient: 'pending', pins: [], errors: [], subNames: new Map(),
     inputs: { a: null, b: null, relay: null, pct: DEFAULT_PCT } };
-  openPane('line', onClose, from);
+  openPane('line', onClose, from, { onView });
   render();
   const [chain, idx] = await Promise.all([chainGeometry(req.layerId, req.fid), lookup(req.layerId, req.fid)]);
   if (!s || s.seq !== my) return;
@@ -116,11 +135,7 @@ export async function openLineTools(req: LineRequest, from?: HTMLElement | null)
  *  file, ~1 MB, read once). */
 async function orientHifld(my: number) {
   const p = s!.req.properties;
-  let pts: GeoJSON.Feature[] = [];
-  try {
-    await loadSource('hifld-substations');
-    pts = (state.sourcesData[layerSourceId('hifld-substations')] ?? []) as GeoJSON.Feature[];
-  } catch { /* offline: the order stays unknown */ }
+  const pts = await loadFeatures('hifld-substations') ?? [];   // offline: the order stays unknown
   if (!s || s.seq !== my) return;
   const geom = current();   // read now: a Swap while the substations loaded counts
   const key = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, ' ').toUpperCase();   // the lines file is upper case, the substations title case
@@ -136,8 +151,21 @@ async function orientHifld(my: number) {
 function onClose() {
   seq++;
   cancelProfile();
+  cancelFires();
+  setFires(null);
+  inView = false;
   s = null;
   clearMap();
+}
+
+function onView(shown: boolean) {
+  inView = shown;
+  showLineFires(shown ? fireMarks : null);
+}
+
+function setFires(marks: LineMarks | null) {
+  fireMarks = marks;
+  showLineFires(inView ? marks : null);
 }
 
 let subscribed = false;
@@ -148,8 +176,9 @@ function subscribe() {
   on('units:changed', () => {
     const u = unitKey();
     if (u === unitSeen) return;
+    const sameDist = u.split('|')[0] === unitSeen.split('|')[0];
     unitSeen = u;
-    if (s) { render(); drawPoints(); }
+    if (s) { render(sameDist); drawPoints(); }
   });
 }
 
@@ -172,14 +201,13 @@ const isOsm = () => s!.req.layerId.startsWith('osm-');
 const fmtPos = (p: Pos) => `${p[1].toFixed(6)}, ${p[0].toFixed(6)}`;
 
 function lineTitle(): string {
-  const p = s!.req.properties;
-  if (isOsm()) return String(p.name || t('popup.transmissionLine'));
-  return p.SUB_1 && p.SUB_2 ? `${p.SUB_1} → ${p.SUB_2}` : t('popup.hifldTransmissionLine');
+  return featureName(s!.req.layerId, s!.req.properties)
+    ?? t(isOsm() ? 'popup.transmissionLine' : 'popup.hifldTransmissionLine');
 }
 
 function lineKv(): string | null {
   const p = s!.req.properties, kv = isOsm() ? p.nominal_kv : p.VOLTAGE;
-  return kv ? `${kv} kV` : null;
+  return Number(kv) > 0 ? `${kv} kV` : null;
 }
 
 /** OSM: name the chain's end substations from the substation archive (lines/osm-substation.ts), then redraw. */
@@ -218,11 +246,13 @@ function endInfo(end: End, line: Pos[] | null): EndInfo {
 }
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
-function render() {
+function render(keepTyped = true) {
   if (!s || !paneOpen('line')) return;
   const root = panel('line');
   const box = hx('div', { class: 'lt' });
   const kv = lineKv();
+  const past = !!s.req.fromPast;
+  if (past) box.append(backButton());
   box.append(hx('div', { class: 'lt-head' },
     hx('h3', { class: 'lt-title' }, lineTitle()),
     kv && hx('span', { class: 'lt-kv' }, kv),
@@ -231,13 +261,35 @@ function render() {
   if (s.status === 'loading') {
     box.append(hx('p', { class: 'lt-status', role: 'status' }, t('line.loading')));
   } else if (s.status === 'failed') {
+    if (past) box.append(hx('h4', { class: 'lt-sub' }, t('wf.line.title')), hx('p', { class: 'lt-refuse' }, t('wf.line.failed')));
     box.append(hx('p', { class: 'lt-refuse', role: 'alert' },
       t('line.locatorRefused', { reason: t(`line.reason.${s.reason}`) })));
   } else {
     const geom = current()!;
-    box.append(hx('div', { class: 'lt-grid' }, infoSection(geom), formSection(geom), resultsSection(geom)), profileSection(profileHost(geom)));
+    const grid = hx('div', { class: 'lt-grid' }, infoSection(geom), formSection(geom), resultsSection(geom));
+    const fires = firesSection(firesHost(geom));
+    box.append(...(past ? [fires, grid] : [grid, fires]).filter(el => el !== null));
+    box.append(profileSection(profileHost(geom)));
+  }
+  const focused = document.activeElement;
+  if (keepTyped) for (const now of box.querySelectorAll('.lt-num')) {
+    const typed = root.querySelector('#' + now.id);
+    if (typed) now.replaceWith(typed);
   }
   root.replaceChildren(box);
+  if (keepTyped && focused?.matches('.lt-num')) (focused as HTMLElement).focus({ preventScroll: true });
+}
+
+/** Back to the Past table behind this tab, or to the Past view when it has gone since. */
+function backButton(): HTMLElement {
+  const b = hx('button', { type: 'button', class: 'td-btn lt-back' }, t('wf.line.back'));
+  b.addEventListener('click', () => {
+    if (!pastOpen()) { void openWildfireView('past'); return; }
+    const drawer = b.closest('.table-drawer');   // the button's tab goes out of view: the focus follows
+    selectPane('table');
+    drawer?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+  });
+  return b;
 }
 
 function infoSection(geom: Assembled): HTMLElement {
@@ -327,7 +379,7 @@ function formSection(geom: Assembled): HTMLElement {
     const a = read('lt-da'), b = read('lt-db'), relay = read('lt-relay'), pct = read('lt-pct');
     s.inputs = { a: a === null ? null : a * u, b: b === null ? null : b * u, relay: relay === null ? null : relay * u, pct: pct ?? DEFAULT_PCT };
     locate();
-    render();
+    render(false);
     drawPoints();
     if (s.pins.length) zoomToPins();
     panel('line').querySelector<HTMLElement>('.lt-results')?.focus({ preventScroll: true });
@@ -336,7 +388,7 @@ function formSection(geom: Assembled): HTMLElement {
     if (!s) return;
     s.inputs = { a: null, b: null, relay: null, pct: DEFAULT_PCT };
     s.pins = []; s.errors = [];
-    render(); drawPoints();
+    render(false); drawPoints();
   });
   form.querySelector('.lt-zoom-line')!.addEventListener('click', () => zoomTo(current()));
   return form;
@@ -405,6 +457,22 @@ function profileHost(geom: Assembled): ProfileHost {
     title: lineTitle(),
     lineCredit: layerById(s!.req.layerId)?.data?.credit,
     onHover: setHover,
+  };
+}
+
+function firesHost(geom: Assembled): FiresHost {
+  const c = s!.chain!;
+  return {
+    key: `${s!.req.layerId}|${s!.req.fid}|${s!.scope}`,
+    layerId: s!.req.layerId,
+    ways: s!.scope === 'chain' ? c.ways : [c.ways[clickedWay(c)]],
+    snapshot: c.snapshot,
+    line: geom.ok ? geom.line : null,
+    flip: s!.flip,
+    start: !!s!.req.fromPast,
+    onHover: setHover,
+    onFires: setFires,
+    onPoint: pointOutline,
   };
 }
 

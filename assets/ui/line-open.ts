@@ -4,10 +4,17 @@
 // drawer's Line tab on one transmission line. The popup's "Line tools" button
 // opens it through here, so the locator never lands in the boot bundle.
 // A chunk that fails to load is recorded and retried on the next call.
-// Deps: diag-log.ts; ui-line.ts (dynamic import; LineRequest is type-only).
+// pastOpen() says whether the wildfire Past view is open, where popup.ts opens
+// the tab on a click on a line: the fire history layer on and the drawer's table
+// that layer's, also while another tab is in view.
+// Deps: state.ts, diag-log.ts; ui-line.ts (dynamic import; LineRequest is type-only).
 
 import type { LineRequest } from './ui-line.js';
+import { state } from '../state.js';
 import { recordDiagEvent } from '../diag-log.js';
+
+export const pastOpen = () => !!state.layerVisibility['fire-history-lines']
+  && document.querySelector<HTMLElement>('.table-drawer')?.dataset.layer === 'fire-history-lines';
 
 let chunk: Promise<typeof import('./ui-line.js') | null> | null = null;
 const load = () => chunk ??= import('./ui-line.js')
