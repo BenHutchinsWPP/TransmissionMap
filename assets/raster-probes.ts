@@ -196,13 +196,14 @@ export async function ensureRasterLut(id: string) {
   if (stored) resampleBubble();
 }
 
-// The probe's value at a point, or null off the grid, on nodata or before its
-// current grid has loaded.
+// The probe's value at a point on any copy of the world, or null off the grid,
+// on nodata or before its current grid has loaded.
 export function sampleRaster(id: string, lng: number, lat: number): number | null {
   const L = currentLut(id);
   if (!L) return null;
   const { meta, data } = L;
-  const col = Math.floor((lng - meta.west) / meta.dx);
+  const east = lng - meta.west;
+  const col = Math.floor((east - 360 * Math.floor(east / 360)) / meta.dx);
   const row = Math.floor((meta.north - lat) / meta.dy);
   if (col < 0 || col >= meta.width || row < 0 || row >= meta.height) return null;
   const v = data[row * meta.width + col];

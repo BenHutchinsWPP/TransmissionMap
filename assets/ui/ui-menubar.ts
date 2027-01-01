@@ -1,7 +1,7 @@
 // ─── Menubar + color-picker wiring ────────────────────────────────────────────
 // File/Tools/Add menu dropdowns (File holds the Open ▸ / Save ▸ submenus, which
 // open on hover, click and →, close on ← and Esc, and flip left at the screen
-// edge), the Undo / Redo icon buttons, view/edit mode buttons, draw color-picker
+// edge), the Undo / Redo icon buttons, the Select button, view/edit mode buttons, draw color-picker
 // menus, and the file-open input. On a phone the Undo / Redo buttons give way to
 // File menu items of the same actions. onMenubarClick is a single delegated document
 // click handler dispatching to the right action. The Undo / Redo buttons and
@@ -24,9 +24,13 @@
 // templates-open.js (openVisualize — Tools > Visualize…, the ui-templates.js lazy
 // chunk; resumeVisualize — the boot hook's resumeViz for a drawer saved with
 // Visualize open). proximity-open.js (openProximity — Tools > Proximity, the
-// ui-proximity.js lazy chunk). ui-services.js (lazy — the Add layer from a
+// ui-proximity.js lazy chunk). select-tool.js (lazy — the map selection tool's
+// card, on the Select button or, on a phone, Tools > Select; diag-log.js records
+// a failure to open it). wildfire-open.js (openWildfireView — Tools >
+// Wildfire opens the Present view and fits the map to its rows; addWildfireItem adds that entry only when the
+// registry holds the wildfire-board layer, in development builds). ui-services.js (lazy — the Add layer from a
 // service dialog, loaded on first File > Open > GIS server… click).
-// src/i18n/index.js (t), state-bus.js (on 'lang:changed', 'undo:changed').
+// registry/index.js (layerById), src/i18n/index.js (t), state-bus.js (on 'lang:changed', 'undo:changed').
 // Consumed by ui.ts (wireUI).
 
 import { state } from '../state.js';
@@ -39,9 +43,13 @@ import { hasSnapshot, clearSnapshot, restampSnapshot, onHidden } from '../sessio
 import { restoreDrawer } from './table-open.js';
 import { openVisualize, resumeVisualize } from './templates-open.js';
 import { openProximity } from './proximity-open.js';
+import { openWildfireView } from './wildfire-open.js';
+import { layerById } from '../../src/registry/index.js';
+import { recordDiagEvent } from '../diag-log.js';
 
 const DATA_ACCEPT = '.geojson,.json,.kml,.kmz,.csv';
 const VIEW_ACCEPT = '.json';
+const WILDFIRE_ID = 'wildfire-board';
 
 // ─── Lazy draw chunk ──────────────────────────────────────────────────────────
 type DrawChunk = typeof import('../user-data/draw-chunk.js');
@@ -82,9 +90,24 @@ export function positionColorMenu(menu: HTMLElement, swatch: HTMLElement) {
   menu.style.bottom = 'auto';
 }
 
+// ─── Lazy selection tool ──────────────────────────────────────────────────────
+function toggleSelect(opener?: HTMLElement | null) {
+  return import('./select-tool.js')
+    .then(m => m.toggleSelectTool(opener))
+    .catch(err => recordDiagEvent('layer', `select chunk: ${err}`));
+}
+
 // ─── Event handlers ───────────────────────────────────────────────────────────
 async function onMenubarClick(e: MouseEvent) {
   const target = e.target as Element;
+  // Select is a .menu-btn for its styling; like Measure it opens no menu.
+  const selectBtn = target?.closest<HTMLElement>('.select-btn[data-action]');
+  if (selectBtn) {
+    closeMenus();
+    void toggleSelect(selectBtn);
+    return;
+  }
+
   // Only File/Add open dropdowns (aria-haspopup). The Measure button also
   // carries .menu-btn for styling but toggles a tool, not a menu — matching it
   // here would hide its nextElementSibling (the Add menu-wrap) by mistake.
@@ -124,6 +147,11 @@ async function onMenubarClick(e: MouseEvent) {
   if (menuItem) {
     const wrapBtn = menuItem.closest('.menu-wrap')?.querySelector<HTMLElement>('.menu-btn');
     closeMenus();
+    // The item hides with its menu, so focus returns to the Tools button.
+    if (menuItem.dataset.action === 'select-tool') {
+      void toggleSelect(wrapBtn);
+      return;
+    }
     // Handled before draw(): a display toggle must not pull in the draw chunk.
     // The class hides the container independently of the `hidden` attribute the
     // legend renderer manages, so re-renders can't undo the user's choice.
@@ -179,6 +207,12 @@ async function onMenubarClick(e: MouseEvent) {
     // The Proximity pane is its own lazy chunk (ui-proximity.js, through proximity-open.js).
     if (menuItem.dataset.action === 'open-proximity') {
       void openProximity(wrapBtn);
+      return;
+    }
+    if (menuItem.dataset.action === 'open-wildfire') {
+      // The table returns focus to the focused element, and the item hides with its menu.
+      wrapBtn?.focus();
+      void openWildfireView('present', true);
       return;
     }
     // The picker opens straight from the click (before any chunk loads); the
@@ -269,10 +303,11 @@ function openSub(sub: Element, focusFirst = false) {
   if (focusFirst) menuItems(menu)[0]?.focus();
 }
 
-// The focusable entries of one menu level: its own items and its submenu buttons.
+// The focusable entries of one menu level: its own items and its submenu buttons,
+// without the phone-only ones where the style hides them.
 function menuItems(menu: Element): HTMLElement[] {
   return [...menu.querySelectorAll<HTMLElement>(':scope > .menu-item, :scope > .menu-sub > .menu-sub-btn')]
-    .filter(el => !(el as HTMLButtonElement).disabled);
+    .filter(el => !(el as HTMLButtonElement).disabled && getComputedStyle(el).display !== 'none');
 }
 
 function onMenuKey(e: KeyboardEvent) {
@@ -356,7 +391,21 @@ function onUndoKey(e: KeyboardEvent) {
   if (isUndo) undo(); else redo();
 }
 
+// Tools ▸ Wildfire, after Proximity, only when the registry holds its layer.
+function addWildfireItem() {
+  if (!layerById(WILDFIRE_ID)) return;
+  const item = document.createElement('button');
+  item.className = 'menu-item';
+  item.type = 'button';
+  item.dataset.action = 'open-wildfire';
+  item.dataset.i18n = 'menu.wildfire';
+  item.setAttribute('role', 'menuitem');
+  item.textContent = t('menu.wildfire');
+  document.querySelector('.menu-item[data-action="open-proximity"]')?.after(item);
+}
+
 export function wireMenubar() {
+  addWildfireItem();
   const fileInput = document.getElementById('fileOpenInput') as HTMLInputElement | null;
   if (fileInput) fileInput.addEventListener('change', async e => {
     const files = (e.target as HTMLInputElement).files;

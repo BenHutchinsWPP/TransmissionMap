@@ -29,6 +29,8 @@ const facetMap = (key: string) => facetValueMap(facet(key));
 describe('validateConditions', () => {
   it('accepts a condition drawn from the schema', () => {
     expect(validateConditions('eia_generators', [{ field: 'energy_source', op: 'in', value: ['WND', 'SUN'] }])).toBeNull();
+    // Landfill gas and other biogas are in the closed domain, as Biomass.
+    expect(validateConditions('eia_generators', [{ field: 'energy_source', op: 'in', value: ['LFG', 'OBG'] }])).toBeNull();
   });
 
   it('names an unknown dataset', () => {
@@ -124,6 +126,22 @@ describe('a kV test', () => {
     expect(matches(lt, { nominal_kv: '33' })).toBe(true);
     for (const v of [-1, '-1', 0, null, '']) expect(matches(lt, { nominal_kv: v })).toBe(false);
     expect(matches({ field: 'nominal_kv', op: '=', value: -1 }, { nominal_kv: -1 })).toBe(false);
+  });
+});
+
+describe('has on a category field', () => {
+  const has: Condition = { field: 'substance', op: 'has' };
+  const matches = (props: Record<string, unknown>) => {
+    const f = featureFilter(toMapLibreFilter('osm_pipelines_lines', [has]) as FilterSpecification, 'layers[0].filter');
+    return f.filter({ zoom: 10 }, { type: 1, properties: props, geometry: [] } as never);
+  };
+  it('is valid without a value and refused with one', () => {
+    expect(validateConditions('eia_generators', [{ field: 'energy_source', op: 'has' }])).toBeNull();
+    expect(validateConditions('eia_generators', [{ field: 'energy_source', op: 'has', value: 'x' }])?.reason).toBe('malformed-condition');
+  });
+  it('matches a feature that holds a value: not a missing, null or empty one', () => {
+    expect(matches({ substance: 'water' })).toBe(true);
+    for (const props of [{}, { substance: null }, { substance: '' }]) expect(matches(props), JSON.stringify(props)).toBe(false);
   });
 });
 

@@ -39,7 +39,8 @@ describe('field roles', () => {
       // eia-ba: one feature per balancing authority, so its only text fields are unique (name, id).
       if (r.layerId !== 'eia-ba') expect(r.fields.some(f => f.role === 'category' || f.role === 'region'), r.layerId).toBe(true);
       expect(r.derived[0]).toBe('count');
-      expect(r.derived.includes('length_km')).toBe(r.geometry === 'line');
+      // Stretches inside overlapping fire perimeters: only their `miles` can be summed.
+      expect(r.derived.includes('length_km'), r.layerId).toBe(r.geometry === 'line' && r.layerId !== 'fire-history-lines');
       expect(r.derived.includes('area_km2')).toBe(r.geometry === 'polygon');
     }
   });

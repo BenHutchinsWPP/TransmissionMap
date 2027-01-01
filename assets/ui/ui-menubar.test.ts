@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // Tests for color-picker menu positioning, z-index, and dismissal behaviors,
-// and the Undo / Redo keys and File menu items.
-// Deps: ui-menubar.js, user-data-colors.js, state.js, state-bus.js; undo.js is mocked.
+// the Undo / Redo keys and File menu items, and the Select button and Tools item and
+// the Tools ▸ Wildfire item (in index.html's own menubar).
+// Deps: ui-menubar.js, user-data-colors.js, state.js, state-bus.js, diag-log.js;
+// undo.js, select-tool.js, draw-chunk.js and wildfire-open.js are mocked.
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -13,11 +15,18 @@ const undoMock = vi.hoisted(() => ({
   canRedo: vi.fn(() => false),
 }));
 vi.mock('../undo.js', () => undoMock);
+const toggleSelectTool = vi.hoisted(() => vi.fn());
+vi.mock('./select-tool.js', () => ({ toggleSelectTool }));
+const initDraw = vi.hoisted(() => vi.fn());
+vi.mock('../user-data/draw-chunk.js', () => ({ initDraw }));
+const openWildfireView = vi.hoisted(() => vi.fn());
+vi.mock('./wildfire-open.js', () => ({ openWildfireView }));
 
 import { positionColorMenu, wireMenubar } from './ui-menubar.js';
 import { colorPickerInner } from '../user-data/user-data-colors.js';
 import { state } from '../state.js';
 import { emit } from '../state-bus.js';
+import { getDiagLog, clearDiagLog } from '../diag-log.js';
 
 // Its handlers are delegated on document and window, so wire once: a wire per
 // test would stack a keydown listener per test.
@@ -333,6 +342,77 @@ describe('ui-menubar submenus and keys', () => {
     key('ArrowLeft', q('#i2'));
     expect(q('.menu-submenu').hidden).toBe(true);
     expect(document.activeElement).toBe(q('#sb1'));
+  });
+});
+
+describe('ui-menubar Select', () => {
+  const nav = readFileSync('index.html', 'utf8').match(/<nav class="menubar"[\s\S]*?<\/nav>/)![0];
+  const q = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
+  const settle = () => new Promise(resolve => setTimeout(resolve));
+  const item = () => q('.menu-item[data-action="select-tool"]');
+
+  beforeEach(() => {
+    document.body.innerHTML = nav;
+    toggleSelectTool.mockClear();
+    initDraw.mockClear();
+  });
+
+  it('the button opens the tool with itself as opener, closing an open menu, without the draw chunk', async () => {
+    q('#toolsMenuBtn').click();
+    q('#selectBtn rect').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(toggleSelectTool.mock.calls).toEqual([[q('#selectBtn')]]);
+    expect(q('#toolsMenuBtn').getAttribute('aria-expanded')).toBe('false');
+    expect(initDraw).not.toHaveBeenCalled();
+  });
+
+  it('the Tools item opens it with the Tools button as opener, without the draw chunk', async () => {
+    q('#toolsMenuBtn').click();
+    item().click();
+    await settle();
+    expect(toggleSelectTool.mock.calls).toEqual([[q('#toolsMenuBtn')]]);
+    expect((item().closest('.menu-dropdown') as HTMLElement).hidden).toBe(true);
+    expect(initDraw).not.toHaveBeenCalled();
+  });
+
+  // Catches the button being paired with the Add menu, its next sibling.
+  it('leaves the Add menu as it was', () => {
+    const add = q('#menuAddBtn').nextElementSibling as HTMLElement;
+    q('#selectBtn').click();
+    expect(add.hidden).toBe(true);
+    q('#menuAddBtn').click();
+    expect(add.hidden).toBe(false);
+    q('#selectBtn').click();
+    expect(add.hidden).toBe(true);
+  });
+
+  // Catches the arrow keys stopping at Proximity, before an item that cannot take focus.
+  it('the arrow keys pass over the Tools item where it is hidden', () => {
+    document.body.insertAdjacentHTML('beforeend', '<style>.menu-phone-only { display: none; }</style>');
+    q('#toolsMenuBtn').click();
+    const before = q('.menu-item[data-action="open-proximity"]');
+    before.focus();
+    before.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(q('.menu-item[data-action="open-diagnostics"]'));
+  });
+
+  // Catches the menu opening the view without bringing its rows into view.
+  it('the Wildfire item asks the Present view to fit', () => {
+    q('.menu-item[data-action="open-proximity"]').insertAdjacentHTML('afterend',
+      '<button class="menu-item" type="button" data-action="open-wildfire">Wildfire</button>');
+    q('#toolsMenuBtn').click();
+    q('.menu-item[data-action="open-wildfire"]').click();
+    expect(openWildfireView.mock.calls).toEqual([['present', true]]);
+  });
+
+  // Catches a chunk that does not load leaving an unhandled rejection and no trace.
+  it('records a chunk that does not load', async () => {
+    vi.resetModules();
+    vi.doMock('./select-tool.js', () => { throw new Error('offline'); });
+    clearDiagLog();
+    q('#selectBtn').click();
+    await vi.waitFor(() => expect(getDiagLog().map(e => e.detail).join()).toContain('select chunk:'));
+    vi.doMock('./select-tool.js', () => ({ toggleSelectTool }));
   });
 });
 

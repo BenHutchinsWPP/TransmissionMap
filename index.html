@@ -58,6 +58,7 @@
             <button class="menu-item" data-action="open-chat" type="button" role="menuitem" data-i18n="chat.menu">Chat</button>
             <button class="menu-item" data-action="open-visualize" type="button" role="menuitem" data-i18n="viz.menu">Charts</button>
             <button class="menu-item" data-action="open-proximity" type="button" role="menuitem" data-i18n="px.menu">Proximity</button>
+            <button class="menu-item menu-phone-only" data-action="select-tool" type="button" role="menuitem" data-i18n="menu.select">Select</button>
             <button class="menu-item" data-action="open-diagnostics" type="button" role="menuitem" data-i18n="menu.diagnostics">Diagnostics</button>
             <div class="menu-sep" role="separator"></div>
             <button class="menu-item" data-action="toggle-legends" type="button" role="menuitem" data-i18n="menu.hideLegends">Hide legends</button>
@@ -78,6 +79,8 @@
         </div>
         <button class="menu-btn measure-btn" id="measureBtn" type="button"
                 aria-pressed="false" title="Measure linear distance" data-i18n-title="menu.measureTitle">📏 <span class="hdr-label" data-i18n="menu.measure">Measure</span></button>
+        <button class="menu-btn select-btn" id="selectBtn" data-action="select-tool" type="button"
+                aria-pressed="false" title="Select on the map" data-i18n-title="sel.tool"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/></svg><span class="hdr-label" data-i18n="menu.select">Select</span></button>
         <!-- Edit-only controls last so toggling edit/view never reflows the buttons above -->
         <div class="menu-wrap">
           <button class="menu-btn" id="menuAddBtn" type="button" aria-haspopup="true" aria-expanded="false" hidden><span data-i18n="menu.add">Add</span> ▾</button>
@@ -483,8 +486,9 @@
         </div>
         <!-- Grid Operations (EIA-930): bubble key and fuel colours (fuel rows filled by ui-legends.ts) -->
         <div class="legend collapsed" id="gridOpsLegend" hidden data-collapsible>
-          <div class="legend-title"><button class="collapse-btn" type="button" aria-label="Toggle legend" data-i18n-aria-label="legend.toggle">▸</button><span class="legend-title-label" data-i18n="layer.baInterchange">Grid Operations (EIA-930)</span></div>
+          <div class="legend-title"><button class="collapse-btn" type="button" aria-label="Toggle legend" data-i18n-aria-label="legend.toggle">▸</button><span class="legend-title-label" data-i18n="layer.baInterchange">Grid Operations (EIA-930 PUDL)</span></div>
           <div class="legend-items collapsible-content">
+            <div id="gridOpsZoneItems" hidden></div>
             <div class="legend-item"><i class="gridops-dot gridops-dot--exp"></i><span data-i18n="gridOps.keyExport">Exporting</span></div>
             <div class="legend-item"><i class="gridops-dot gridops-dot--imp"></i><span data-i18n="gridOps.keyImport">Importing</span></div>
             <div class="legend-item"><i class="gridops-ring"></i><span data-i18n="gridOps.keyRing">Ring: generation ÷ load (full = covers its own load)</span></div>
@@ -627,7 +631,7 @@
         </div>
         <!-- Static categorical legend — NEXRAD radar tiles are baked colors, no per-class filter -->
         <div class="legend collapsed" id="radarLegend" hidden data-collapsible>
-          <div class="legend-title"><button class="collapse-btn" type="button" aria-label="Toggle legend" data-i18n-aria-label="legend.toggle">▸</button><span class="legend-title-label" data-i18n="legend.radarIntensity">Radar Intensity</span></div>
+          <div class="legend-title"><button class="collapse-btn" type="button" aria-label="Toggle legend" data-i18n-aria-label="legend.toggle">▸</button><span class="legend-title-label" data-i18n="legend.radarIntensity">Radar Intensity</span><span class="legend-age" id="radarAge"></span></div>
           <div class="legend-items collapsible-content">
             <div class="legend-item"><span class="legend-swatch" style="background:#04e304"></span><span data-i18n="legend.radarLight">Light</span></div>
             <div class="legend-item"><span class="legend-swatch" style="background:#fdf802"></span><span data-i18n="legend.radarModerate">Moderate</span></div>

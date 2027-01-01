@@ -191,7 +191,7 @@ header h1 {
   border-radius: var(--panel-radius);
   box-shadow: var(--panel-shadow);
   width: 220px;
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - var(--panel-gap, 24px));
   display: flex;
   flex-direction: column;
 }
@@ -2179,6 +2179,13 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .open-with-btn { padding: 0 8px; }
   .header-actions { gap: 6px; }
 }
+/* A tight bar: Select keeps its icon, and its word stays for screen readers. */
+@media (min-width: 641px) and (max-width: 900px) {
+  .select-btn .hdr-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+}
 
 /* ── Hide draw default toolbar (we use our own Add menu) ─────────────────── */
 .mapboxgl-ctrl-group:has(.mapbox-gl-draw_ctrl-draw-btn) { display: none !important; }
@@ -2276,10 +2283,11 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .menu-item { min-height: 40px; }
   .tb-btn { width: 40px; }
 }
+.select-btn { display: inline-flex; align-items: center; gap: 4px; }
 .menu-phone-only { display: none; }
-/* The shared compact query: the bar's Undo/Redo give way to the File menu's items. */
+/* The shared compact query: the bar's Undo/Redo and Select give way to menu items (File, Tools). */
 @media (max-width: 640px), (max-height: 500px) {
-  .tb-btn { display: none; }
+  .select-btn, .tb-btn { display: none; }
   .menu-item.menu-phone-only, .menu-sep.menu-phone-only { display: block; }
 }
 @media (max-width: 480px) {
@@ -2319,9 +2327,10 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   &.mode-btn--active { background: rgba(255,255,255,0.15); color: #f1f5f9; }
 }
 
-/* ── Measure tool button ─────────────────────────────────────────────────── */
+/* ── Measure tool button, and the pressed look it shares with Select ──────── */
 .measure-btn { margin-left: 6px; }
-.measure-btn--active {
+.measure-btn--active,
+.select-btn[aria-pressed="true"] {
   background: rgba(245, 158, 11, 0.22);
   border-color: rgba(245, 158, 11, 0.6);
   color: #fde68a;
@@ -2621,7 +2630,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
     bottom: calc(12px + var(--timebar-clearance));
   }
   .map-container.has-timebar .layers-panel {
-    max-height: calc(100% - 24px - var(--timebar-clearance));
+    max-height: calc(100% - var(--panel-gap, 24px) - var(--timebar-clearance));
   }
 }
 
@@ -2811,6 +2820,22 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 }
 .popup-table-btn:hover { background: #f1f5f9; }
 
+/* "Earlier fires here" in a current fire's popup (popup-earlier-fires.ts). */
+.popup-fires { margin-top: 8px; }
+.popup-fires > .popup-table-btn:first-child { margin-top: 0; }
+.popup-fires-title { font-weight: 600; font-size: var(--text-sm); }
+.popup-fires-note { margin: 0 0 2px; font-size: var(--text-xs); color: var(--text-light); }
+.popup-fires-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-top: 4px;
+  color: var(--accent);
+  font: var(--text-sm) var(--font);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .table-drawer {
   position: absolute;
   left: 0;
@@ -2830,8 +2855,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .map-container:has(> #layersPanel:not([hidden])) .table-drawer { right: 244px; border-top-right-radius: var(--panel-radius); }
 }
 .map-container.has-drawer .legend-container { bottom: calc(var(--drawer-h) + 12px); max-height: calc(100% - var(--drawer-h) - 70px); overflow-y: auto; }
-.map-container.has-drawer .maplibregl-ctrl-bottom-left,
-.map-container.has-drawer .maplibregl-ctrl-bottom-right { bottom: var(--drawer-h); }
+.map-container.has-drawer .maplibregl-ctrl-bottom-left { bottom: var(--drawer-h); }
 .td-grip {
   flex-shrink: 0;
   height: 10px;
@@ -2914,6 +2938,52 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 .td-status[hidden] { display: none; }
 .td-status[data-kind="warn"] { background: #fffbeb; color: #92400e; }
 .td-status[data-kind="error"] { background: #fef2f2; color: #b91c1c; }
+/* A wildfire table's strip (wildfire-strip.ts): how current and complete the
+   rows are. Empty, with no height, for every other table. */
+.td-strip { flex-shrink: 0; position: relative; }
+.td-strip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  padding: 5px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--panel-border);
+  color: var(--text-mid);
+}
+.td-strip-line[hidden] { display: none; }
+.td-strip-line:not([data-level="plain"]) { background: #fffbeb; color: #92400e; }
+.td-strip-line > [aria-hidden] { margin-inline-end: -8px; }
+.td-views { display: flex; border: 1px solid var(--panel-border); border-radius: var(--radius-sm); overflow: hidden; }
+.td-views button { padding: 3px 10px; border: 0; background: #fff; color: var(--text); font: 12px var(--font); cursor: pointer; }
+.td-views button + button { border-inline-start: 1px solid var(--panel-border); }
+.td-views button:hover { background: #f1f5f9; }
+.td-views button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+.td-views button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.td-views button[aria-pressed="true"]:focus-visible { outline-color: #fff; }
+.td-strip-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A narrow screen folds the notes behind one button. Its tap area reaches past
+   its row by padding that negative margins take back; the buttons stay above it. */
+.td-strip-more { display: none; }
+@media (max-width: 640px) {
+  .td-strip-line:not(.td-strip--open) > .td-strip-note { display: none; }
+  .td-strip-last { flex: 1 1 calc(100% - 110px); min-width: 0; }
+  .td-strip-more {
+    display: block;
+    padding: 20px 8px 5px;
+    margin: -20px -8px -5px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: 12px var(--font);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .td-strip-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .td-views { position: relative; z-index: 1; }
+}
+.td--rows-old .tabulator-row { color: var(--text-light); }
+.td--rows-old .tabulator-row .td-wf-state svg { opacity: 0.5; }
 .td-body { flex: 1 1 auto; min-height: 0; display: flex; }
 .td-summary {
   flex: 0 0 240px;
@@ -2952,6 +3022,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 .td-more, .td-note { color: var(--text-light); font-size: var(--text-xs); margin-top: 4px; }
 .td-link { border: 0; background: none; padding: 0; margin-top: 4px; color: var(--accent); font: var(--text-xs) var(--font); cursor: pointer; }
 .td-link[hidden] { display: none; }
+.td-bars-more { display: none; }
 .td-cols[aria-expanded="true"] { background: #eff6ff; border-color: #bfdbfe; }
 .td-colpanel {
   position: absolute;
@@ -2999,6 +3070,18 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 .td-zoom-btn { margin: 0; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; line-height: 1; }
 .td-zoom-btn:hover, .td-zoom-btn:focus-visible { background: var(--panel-border); border-radius: 3px; }
 .td-num { font-variant-numeric: tabular-nums; }
+/* The Wildfire table (wildfire-cells.ts): a flame on its tab, in its state
+   cells and leading its bars; grey numbers on a fire no longer listed. */
+.table-drawer[data-layer="wildfire-board"] #td-tab > svg { display: none; }
+.table-drawer[data-layer="wildfire-board"] #td-tab::before {
+  content: ""; flex: 0 0 auto; width: 14px; height: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2C9 6 5 9 5 15a7 7 0 0 0 14 0c0-4-2-7-5-10 0 3-1 5-3 6 1-3 1-6 1-9z' fill='%23ea580c' stroke='%23fff' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.table-drawer[data-layer="wildfire-board"] .td-wf-state { display: inline-flex; align-items: center; gap: 4px; height: var(--td-row-h); vertical-align: top; }
+.table-drawer[data-layer="wildfire-board"] .td-row--gone .td-num { color: var(--text-light); }
+.table-drawer[data-layer="wildfire-board"] .td-bar { grid-template-columns: 16px minmax(0, 105px) minmax(16px, 1fr) auto; }
+.table-drawer[data-layer="wildfire-board"] .td-bar-sw--icon { width: 16px; height: 16px; }
+.table-drawer[data-layer="wildfire-board"] .td-bar-sw--icon svg { display: block; }
 .td-head-cell { display: flex; align-items: center; width: 100%; min-width: 0; }
 .td-sort {
   flex: 0 1 auto;
@@ -3062,6 +3145,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 .td-foot {
   flex-shrink: 0;
   display: flex;
+  align-items: center;
   gap: 12px;
   padding: 3px 10px;
   border-top: 1px solid var(--panel-border);
@@ -3071,9 +3155,16 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   overflow: hidden;
 }
 .td-hint { margin-left: auto; }
+/* "Original order": one button in the footer, one beside the folded summary; each layout shows its own. */
+.td-foot .td-unsort { flex-shrink: 0; margin-top: 0; }
+.td-summary .td-unsort { display: none; }
+.td-unsort[hidden] { display: none; }
 .td-credit { overflow: hidden; text-overflow: ellipsis; }
 .td-credit a { color: inherit; }
-.td--min .td-status, .td--min .td-body, .td--min .td-foot { display: none; }
+/* The credit of the Wildfire and Near-term tables ends in the fixed line, which is never cut off. */
+.table-drawer[data-layer^="wildfire-"] .td-credit { overflow: visible; white-space: normal; }
+.table-drawer[data-layer^="wildfire-"] .td-hint { flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.td--min .td-status, .td--min .td-strip, .td--min .td-body, .td--min .td-foot { display: none; }
 @media (max-width: 640px) {
   .map-container.has-drawer .layers-panel { max-height: calc(100% - 24px - var(--drawer-h)); }
 }
@@ -3084,20 +3175,31 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .table-drawer {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) fit-content(60%);   /* the actions wrap rather than squeeze the tab's name */
-    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-    grid-template-areas: "grip grip grip" "tabs tabs actions" "status status status" "body body body" "credit pills pills";
+    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "grip grip grip" "tabs tabs actions" "status status status" "strip strip strip" "body body body" "credit pills pills";
+  }
+  .table-drawer[data-layer^="wildfire-"] {
+    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "grip grip grip" "tabs tabs actions" "status status status" "strip strip strip" "body body body" "credit credit credit" "pills pills pills";
   }
   .td-head, .td-foot { display: contents; }
   .td-grip { grid-area: grip; }
   .td-tabs { grid-area: tabs; min-width: 0; padding-inline-start: 10px; align-self: center; }
   .td-actions { grid-area: actions; margin: 0; padding: 0 6px 4px; flex-wrap: wrap; justify-content: flex-end; }
   .td-status { grid-area: status; }
+  .td-strip { grid-area: strip; }
   .td-body { grid-area: body; flex-direction: column; border-top: 1px solid var(--panel-border); }
   .td-credit, .td-pills { padding: 3px 10px; border-top: 1px solid var(--panel-border); align-self: stretch; display: flex; align-items: center; }
   .td-credit { grid-area: credit; max-width: 40vw; padding-inline-end: 4px; }
+  .table-drawer[data-layer^="wildfire-"] .td-credit { display: block; max-width: none; }
   .td-pills { grid-area: pills; flex-wrap: nowrap; overflow-x: auto; padding-inline-start: 4px; }
   .td-count, .td-range, .td-hint, .td-refresh, .td-note, .td-cols-label, .td-select-label { display: none; }
   .td-summary { flex: 0 0 auto; max-height: 60%; padding: 0 10px; border-right: 0; border-bottom: 1px solid var(--panel-border); }
+  .td-summary { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(40%); align-content: start; }
+  .td-summary-full { grid-column: 1 / -1; }
+  .td-foot .td-unsort { display: none; }
+  .td-summary .td-unsort { display: block; min-height: 44px; margin-top: 0; margin-inline-start: 8px; }
+  .td-summary .td-unsort[hidden] { display: none; }
   .td-summary:not(.td-summary--open) .td-summary-full { display: none; }
   .td-fold {
     display: flex;
@@ -3127,6 +3229,11 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .td-summary-full { display: flex; flex-direction: column; }
   .td-summary-full .td-group-ctl { order: 1; flex-direction: row; flex-wrap: wrap; column-gap: 12px; margin: 6px 0; }
   .td-bar:nth-child(n + 5) { display: none; }
+  .table-drawer[data-layer="wildfire-board"] .td-bar:nth-child(n + 5) { display: grid; }
+  /* A list with every bar (the Past view's years): six, then a button that brings out the rest. */
+  .td-bars--all .td-bar:nth-child(n + 5) { display: grid; }
+  .td-bars--all:not(.td-bars--open) .td-bar:nth-child(n + 7) { display: none; }
+  .td-bars .td-bars-more { display: block; }
   .td-tab { min-width: 0; padding: 3px 8px; font-size: 12px; }
   .td-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .td-btn { padding: 4px 7px; }
@@ -3153,8 +3260,12 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 @media (max-height: 500px) and (orientation: landscape) {
   .table-drawer {
     grid-template-columns: 52px auto minmax(0, 1fr) auto;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
-    grid-template-areas: "grip grip grip grip" "rail status status status" "rail body body body" "rail tabs pills credit";
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "grip grip grip grip" "rail status status status" "rail strip strip strip" "rail body body body" "rail tabs pills credit";
+  }
+  .table-drawer[data-layer^="wildfire-"] {
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "grip grip grip grip" "rail status status status" "rail strip strip strip" "rail body body body" "rail credit credit credit" "rail tabs pills pills";
   }
   .td-actions { grid-area: rail; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; gap: 2px; padding: 4px; border-inline-end: 1px solid var(--panel-border); overflow-y: auto; }
   .td-tabs { grid-area: tabs; padding: 0; border-top: 1px solid var(--panel-border); }
@@ -3176,7 +3287,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .td-filter-btn { min-width: 28px; min-height: 28px; font-size: 13px; }
   .td-fp-opt { min-height: 28px; font-size: 14px; }
   .td-fp-search, .td-fp-text, .td-fp-num, .td-fp-bool { min-height: 40px; font-size: 16px; }
-  .td-btn, .td-tab, .td-tab-x, .td-fold, .td-link { min-height: 44px; }
+  .td-btn, .td-tab, .td-tab-x, .td-fold, .td-link, .td-views button { min-height: 44px; }
   .td-link { padding: 0 8px; }
   .td-icon { width: 44px; height: 44px; }
   .td-bar { min-height: 40px; }
@@ -3201,7 +3312,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 .td-tab-x:hover, .td-tab-x:focus-visible { color: var(--text); }
 .td-tab-x[hidden] { display: none; }
 .td-tab-ask-icon { color: var(--accent); }
-.td--table-off .td-status, .td--table-off .td-body, .td--table-off .td-foot,
+.td--table-off .td-status, .td--table-off .td-strip, .td--table-off .td-body, .td--table-off .td-foot,
 .td--table-off .td-pills, .td--table-off .td-count, .td--table-off .td-select,
 .td--table-off .td-csv, .td--table-off .td-cols, .td--table-off .td-refresh,
 .td--table-off .td-credit, .td--table-off .td-colpanel, .td--table-off .td-filterpop { display: none; }
@@ -3510,7 +3621,7 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   #gridOpsTimebar input[type="range"] { flex: 1; width: auto; min-height: 28px; }
   .map-container.has-gridops-bar { --timebar-clearance: 96px; }
   .map-container.has-gridops-bar .legend-container { bottom: calc(12px + var(--timebar-clearance)); }
-  .map-container.has-gridops-bar .layers-panel { max-height: calc(100% - 24px - var(--timebar-clearance)); }
+  .map-container.has-gridops-bar .layers-panel { max-height: calc(100% - var(--panel-gap, 24px) - var(--timebar-clearance)); }
   .map-container.has-timebar #gridOpsTimebar { bottom: 76px; }
 }
 
@@ -3526,11 +3637,55 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
   .map-container.has-drawer.has-gridops-bar .legend-container { bottom: calc(var(--drawer-h) + 12px + var(--timebar-clearance)); }
 }
 
+/* A narrow screen without the drawer: the layer panel leaves a row free below it for the folded credit
+   button. With the drawer open the panel takes that row for its list, and closing it frees the button. */
+@media (max-width: 640px) {
+  .map-container:not(.has-drawer) { --panel-gap: 58px; }
+  .map-container.has-timebar.has-gridops-bar:not(.has-drawer) .layers-panel {
+    max-height: calc(100% - var(--panel-gap) - var(--stack-weather) - var(--stack-gridops));
+  }
+}
+
 /* A short landscape screen with the drawer open: the hour bar rides up to the
    map's top edge, so it takes the address search's place there. */
 @media (max-height: 500px) and (orientation: landscape) {
   .map-container.has-drawer.has-gridops-bar .geocoder { display: none; }
 }
+
+/* The bar stack: the heights of the drawer, the weather bar and the hour bar, whichever are there. */
+.map-container.has-timebar { --stack-weather: 56px; }
+.map-container.has-gridops-bar { --stack-gridops: 56px; }
+.map-container.has-drawer { --stack-base: calc(var(--drawer-h) + 12px); }
+@media (max-width: 1088px) {
+  .map-container.has-timebar { --stack-weather: 76px; }
+  .map-container.has-gridops-bar { --stack-gridops: 96px; }
+  .map-container.has-drawer { --stack-base: var(--drawer-h); }
+}
+
+/* ── Map credits (folding and --legend-right: assets/map.ts) ── */
+/* Wider screens: the box wraps between the legend stack and the layer panel. */
+@media (min-width: 641px) {
+  .maplibregl-ctrl-bottom-right { left: var(--legend-right, 0px); }
+  .map-container:has(> #layersPanel:not([hidden])) .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { margin-right: 244px; }
+}
+/* Narrow screens: the open box lies over the legend cards and the panel. */
+@media (max-width: 640px) {
+  .maplibregl-ctrl-bottom-right:has(.maplibregl-compact-show) { z-index: 11; }
+  .map-container:has(> #layersPanel:not([hidden])) .maplibregl-ctrl-bottom-right:has(.maplibregl-compact-show) .maplibregl-ctrl-group { visibility: hidden; }
+}
+/* The corner stands above the drawer and the bar stack, and on a low map keeps the button inside the map;
+   a long credit scrolls inside its box. */
+.map-container.has-drawer { --credit-bottom: var(--drawer-h); }
+.map-container:is(.has-timebar, .has-gridops-bar) {
+  --credit-bottom: calc(var(--stack-base, 28px) + var(--stack-weather, 0px) + var(--stack-gridops, 0px));
+}
+@media (max-width: 1088px) {
+  .map-container:is(.has-timebar, .has-gridops-bar) {
+    --credit-bottom: calc(var(--stack-base, 0px) + var(--stack-weather, 0px) + var(--stack-gridops, 0px));
+  }
+}
+.map-container .maplibregl-ctrl-bottom-right { bottom: min(var(--credit-bottom, 0px), calc(100% - 44px)); }
+.maplibregl-ctrl-attrib-inner { max-height: min(30vh, max(20px, calc(100vh - 72px - var(--credit-bottom, 0px)))); overflow-y: auto; }
 
 /* Grid Operations legend (#gridOpsLegend): the export / import dots. */
 .gridops-dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #1e293b; display: inline-block; }
@@ -3538,3 +3693,9 @@ body.is-experience-active .legend-container { max-height: 40vh; overflow-y: auto
 .gridops-dot--imp { background: #fff; }
 
 .gridops-ring { width: 10px; height: 10px; border-radius: 50%; border: 3px solid #1e3a8a; border-top-color: #ea580c; box-sizing: border-box; display: inline-block; }
+/* The WECC region key: each region's swatch at the shading's opacity, its zones and their BA codes. */
+#gridOpsZoneItems { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; }
+#gridOpsZoneItems[hidden] { display: none; }
+.legend-swatch.gridops-zone-swatch { height: 12px; opacity: 0.5; }
+.gridops-zone, .gridops-zone-note { font-size: 11px; color: var(--text-mid); overflow-wrap: anywhere; }
+.gridops-zone { padding-inline-start: 27px; }

@@ -4,7 +4,7 @@ Map of this folder; each file's header comment is the source of truth.
 
 - `assets/` — frontend modules (all TypeScript), split into subfolders:
   - **Root** (`assets/`): cross-cutting modules used by multiple subfolders
-    - `map.ts` MapLibre init: Map constructor, controls, load handler, camera hashchange, WebGL banner
+    - `map.ts` MapLibre init: Map constructor, controls, credit-box folding and legend edge, load handler, camera hashchange, WebGL banner
     - `basemap.ts` — raster + OpenFreeMap basemaps, Map Labels, Esri → USGS aerial fallback,
       projection/atmosphere; `basemapVisibility` is the pure basemap × labels × fallback matrix
     - `state.ts` mutable global singleton and its `AppState` interface (type-only imports); constants live in `constants.ts` — import them from there. The Map Experience link (story id, dirty flag) is not on it — read it through `experience-link.ts`'s `activeExperienceId()` / `experienceIsDirty()`
@@ -29,7 +29,8 @@ Map of this folder; each file's header comment is the source of truth.
     - `undo.ts` — undo/redo of the view: records `formatUrlState(currentView())` on
       every `url:write`, restores through `applyView`; `undo`/`redo`/`canUndo`/`canRedo`,
       emits `undo:changed`; camera and `lang` stay off the stack; `asOwnStep(fn)`
-      makes fn's commits one step (a 400 ms burst otherwise merges)
+      makes fn's commits one step (a 400 ms burst otherwise merges); `undo:as` on the
+      bus is the same, or no step at all, for the live feeds' gate
     - `chart-spec.ts` — the chat's charts as data: `validateChart` (the trust boundary a model's
       `runAnalysis` value passes: own keys, types, ≤ 40 categories, ≤ 8 series, ≤ 8 pie slices),
       `chartCsv` (BOM, formula-guarded); session only; chat chunk
@@ -49,7 +50,7 @@ Map of this folder; each file's header comment is the source of truth.
       `local-commands.ts` (English phrases → one call), `loop.ts` (`ask`: a local command, else
       the model), `openrouter.ts` (the one client), `key-store.ts` (the visitor's key); tools
       include `addService`/`removeService`/`listServices` (a URL only after `confirm`), `copyToMyData` (asks above 50
-      features per ask, the 50 a running total over the ask's model calls; the model sees counts only),
+      features per ask, the 50 a running total over the ask's model calls; the model sees the outcome, counts and layer name),
       `joinPoints`/`crossings`, `runAnalysis` (code shown in the chat first) and `planRoute` (solves through `route-panel-open.ts`'s `planRouteFromChat`); `runAnalysis`
       takes `chart` (bar/pie/line, drawn by `ui/chat/ui-chart.ts`, or a Vega-Lite spec shown
       in the canvas frame); `showCanvas` shows a model-written page in the canvas frame (code shown first)
@@ -62,19 +63,21 @@ Map of this folder; each file's header comment is the source of truth.
       `feature-id.test.ts` also holds the registry ↔ `tile_manifest.yaml` `id_field` parity
     - `map-input.ts` — **the only module allowed to subscribe to MapLibre pointer
       events**; normalises mouse and touch into `onMapTap` / `onMapDoubleTap` /
-      `onMapPoint` / `onMapHover` / `onMapContextMenu` (ESLint enforces the seam)
+      `onMapPoint` / `onMapHover` / `onMapContextMenu` (ESLint enforces the seam);
+      `captureMapDrag` takes one-finger and left-button drags from the map until
+      `release()`, while the wheel and two fingers still zoom
     - `raster-probes.ts` — `RASTER_PROBES`, `ensureRasterLut`, `updateRasterArrow`; owns the hover LUT
       cache (a grid is used only while its URL is the probe's current `lut()`; a fetch landing after
       its URL moved on is dropped) and the weather step/bake the weather LUT URLs carry (`setWeatherLutStep`)
-    - `popup.ts` click popups; `popup-format.ts` HTML builder
+    - `popup.ts` click popups; `popup-format.ts` HTML builder, `popup-wildfire.ts` its nearest-power-line rows for a fire and their plain-text summary (Copy summary), `popup-earlier-fires.ts` a current fire popup's "Earlier fires here" (recorded past perimeters on the nearest line's section; development builds)
     - `click-resolve.ts` — `resolveHits`: the pure click decision (painted-feature
       filter via each choropleth owner's `*FeatureLit` predicate, tile-duplicate
       dedupe, single vs picker, edit-mode copy rules); `popup.ts` renders its result
-    - `highlights.ts` search and table highlights; `measure.ts` distance tool
+    - `highlights.ts` search, table and selection highlights; `measure.ts` distance tool
     - `terrain.ts` — 3D Terrain (raster-dem) + 3D Buildings (OFM fill-extrusion) + Hillshade toggles
     - `url-state-codec.ts` — URL parse/format (no side effects), including the
       `#zoom/lat/lng[/bearing/pitch]` camera segment and `splitHash` (the one hash splitter)
-    - `icons.ts` SVG icon loading; `tool-mode.ts` draw/measure mutex
+    - `icons.ts` SVG icon loading; `tool-mode.ts` the hooks by which one pointer tool (Measure, draw, route pick, map selection) closes another
     - `units-store.ts` — load/save display-unit preferences (`localStorage` key
       `tm-units`, validated against `UNIT_OPTIONS` — a trust boundary, see
       `units-store.test.ts`)

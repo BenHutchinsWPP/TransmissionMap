@@ -31,9 +31,10 @@ import { maybeShowRotateHint } from '../terrain-hint.js';
 import { buildLegends } from './ui-legends.js';
 import {
   wireLayerFilterPanels, wireLegendFilters, wireMwFilter, wireSmokeOpacity,
-  wireGenModeToggle, wireOgfColorByToggle, wireWestTECColorByToggle, wireWeatherVarSelect, wireNriHazardSelect, wireGridOpsSelects, wireRouteConcernSelect, wireYearFilter,
+  wireGenModeToggle, wireYearFilter,
   stopYearPlayback,
 } from './ui-filters.js';
+import { wireLayerControls } from './layer-controls.js';
 import { wireFeatureSearch } from './ui-search.js';
 import { wireGeocoder } from './ui-geocoder.js';
 import { wireOpenWith } from './ui-openwith.js';
@@ -60,10 +61,13 @@ import { wireMenubar } from './ui-menubar.js';
 import { initRoutePanelEntry } from './route-panel-open.js';
 import { wireMyData } from './ui-mydata.js';
 import { initWildfireStaleness } from '../live/wildfire-staleness.js';
+import { initBoardStaleness } from '../live/wildfire-board-staleness.js';
+import { initAheadStaleness } from '../live/wildfire-ahead-staleness.js';
 import { initNwsStaleness } from '../live/nws-staleness.js';
 import { initOdinOutages } from '../live/odin-outages.js';
 import { initFemaNri } from '../fema-nri.js';
 import { initWeatherLive } from '../live/weather-live.js';
+import { initServiceRefresh } from '../services/service-refresh.js';
 import { initGridOps } from '../grid-ops/grid-ops.js';
 import { initNwsZoneJoin } from '../live/nws-zone-join.js';
 import { TRIBAL_LAYER_IDS, showTribalDisclaimer } from '../tribal-disclaimer.js';
@@ -90,10 +94,13 @@ export async function init() {
   wireUI();
   if (TRIBAL_LAYER_IDS.some(id => state.layerVisibility[id])) showTribalDisclaimer();
   initWildfireStaleness();
+  initBoardStaleness();
+  initAheadStaleness();
   initNwsStaleness();
   initOdinOutages();
   initFemaNri();
   initWeatherLive();
+  initServiceRefresh();
   initNwsZoneJoin();
   initGridOps();
 }
@@ -168,12 +175,7 @@ function wireUI() {
   wireMwFilter();
   wireSmokeOpacity();
   wireGenModeToggle();
-  wireOgfColorByToggle();
-  wireWestTECColorByToggle();
-  wireWeatherVarSelect();
-  wireNriHazardSelect();
-  wireGridOpsSelects();
-  wireRouteConcernSelect();
+  wireLayerControls();
   wireYearFilter();
   wireResetLayers();
   wireRegionSelect();
@@ -477,16 +479,17 @@ function wireFileMenuBadge() {
   window.addEventListener(DIAG_EVENT, update);
 }
 
-function wireDisclaimerDialog() {
+// Exported for blocked-storage.test.ts. Blocked site storage counts as not accepted.
+export function wireDisclaimerDialog() {
   const dialog    = document.getElementById("disclaimerDialog") as HTMLDialogElement | null;
   const acceptBtn = document.getElementById("disclaimerAccept");
-  if (dialog && !localStorage.getItem("tm_disclaimer_accepted")) {
-    dialog.showModal();
-  }
+  let accepted = false;
+  try { accepted = !!localStorage.getItem("tm_disclaimer_accepted"); } catch { /* storage blocked */ }
+  if (dialog && !accepted) dialog.showModal();
   if (acceptBtn && dialog) {
     acceptBtn.addEventListener("click", () => {
-      localStorage.setItem("tm_disclaimer_accepted", "1");
       dialog.close();
+      try { localStorage.setItem("tm_disclaimer_accepted", "1"); } catch { /* storage blocked */ }
     });
   }
   const tribalDialog = document.getElementById("tribalDisclaimerDialog") as HTMLDialogElement | null;

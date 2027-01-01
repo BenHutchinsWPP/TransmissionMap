@@ -22,10 +22,25 @@ const GEN_ICON_DEFS = [
   ["gen-other", `<path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="#eab308"/>`],
 ];
 
+// A fire's state (wildfire-*): the ring and the diagonal stroke tell the five
+// apart, so colour never does it alone. The white disc under a ring is its halo.
+const _flame = (fill: string) => `<path d="M12 2C9 6 5 9 5 15a7 7 0 0 0 14 0c0-4-2-7-5-10 0 3-1 5-3 6 1-3 1-6 1-9z" fill="${fill}" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>`;
+const _ringed = (ring: string, fill = "#ea580c") => `<circle cx="12" cy="12" r="11.9" fill="#fff"/><circle cx="12" cy="12" fill="none" ${ring}/><g transform="translate(4.32 4.32) scale(.64)">${_flame(fill)}</g>`;
+
 const FIRE_ICON_DEFS = [
   ["fire-incident-low",  `<path d="M12 2C9 6 5 9 5 15a7 7 0 0 0 14 0c0-4-2-7-5-10 0 3-1 5-3 6 1-3 1-6 1-9z" fill="#cc0000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>`],
   ["fire-incident-high", `<path d="M12 2C9 6 5 9 5 15a7 7 0 0 0 14 0c0-4-2-7-5-10 0 3-1 5-3 6 1-3 1-6 1-9z" fill="#f1c40f" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>`],
   ["fire-incident-full", `<path d="M12 2C9 6 5 9 5 15a7 7 0 0 0 14 0c0-4-2-7-5-10 0 3-1 5-3 6 1-3 1-6 1-9z" fill="#2ecc71" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>`],
+  // new on the list, or changed
+  ["wildfire-changed", _ringed('r="10.2" stroke="#0f172a" stroke-width="2.4"')],
+  // no change
+  ["wildfire-same",    _ringed('r="10.9" stroke="#0f172a" stroke-width="1"')],
+  // no newer data
+  ["wildfire-nodata",  _ringed('r="10.4" stroke="#0f172a" stroke-width="2" stroke-dasharray="4.901 3.267"')],
+  // no longer listed
+  ["wildfire-gone",    _ringed('r="10.9" stroke="#64748b" stroke-width="1"', "#94a3b8") + `<path d="M4 20L20 4" stroke="#fff" stroke-width="3.6"/><path d="M4 20L20 4" stroke="#475569" stroke-width="1.8"/>`],
+  // cannot compare
+  ["wildfire-plain",   _flame("#ea580c")],
 ];
 
 const PIPELINE_ICON_DEFS = [

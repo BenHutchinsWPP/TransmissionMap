@@ -85,3 +85,16 @@ describe('weather hover LUT', () => {
     });
   }
 });
+
+describe('sampleRaster', () => {
+  it('reads the same value on every copy of the world', async () => {
+    const grid = { width: 4, height: 1, bbox: [-130, 20, -60, 50], scale: 1, nodata: -32768 };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ vars: { temp: grid } })));
+    fetchMock.mockResolvedValueOnce(new Response(gzipSync(new Uint8Array(new Int16Array([1, 2, 3, 4]).buffer))));
+    setWeatherLutStep('', 'bake-world');
+    await ensureRasterLut('weather-live');
+    const at = (lng: number) => sampleRaster('weather-live', lng, 35);
+    expect([-100, -460, 260].map(at)).toEqual([2, 2, 2]);
+    expect([-140, 220].map(at)).toEqual([null, null]);
+  });
+});

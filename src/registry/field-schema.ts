@@ -53,6 +53,8 @@
 // cannot hold: geometry, label, display-field roles, legend facets):
 //   category — a code or name to group by (closed when `values` is set);
 //   measure  — a number with a `unit`; `additive: false` (kV) is never summed;
+//              `areaTotal` (an amount for the row's whole area, null when not
+//              counted) is summed only outside region lists and by no template;
 //   time     — a year or date (`time`); a string time field is free text whose
 //              year is the first YEAR_IN_TEXT match;
 //   region   — a `|code|` region list (`list`).
@@ -62,6 +64,7 @@
 import { facet, facetValueMap } from '../colors/facets.js';
 import { OSM_FUEL_MAP, EIA_FUEL_MAP } from '../colors/fuel.js';
 import { STATE_CODES, BA_CODES, COUNTRY_CODES } from './region-codes.js';
+import { HISTORY_FIRST, HISTORY_LAST, HISTORY_MTBS_LAST } from './fire-history-years.js';
 
 // Every value a legend facet's buckets match: the field's closed domain.
 const facetValues = (key: string): string[] => Object.values(facetValueMap(facet(key))).flat();
@@ -80,11 +83,12 @@ export interface FieldDef {
   role?: FieldRole;
   unit?: string;          // a measure's unit: 'MW', 'kV', 'MWh', 'mi', 'acres', 'customers', 'sqft', …
   additive?: false;       // a measure that must not be summed (a level such as kV)
+  areaTotal?: true;       // an amount for the row's whole area; null means not counted
   time?: 'year' | 'date'; // a time field's granularity
 }
 
 // ─── Shared shapes ─────────────────────────────────────────────────────────
-const CATEGORY_OPS: FieldOp[] = ['=', '!=', 'in', 'not_in'];
+const CATEGORY_OPS: FieldOp[] = ['=', '!=', 'in', 'not_in', 'has'];
 const RANGE_OPS: FieldOp[] = ['=', '!=', '<', '<=', '>', '>='];
 
 const KV_LEVEL = (description: string): FieldDef =>
@@ -95,6 +99,9 @@ const category = (description: string, values?: readonly string[]): FieldDef =>
 
 const measure = (unit: string, description: string): FieldDef =>
   ({ type: 'number', ops: RANGE_OPS, description, role: 'measure', unit });
+
+// The years of the fire history rows.
+const HISTORY_YEARS = Array.from({ length: HISTORY_LAST - HISTORY_FIRST + 1 }, (_, i) => String(HISTORY_FIRST + i));
 
 // A year as free text (no condition; its year is the first YEAR_IN_TEXT match).
 const textYear = (description: string): FieldDef =>
@@ -459,5 +466,46 @@ export const FIELD_SCHEMA: Record<string, Record<string, FieldDef>> = {
       description: 'Date of the newest dated event, YYYY-MM-DD; set on ~94 %.',
       role: 'time', time: 'date',
     },
+  },
+
+  wildfire_board: {
+    status: category('Status of the fire on the list.', ['Line now inside', 'Nearer', 'New on the list', 'No longer listed', 'Farther', 'No change', 'No newer data', 'Cannot compare']),
+    band: category('Distance band of the nearest mapped line.', ['Line inside the perimeter', 'Within 2 mi', '2 to 6 mi', '6 to 30 mi']),
+    measured_from: category('What the distance is measured from.', ['Perimeter', 'Reported point', 'Satellite heat', 'Estimated outline']),
+    nearest_mi: { ...measure('mi', 'Distance to the nearest mapped line, in miles; 0 means a mapped line is inside the perimeter.'), additive: false },
+    nearest_kv: KV_LEVEL('Voltage of the nearest mapped line, in kV; the highest inside when the distance is 0.'),
+    earlier_mi: { ...measure('mi', 'The earlier distance, in miles; null when it cannot be compared.'), additive: false },
+    acres: { ...measure('acres', 'Fire size, in acres; null when not reported.'), additive: false },
+    contained_pct: { ...measure('%', 'Percent contained; null when not reported.'), additive: false },
+    quiet: { type: 'boolean', ops: ['='], description: 'Listed last: no change of status to report, and 100 % contained or no record from the 14 days before the feed, or 90 % contained with a perimeter older than that.', role: 'category' },
+    small: { type: 'boolean', ops: ['=', '!='], description: 'Under 10 acres, with no mapped line within 0.1 mi, no newer satellite heat outside it and no change of status to report.', role: 'category' },
+    countries: COUNTRIES_FIELD,
+    admin1: ADMIN1_FIELD,
+    ba: BA_FIELD,
+    nerc: NERC_FIELD,
+  },
+
+  wildfire_ahead: {
+    product: category('Kind of fire-weather alert.', ['Red Flag Warning', 'Fire Weather Watch']),
+    mi_200: { ...measure('mi', 'Mapped line of 200 kV and up in the alert\'s zones, in miles; null when not counted.'), areaTotal: true },
+    mi_500: { ...measure('mi', 'Mapped line of 500 kV and up, also in mi_200, in miles; null when not counted.'), areaTotal: true },
+    states: STATES_FIELD,
+    ba: BA_FIELD,
+    nerc: NERC_FIELD,
+  },
+
+  fire_history_lines: {
+    year: { type: 'string', ops: CATEGORY_OPS, values: HISTORY_YEARS, description: 'Year the fire started.', role: 'time', time: 'year' },
+    miles: measure('mi', 'Line miles inside a recorded fire perimeter, counted once for each year; a stretch counts whole in each county, balancing authority and NERC region it touches, so sums by those can exceed the total.'),
+    miles_inside: { ...measure('mi', 'Miles of the line inside the recorded perimeter of this fire; fires of one year can overlap.'), additive: false },
+    fire_acres: { ...measure('acres', 'Fire size, in acres; null when not recorded.'), additive: false },
+    nominal_kv: KV_FIELD,
+    fire: category('Fire name, as its source writes it.'),
+    operator: category('Line operator, as mapped.'),
+    source: category(`Source of the fire perimeter, MTBS or, for the preliminary fires after ${HISTORY_MTBS_LAST}, NIFC.`),
+    states: STATES_FIELD,
+    counties: COUNTIES_FIELD,
+    ba: BA_FIELD,
+    nerc: NERC_FIELD,
   },
 };

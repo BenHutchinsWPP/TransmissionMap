@@ -144,6 +144,9 @@ export interface LayerDef {
   sourceId: string;
   // FIELD_SCHEMA key (src/registry/field-schema.ts) naming the fields this layer's features carry.
   dataset?: string;
+  // The dataset whose rows this layer's picture follows, for a layer with none of its own: the Area reaches it
+  // as it reaches that dataset (areaFlag).
+  areaAs?: string;
   // Where this layer's map source gets its data, and who it credits. Absent for
   // a layer whose builder owns its source outright (external tiles, the weather
   // image, the shared county boundaries).
@@ -183,7 +186,6 @@ export interface LayerDef {
   // Layers sharing a group are shown one at a time: switching one on switches
   // the others off (assets/visibility.ts). Used for the county choropleths.
   exclusiveGroup?: string;   // FEMA NRI: one row, hazard picked from NRI_HAZARDS (src/registry/conditions.ts)
-  pipelineLayer?: boolean;
   hoverField?: string;
   lineHighlightKeys?: string[];
   // Maps each layer id to its click hit-test priority: higher numbers tested

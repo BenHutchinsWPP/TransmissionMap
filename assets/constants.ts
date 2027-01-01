@@ -122,6 +122,17 @@ export const DATA = versionAll({
   // Dev: run `make wildfire-dev` first. Prod: the live host.
   // Contains: hotspots (_type=hotspot), perimeters, named incidents, and smoke polygons.
   wildfire_live: LIVE_ORIGIN + "data/layers/wildfire_live.geojson.gz",
+  // The development-only Wildfire table layer, built by scripts/build_wildfire_board.py; `make wildfire-samples`
+  // makes the hand-written sample of invented fires.
+  wildfire_board: LIVE_ORIGIN + "data/layers/wildfire_board.geojson.gz",
+  // The development-only Near-term layer, built by scripts/build_wildfire_ahead.py; `make wildfire-samples`
+  // makes the hand-written sample.
+  wildfire_ahead: LIVE_ORIGIN + "data/layers/wildfire_ahead.geojson.gz",
+  // The development-only layers of the Past view, lines and fire outlines, built by
+  // scripts/build_wildfire_history_lines.py. The release changes LIVE_ORIGIN here to DATA_ORIGIN before its
+  // publish dry run.
+  fire_history_lines: LIVE_ORIGIN + "data/layers/fire_history_lines.geojson.gz",
+  fire_history_fires: LIVE_ORIGIN + "data/layers/fire_history_fires.geojson.gz",
   // Dev: run `make nws-alerts-dev` first. Prod: the live host.
   nws_alerts: LIVE_ORIGIN + "data/layers/nws_alerts.geojson",
   county_boundaries: DATA_ORIGIN + "data/layers/county_boundaries.pmtiles", // Census TIGER county polygons — shared join infra, no standalone layer/legend

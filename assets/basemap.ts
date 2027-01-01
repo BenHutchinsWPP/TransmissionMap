@@ -6,7 +6,8 @@
 // toggle, the Esri → USGS aerial quota fallback, and the globe projection with
 // its pitch-faded atmosphere.
 // basemapVisibility() is the pure basemap × labels × fallback → layer-visibility
-// matrix; switchBasemap() applies it.
+// matrix; switchBasemap() applies it, and loads the OpenFreeMap styles again when
+// their last load failed and the chosen basemap draws them.
 // Owns BLANK_STYLE (the map's starting style, with the fog/atmosphere tuning),
 // read by map.ts's Map constructor, and the USGS topo/hydro tile URLs.
 // Deps: state.js, constants.js (GLYPHS_URL, shared tile URLs, OFM_STYLE_URLS),
@@ -268,9 +269,14 @@ type OfmStyleJson = {
   sprite?: string;
 };
 
+// True from a failed style load until the next one starts: switchBasemap() then
+// loads the styles again for a basemap that draws them.
+let ofmFailed = false;
+
 async function addOfmBasemaps() {
   if (!state.map) return;
   const map = state.map;
+  ofmFailed = false;
   let entries: [OfmKey, OfmStyleJson][];
   try {
     entries = await Promise.all(
@@ -284,6 +290,7 @@ async function addOfmBasemaps() {
   } catch (err) {
     console.error("[TransmissionMap] OpenFreeMap styles failed to load — light/dark basemaps unavailable:", err);
     recordDiagEvent('basemap', err);
+    ofmFailed = true;
     return;
   }
 
@@ -462,6 +469,7 @@ export function switchBasemap(type: string) {
   );
   for (const [id, v] of Object.entries(vis)) state.map.setLayoutProperty(id, "visibility", v);
   repositionHillshade();
+  if (ofmFailed && ofmStyleForBasemap(type)) void addOfmBasemaps();
 }
 
 // The halo reads as atmosphere while the camera looks down at the planet, and

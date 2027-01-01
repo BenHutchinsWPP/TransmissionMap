@@ -23,6 +23,11 @@ jobs:
           node-version: 24
           # No `cache: npm`: cache entries on main are writable by other workflows' jobs.
       - run: npm ci
+      # The wall-clock limits are for a known machine; a runner checks results only.
+      - run: npm test -- --testTimeout=20000
+        env:
+          ROUTE_SKIP_PERF: "1"
+          PX_SKIP_PERF: "1"
       - run: npm run build
         env:
           VITE_ESRI_API_KEY: ${{ secrets.VITE_ESRI_API_KEY }}

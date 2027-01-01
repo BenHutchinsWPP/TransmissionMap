@@ -1,11 +1,12 @@
 // ─── Field roles: what each queryable layer's fields mean ────────────────────
 // Role: lets a visualization template bind to roles ("a category", "a measure
 //       in MW", "a year") instead of field names. FIELD_SCHEMA carries the
-//       role of every schema field (role, unit, additive, time); this file
+//       role of every schema field (role, unit, additive, areaTotal, time); this file
 //       holds, per queryable registry layer, what a schema entry has no place
 //       for:
 //         geometry  point | line | polygon — which derived measures exist
 //                   (count always; length_km for lines; area_km2 for polygons);
+//         derived   the measures in place of those, where shapes repeat a length;
 //         label     the field naming one feature (a display field, or the id
 //                   column when the layer has no name);
 //         display   the role of each assets/query/dataset-core.ts DISPLAY_FIELDS
@@ -38,6 +39,7 @@ interface LayerRoles {
   label: string;
   display: Record<string, 'category' | 'label' | 'id'>;
   facets?: Record<string, string>;
+  derived?: DerivedMeasure[];   // in place of the geometry's own
   pending?: Record<string, PendingField>;
 }
 
@@ -125,6 +127,19 @@ export const FIELD_ROLES: Record<string, LayerRoles> = {
     // one file, two thirds points: a jurisdiction is read at its centre.
     geometry: 'point', label: 'name', display: { name: 'label' }, facets: { cls: 'dcm' },
   },
+  'wildfire-board': {
+    geometry: 'point', label: 'fire',
+    display: { fire: 'label', ...cats('owner', 'state'), ...ids('earlier_utc', 'data_utc', 'near_key', 'order') },
+  },
+  'wildfire-ahead': {
+    geometry: 'polygon', label: 'office',
+    display: { office: 'label', ...ids('starts_utc', 'ends_utc', 'issued_utc', 'ba_miles') },
+  },
+  'fire-history-lines': {
+    // A line's name is no grouping: the layer lists no lines by their fires.
+    // Fires of one year overlap, so the stretches' own length is no measure: `miles` is.
+    geometry: 'line', label: 'fire', derived: ['count'], display: ids('line', 'line_id', 'fire_id', 'lines_date'),
+  },
 };
 
 export interface RoleField {
@@ -132,6 +147,7 @@ export interface RoleField {
   role: FieldRole;
   unit?: string;
   additive?: false;
+  areaTotal?: true;
   time?: 'year' | 'date';
   facet?: string;
 }
@@ -168,6 +184,7 @@ export function rolesOf(layerId: string): Roles | null {
   const fields: RoleField[] = Object.entries(schema).map(([name, d]) => ({
     name, role: d.role ?? (d.list ? 'region' : d.type === 'number' ? 'measure' : 'category'),
     ...(d.unit && { unit: d.unit }), ...(d.additive === false && { additive: false as const }),
+    ...(d.areaTotal && { areaTotal: d.areaTotal }),
     ...(d.time && { time: d.time }), ...(facet(name) && { facet: facet(name) }),
   }));
   for (const [name, role] of Object.entries(r.display)) {
@@ -176,5 +193,5 @@ export function rolesOf(layerId: string): Roles | null {
   const id = entry.data.id;
   if (!id.native && !fields.some(f => f.name === id.field)) fields.push({ name: id.field, role: 'id' });
   const pending = Object.entries(r.pending ?? {}).map(([name, p]) => ({ name, ...p }));
-  return { layerId, geometry: r.geometry, label: r.label, fields, derived: DERIVED[r.geometry], pending };
+  return { layerId, geometry: r.geometry, label: r.label, fields, derived: r.derived ?? DERIVED[r.geometry], pending };
 }

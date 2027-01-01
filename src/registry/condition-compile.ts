@@ -10,6 +10,7 @@
 // A range op on a text field (dc_moratoriums last_event, ISO dates) compares
 // text of the value's own length (fixed-width text orders as it reads), so,
 // like every number test, it never matches a feature without a value.
+// `has` means "holds a value": a missing, null or '' value does not match.
 //
 // Pure data plus its compiler: no MapLibre import, no side effects, safe to
 // import anywhere.
@@ -167,7 +168,7 @@ function conditionExpr(dataset: string, c: Condition): FilterExpr {
     case 'not_in':   return ['!', ['in', get, ['literal', c.value]]];
     case 'contains': return codeExpr(c.field, c.value as string);
     case 'contains_any': return ['any', ...(c.value as string[]).map(v => codeExpr(c.field, v))];
-    case 'has':      return ['has', c.field];
+    case 'has':      return ['!=', ['to-string', raw], ''];
     // A text range (ISO dates) compares text of the value's own length, so it never matches a feature without one.
     default:         return num ? valued([c.op, get, c.value])
       : ['all', ['==', ['length', ['to-string', raw]], (c.value as string).length], [c.op, ['to-string', raw], c.value]];

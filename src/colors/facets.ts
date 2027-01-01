@@ -59,7 +59,7 @@ export const FACETS: BucketedField[] = [
                   "hifld-natgas-hgl", "hifld-natgas-gathering"],
     title: "Pipeline type", titleKey: "legend.pipelineType", swatch: "color" },
   { key: "natgasPts", groupCode: "r", buckets: NATGAS_FAC_TYPE_BUCKETS, field: "fac_type",
-    mapLayerIds: ["hifld-natgas-points", "hifld-petroleum-facilities"],
+    mapLayerIds: ["hifld-natgas-points"],
     title: "Facility type", titleKey: "legend.facilityType", swatch: "icon" },
   { key: "substance", groupCode: "u", buckets: SUBSTANCE_BUCKETS, field: "substance",
     mapLayerIds: ["osm-pipelines-lines"],

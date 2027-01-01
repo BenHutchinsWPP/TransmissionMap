@@ -195,6 +195,12 @@ export function fmtDistanceMi(mi: number): string {
     : `${(mi * 1.609344).toFixed(1)} km`;
 }
 
+/** Distance from a fire to a line: one decimal below 10, whole from 10, and never 0 (0 would read as "inside"). */
+export function fmtNearDistanceMi(mi: number): string {
+  const v = Math.max(0.1, units.distance === 'mi' ? mi : mi * 1.609344);
+  return `${v.toFixed(v < 9.95 ? 1 : 0)} ${units.distance === 'mi' ? 'mi' : 'km'}`;
+}
+
 export function fmtAreaAcres(acres: number): string {
   switch (units.area) {
     case 'ha': return `${Math.round(acres * 0.40468564224).toLocaleString()} ha`;

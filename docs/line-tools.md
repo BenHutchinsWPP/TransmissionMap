@@ -13,7 +13,8 @@ each entry point stays hidden.
 | a transmission line's popup | a **Length** row (one small range read of the index), **Copy to My Data** and **Line tools**, added once the lookup answers | `assets/popup.ts` → `assets/lines/line-read.ts` |
 | edit mode, a click on a line | Copy to My Data with the full geometry (`resolveHits` → `copy-tiled`); no files → the "can't copy" note | `assets/click-resolve.ts`, `assets/lines/line-copy.ts` |
 | the table drawer, any GeoJSON layer or a line layer | **Copy N checked to My Data** (lines: "Copy N checked lines") into one new My Data layer, shown once the layer's copy answers `copyAvailable`; a GeoJSON layer copies each row's own geometry, a line layer the full geometry above | `assets/ui/ui-table.ts` → `assets/user-data/copy-rows.ts` (caps and download: `assets/user-data/copy-fit.ts`) |
-| popup ▸ Line tools | the drawer's **Line** tab: fault locator and elevation profile | `assets/ui/line-open.ts` → `assets/ui/ui-line.ts`, `assets/ui/line-profile.ts` |
+| popup ▸ Line tools | the drawer's **Line** tab: fault locator, recorded fires (development builds) and elevation profile | `assets/ui/line-open.ts` → `assets/ui/ui-line.ts`, `assets/ui/line-fires-section.ts`, `assets/ui/line-profile.ts` |
+| the wildfire Past view, a click on a fire stretch or an OSM transmission line (development builds) | the same **Line** tab, no popup: "‹ Past fires" back to the table, Recorded fires first and loading | `assets/popup.ts` → `assets/ui/line-open.ts` → `assets/ui/ui-line.ts` |
 
 ## Copy
 
@@ -41,7 +42,7 @@ timeout. In edit mode, a line or polygon layer with geometry files is copyable o
 The map chat's `copyToMyData` tool runs the same copy on the rows its `where`, `area` or `ids`
 pick (`assets/map-api.ts`, `assets/agent/tools.ts`). Above 50 features in one ask, the chat asks
 first, on the rows that would be copied; the 50 is a running total over the ask's model calls.
-The model is told only the counts and the outcome (`loop.ts` `toolContent`). A copy over the caps
+The model is told only the counts and the outcome (the tool's `modelSees`). A copy over the caps
 or a refused save offers its GeoJSON download as a page-owned button on the chat chip; a restored
 chat shows "Copy again to download" in its place, since the features are not stored.
 
@@ -66,6 +67,30 @@ chat shows "Copy again to download" in its place, since the features are not sto
 - **Refusals in words:** the files could not be read (the locator never measures along
   tile geometry), pieces more than 5 m apart (drawn on the map), a distance past the
   far end.
+
+## Recorded fires
+
+A development draft ([layers/fire-history-lines.md](layers/fire-history-lines.md)), for OSM lines only: a production
+build has no section. It stands between the fault locator and the profile, for the same scope; opened from the Past view
+it stands first, under the title.
+
+- Nothing is read before **Show recorded fires**, except when the tab is opened from the Past view or the fire history file
+  is already in memory: then the section starts pressed. Then: the fire history file; and each way's voltage, placement and
+  country from the columns file (`assets/lines/way-records.ts`). The date of the lines is that of the build the drawn
+  line was read from. `assets/lines/line-fires.ts` places the fires. The button stays pressed while the line is shown.
+- **Output:** the miles inside a recorded perimeter, counted once, and a strip from end A to end B: "All years", then a
+  row per fire. A pointer or ←/→, Home, End, Esc gives a place's distance and years, and each fire there by year, name
+  and acres, with a marker on the map.
+- **On the map,** while the tab is in view: the line's parts inside a perimeter in dark dashes over it, the years beside
+  each part (past four years, the number of fires and their first and last year), and only the outlines of this line's
+  own fires. A pointer on a bar brings out that fire's outline, and one on an outline marks the fire's row; the legend
+  card "Recorded fires" names the marks. With "Wildfire: Past perimeters" off, the outlines come from its file when that
+  is already in memory, else none are drawn. Behind another tab, or once the tab closes or takes another line, the Past
+  outlines follow the rows again.
+- **Scope:** US overhead lines of 100 kV and up. The length outside it, and the length whose fires have no known place
+  on the line, are named. A line that also reaches another country says that only US fires are covered.
+- **No answer:** the history, the line files and the columns file are not all of one date, or a way is not in the columns file ("not
+  available for this version"); the line is in pieces; a load failed (Try again).
 
 ## Elevation profile
 

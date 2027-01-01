@@ -12,8 +12,10 @@
 // production only (src/main.ts).
 //
 // Cache invalidation:
-//   Bump STATIC_VERSION when you deploy new JS/CSS.
-//   Old cache buckets are deleted automatically on activate.
+//   A release needs no change here: pages are network-first and code files carry
+//   a content hash. The cache also answers for a code file the server no longer
+//   has. Raising STATIC_VERSION deletes every stored copy, including those an
+//   open tab may still need; raise it only to clear the cache.
 // =============================================================================
 
 const STATIC_VERSION = 'v35';  // network-first static strategy (purges stale cache-first bundles)
@@ -66,10 +68,14 @@ self.addEventListener('fetch', event => {
 async function handleStatic(req) {
   try {
     const response = await fetch(req);
-    if (response.ok) {
+    // Only /assets/ names carry a content hash, so only there is a stored copy always right.
+    const asset = new URL(req.url).pathname.startsWith('/assets/');
+    const good = response.ok && !(asset && (response.headers.get('content-type') ?? '').includes('text/html'));
+    if (good) {
       const cache = await caches.open(STATIC_CACHE);
       cache.put(req, response.clone());
     }
+    if (asset && !good) return (await caches.match(req)) ?? response;
     return response;
   } catch (err) {
     const cached = await caches.match(req);   // offline → serve last good copy

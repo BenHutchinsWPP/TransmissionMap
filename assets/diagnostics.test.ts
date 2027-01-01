@@ -5,9 +5,10 @@ import {
   fetchProbe, imgProbe, runDiagnostics, buildDiagReport, lifecycleLine,
   type DiagCheck, type DiagResult,
 } from './diagnostics.js';
+import { state } from './state.js';
 import { recordDiagEvent, clearDiagLog } from './diag-log.js';
 
-// live-staleness.ts (fmtAge/feedIssue) and nws-staleness.ts pull the map,
+// live-staleness.ts (liveAgeMs) and nws-staleness.ts pull the map,
 // registry and layer-init chains behind them; the diagnostics logic needs
 // neither at runtime.
 vi.mock('./visibility.js', () => ({ setLayerVisibility: vi.fn() }));
@@ -20,8 +21,8 @@ vi.mock('./live/nws-zone-join.js', () => ({
 // ODIN and weather hold their own snapshot; these stand in for it so the
 // freshness branches are testable without a loaded map.
 const freshness = vi.hoisted(() => ({
-  odin:    { ageMs: null as number | null, maxAgeMs: 6 * 60 * 60_000 },
-  weather: { ageMs: null as number | null, maxAgeMs: 12 * 60 * 60_000 },
+  odin:    { held: false, ageMs: null as number | null, maxAgeMs: 6 * 60 * 60_000 },
+  weather: { held: false, ageMs: null as number | null, maxAgeMs: 12 * 60 * 60_000 },
 }));
 vi.mock('./live/odin-outages.js', () => ({ odinFreshness: () => freshness.odin }));
 vi.mock('./live/weather-live.js', () => ({ weatherFreshness: () => freshness.weather }));
@@ -294,20 +295,43 @@ describe('canvas host checks', () => {
 
 describe('snapshot freshness checks (ODIN, weather)', () => {
   it('skips a feed that has not loaded this session', async () => {
-    freshness.odin = { ageMs: null, maxAgeMs: 6 * 60 * 60_000 };
+    freshness.odin = { held: false, ageMs: null, maxAgeMs: 6 * 60 * 60_000 };
     expect((await byId('odin-outages').run()).status).toBe('skip');
   });
 
+  // Catches a blocked feed being reported as one that was never turned on.
+  it('warns of a held snapshot whose age cannot be read', async () => {
+    freshness.odin = { held: true, ageMs: null, maxAgeMs: 6 * 60 * 60_000 };
+    const r = await byId('odin-outages').run();
+    expect(r.status).toBe('warn');
+    expect(r.detail).toMatch(/clock/);
+  });
+
   it('passes a snapshot inside its cutoff', async () => {
-    freshness.odin = { ageMs: 60_000, maxAgeMs: 6 * 60 * 60_000 };
+    freshness.odin = { held: true, ageMs: 60_000, maxAgeMs: 6 * 60 * 60_000 };
     expect((await byId('odin-outages').run()).status).toBe('ok');
   });
 
   it('fails a snapshot past the cutoff the owning module set', async () => {
-    freshness.weather = { ageMs: 13 * 60 * 60_000, maxAgeMs: 12 * 60 * 60_000 };
+    freshness.weather = { held: true, ageMs: 13 * 60 * 60_000, maxAgeMs: 12 * 60 * 60_000 };
     const r = await byId('weather-live').run();
     expect(r.status).toBe('fail');
     expect(r.detail).toMatch(/cutoff/);
+  });
+});
+
+describe('GeoJSON feed freshness checks', () => {
+  afterEach(() => { state.sourcesLoaded = {}; state.sourcesData = {}; });
+
+  // Catches a feed that has a time being reported as one that carries none.
+  it('names the clock when a fire pull is dated ahead of it', async () => {
+    state.sourcesLoaded['wildfire-live'] = true;
+    state.sourcesData['wildfire-live'] = [{
+      type: 'Feature', geometry: null, properties: { generated_utc: new Date(Date.now() + 15 * 60_000).toISOString() },
+    }] as unknown as GeoJSON.Feature[];
+    const r = await byId('wildfire-live').run();
+    expect(r.status).toBe('warn');
+    expect(r.detail).toMatch(/clock/);
   });
 });
 

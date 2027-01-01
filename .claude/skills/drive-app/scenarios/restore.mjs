@@ -1,6 +1,6 @@
 // .claude/skills/drive-app/scenarios/restore.mjs
 // The `restore` scenario of drive.mjs (see SKILL.md); helpers come from ../harness.mjs.
-import { log, check, open, ready, settle, st, hashFor, shot, hashOf, openTable, KEY, CORS, mockOpenRouter, mockGeocode, openChatWithKey } from '../harness.mjs';
+import { log, check, open, ready, settle, st, hashFor, shot, hashOf, openTable, KEY, CORS, mockOpenRouter, mockGeocode, openChatWithKey, hideTab } from '../harness.mjs';
 
   /**
    * restore (dev): the drawer and the chat after a reload of the same tab
@@ -29,11 +29,6 @@ export default async function restore(ctx) {
     await mockGeocode(c, noCandidates, () => net.geocode++);
 
     const reload = async page => { await page.reload(); await ready(page, { settle: true }); };
-    const hide = page => page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-    });
     const storage = page => page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage)));
     const drawerOpen = page => page.evaluate(() => !!document.querySelector('.table-drawer.td--open:not([hidden])'));
     const tableState = page => page.evaluate(() => {
@@ -107,7 +102,7 @@ export default async function restore(ctx) {
       JSON.stringify({ ...preT, ...preC }));
     check('before the reload, Undo is enabled (railroads)', !(await undoDisabled(page)));
     await shot(page, 'restore-1-before');
-    await hide(page);
+    await hideTab(page);
     const snaps = await storage(page);
     const all = JSON.stringify(snaps);
     check('hidden saves tm-drawer and tm-chat, each under 1 MB', !!snaps['tm-drawer'] && !!snaps['tm-chat'] && snaps['tm-drawer'].length < 1e6 && snaps['tm-chat'].length < 1e6,
@@ -241,7 +236,7 @@ export default async function restore(ctx) {
       await p.$eval('[data-sort="name"]', b => b.click());
       await p.waitForFunction(() => document.querySelector('[role=columnheader]:has([data-sort="name"])')?.getAttribute('aria-sort') === 'ascending');
       const pre = await tableState(p);
-      await hide(p);
+      await hideTab(p);
       await reload(p);
       await p.waitForSelector('.td-row', { timeout: 30000 }).catch(() => {});
       const post = await tableState(p);
@@ -264,7 +259,7 @@ export default async function restore(ctx) {
       await cdp.detach().catch(() => {});
 
       // (c) A pasted link with state params in the same tab: map.ts reloads, nothing restores.
-      await hide(p);
+      await hideTab(p);
       const other = subsLink.replace(/^[^?]*/, '6/35/-100');
       const otherLink = other.includes('?') ? other : other + '?b=s';
       await Promise.all([p.waitForEvent('load', { timeout: 60000 }), p.evaluate(h => { location.hash = h; }, otherLink)]);

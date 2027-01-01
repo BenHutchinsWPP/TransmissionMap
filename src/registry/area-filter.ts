@@ -26,7 +26,7 @@
 //       condition-compile.ts (Condition type), src/types.ts (LayerDef type).
 // Consumed by: assets/filters.ts (areaExpr, setArea), assets/url-state-codec.ts
 //       (`af`), view-validate.ts, assets/ui/panel-mirror.ts (the row flag),
-//       assets/query/dataset-query.ts (areaCondition), assets/view-state.ts
+//       assets/query/dataset-query.ts and assets/ui/table-query.ts (areaCondition), assets/view-state.ts
 //       (normalizeArea), assets/ui/ui-area.ts and assets/area-labels.ts
 //       (AREA_KINDS).
 
@@ -93,10 +93,10 @@ const EIA_NERC_MISSING = new Set(['SPP', 'FRCC']);
  *  the chosen NERC region's plants elsewhere (`area.nercVintage`). Raster rows
  *  never carry one. `mode` is the layer's display mode (state.genMode). */
 export function areaFlag(
-  layer: Pick<LayerDef, 'id' | 'dataset' | 'data'>, area: AreaFilter | null, mode?: string,
+  layer: Pick<LayerDef, 'id' | 'dataset' | 'areaAs' | 'data'>, area: AreaFilter | null, mode?: string,
 ): string | null {
   if (!area || layer.data?.kind === 'raster' || RASTER_ROWS.has(layer.id)) return null;
-  const r = areaCondition(layer.dataset, area);
+  const r = areaCondition(layer.areaAs ?? layer.dataset, area);
   if (typeof r === 'object' && 'unfiltered' in r) return r.unfiltered;
   if (layer.id === 'osm-datacenters' && mode === 'clusters') return 'area.clustersUnfiltered';
   if (layer.dataset === 'eia_generators' && area.kind === 'nerc' && area.codes.some(c => EIA_NERC_MISSING.has(c))) {

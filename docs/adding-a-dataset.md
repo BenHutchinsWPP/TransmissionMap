@@ -78,6 +78,7 @@ heavy lifting.
 | OSM PBF, points | `extract_osm_datacenters.py` | `osm_common.py`, `geo_common.py` |
 | OSM PBF, lines/polygons w/ enrichment | `extract_osm_lines.py` | same |
 | HIFLD / EIA Excel or Shapefile | `extract_hifld_lines.py`, `extract_eia_generators.py` | `geo_common.py` |
+| ArcGIS layer | `extract_eia_ba.py` (shapes), `extract_fema_nri.py` (attributes only) | `arcgis_table.py`, `geo_common.py` |
 | download → GeoTIFF raster | `build_population_density.sh`, `build_wind_resource.sh` | `raster_common.sh` |
 | point grid → raster | `build_seismic_hazard.sh` (dense), `build_geothermal_resource.sh` (IDW) | `raster_common.sh` |
 | categorical raster | `build_wildfire_hazard.sh` | `raster_common.sh` |

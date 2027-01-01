@@ -138,7 +138,9 @@ and `updateLegends` unhides it; with either piece missing the chips never show.
   holding a `.legend-title` with an empty `<span class="legend-title-label">`
   and a `<div class="legend-items collapsible-content" id="mythingLegendItems">`.
   The ids must match the record's `legendId` (default `<key>Legend`).
-- **`LEGEND_VISIBILITY`** (`assets/ui/ui-legends.ts`) — add
+- **Show/hide** — the card shows by itself when a layer the facet filters is
+  on, if the record has `mapLayerIds` or `layerRef`. Only a facet that names no
+  layers needs a row in **`LEGEND_VISIBILITY`** (`assets/ui/ui-legends.ts`):
   `{ el: "mythingLegend", show: () => !!state.layerVisibility["my-layer"] }`.
   The key is the **registry layer id** (e.g. `control-areas`), not a map-layer
   id like `ba-fill`.
@@ -192,7 +194,8 @@ master checkbox, calls `cfg.apply()`, and emits `url:write`. The row builder in
 [ ] src/colors/facets.ts      — FACETS record (key, groupCode, buckets, field,
                                 mapLayerIds | layerRef, title, titleKey, swatch)
 [ ] index.html                — #<key>Legend / #<key>LegendItems container (step 3b)
-[ ] assets/ui/ui-legends.ts   — LEGEND_VISIBILITY entry for the legend id
+[ ] assets/ui/ui-legends.ts   — LEGEND_VISIBILITY row only for a facet with no
+                                mapLayerIds or layerRef (step 3b)
 [ ] src/i18n/locales/*.ts     — titleKey string in every locale (unless reused)
 [ ] src/colors/facets.test.ts — LEGEND_ROWS snapshot row, same position as FACETS
 [ ] docs/url-state.md         — claim the new groupCode in the reserved table

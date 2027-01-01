@@ -117,6 +117,10 @@ data/raw/geoboundaries/
 # which downloads it automatically)
 data/raw/fema_nri/
 
+# MTBS burned area boundaries (manual download; see build_wildfire_history_lines.py).
+# No trailing slash: the folder is a link.
+data/raw/mtbs
+
 # >>> ADD-LAYER: gitignore — new layer's raw source dir goes ABOVE this line.
 # data/raw/<source>/ is NOT ignored by default; `git add -A` will otherwise
 # commit the (often large) raw download. Built tiles in data/layers/ are

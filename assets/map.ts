@@ -2,7 +2,9 @@
 // Explicitly configures MapLibre's bundled worker and surfaces map load
 // failures to diag-log.ts (recordDiagEvent) for the diagnostics panel,
 // alongside the existing console logging. Owns the Map constructor, its
-// controls, the load handler, the camera-only hashchange handler and the
+// controls (on a small map the credit box folds once by itself, until its button
+// is used), the legend's right edge for the CSS (--legend-right), the load
+// handler, the camera-only hashchange handler and the
 // WebGL-unavailable banner; every basemap concern (sources, OFM styles, labels,
 // aerial fallback, projection) lives in basemap.ts, which the load handler
 // starts with initBasemaps().
@@ -28,7 +30,7 @@ import { initPopups } from './popup.js';
 import { initMeasure } from './measure.js';
 import { writeUrlState, paintLinkedView } from './url-state.js';
 import { splitHash, parseCameraSegment } from './url-state-codec.js';
-import { emit } from './state-bus.js';
+import { emit, on } from './state-bus.js';
 import { loadUserData } from './user-data/user-data.js';
 import { hideLoading } from './utils/utils-dom.js';
 import { apply3dFromState } from './terrain.js';
@@ -84,9 +86,12 @@ export function initMap() {
 
   // No customAttribution: every source carries its own credit (a registry
   // layer's `data.credit`), so credits appear/disappear with layer visibility.
-  state.map.addControl(new maplibregl.AttributionControl({
+  const credits = new maplibregl.AttributionControl({
     compact: true,
-  }), "bottom-right");
+  });
+  state.map.addControl(credits, "bottom-right");
+  foldCreditsOnce(state.map, credits);
+  trackLegendEdge(state.map.getContainer());
 
   // Attribution credit links open in a new tab instead of navigating away from
   // the map. Delegated + capture-phase so it also covers links re-rendered when
@@ -164,6 +169,45 @@ export function initMap() {
   });
 }
 
+// ─── Credits ──────────────────────────────────────────────────────────────────
+// On a map 640 px wide or less the open credit box folds once: 5 s after
+// map:ready, or at the reader's first own move. It waits while there is no
+// credit to show or the focus is inside. The button ends all folding, MapLibre's
+// on drag included.
+export function foldCreditsOnce(map: maplibregl.Map, control: maplibregl.AttributionControl): void {
+  const box = control._container;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done = false;
+  const fold = () => {
+    if (done || map.getContainer().clientWidth > 640) return;
+    if (!box.classList.contains('maplibregl-compact-show') || box.contains(document.activeElement)) return;
+    box.classList.remove('maplibregl-compact-show');
+    stop();
+  };
+  // Only the reader's own moves carry originalEvent.
+  const onMove = (e: { originalEvent?: Event }) => { if (e.originalEvent) fold(); };
+  const stop = () => {
+    done = true;
+    clearTimeout(timer);
+    map.off('movestart', onMove);
+  };
+  map.on('movestart', onMove);
+  on('map:ready', () => { if (!done) timer = setTimeout(fold, 5000); });
+  control._compactButton.addEventListener('click', () => {
+    stop();
+    map.off('drag', control._updateCompactMinimize);
+  });
+}
+
+// The credit box wraps to the right of the legend stack (style.css).
+export function trackLegendEdge(container: HTMLElement): void {
+  const legend = document.getElementById('legendContainer');
+  if (!legend || typeof ResizeObserver === 'undefined') return;
+  new ResizeObserver(() => {
+    const edge = legend.offsetWidth ? legend.offsetLeft + legend.offsetWidth : 0;
+    container.style.setProperty('--legend-right', `${edge}px`);
+  }).observe(legend);
+}
 
 // ─── WebGL-unavailable banner ─────────────────────────────────────────────────
 // Shown when the Map constructor throws (no WebGL2 context). Structure: a
@@ -256,8 +300,9 @@ function showWebglError() {
       the steps below should get it running.</p>
       ${browserHelp(detectBrowser(navigator.userAgent))}
       <div style="margin-top: 20px; text-align: right;">
-        <button onclick="location.reload()" class="layers-toggle-btn" style="position: static; box-shadow: none;">Reload Page</button>
+        <button type="button" class="layers-toggle-btn" style="position: static; box-shadow: none;">Reload Page</button>
       </div>
     </div>`;
+  el.querySelector('button')!.addEventListener('click', () => location.reload());
   (document.getElementById('map') ?? document.body).appendChild(el);
 }

@@ -21,13 +21,14 @@ export function isHttpUrl(url: unknown) {
 }
 
 // A CSV cell (RFC 4180): null/undefined → empty, objects as JSON. A string that a spreadsheet would
-// read as a formula gets a leading ' (OSM names are user-edited); a cell with a quote, comma or line
-// break is quoted with its quotes doubled.
-const FORMULA_START = /^[=+\-@\t\r]/;
+// read as a formula gets a leading ' (OSM names are user-edited); a cell that is one plain negative
+// number stays a number. A cell with a quote, comma or line break is quoted with its quotes doubled.
+const FORMULA = /^(?!-\d+(?:\.\d+)?(?:e[+-]?\d+)?$)[=+\-@\t\r]/i;
+export const isFormula = (s: string): boolean => FORMULA.test(s);
 
 export function csvCell(v: unknown): string {
   if (v === null || v === undefined) return '';
   let s = typeof v === 'object' ? JSON.stringify(v) : String(v);
-  if (typeof v === 'string' && FORMULA_START.test(s)) s = "'" + s;
+  if (typeof v === 'string' && isFormula(s)) s = "'" + s;
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }

@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { LAYERS, LAYER_SOURCES, layerById } from './index.js';
 import { FIELD_SCHEMA } from './field-schema.js';
 import { COLUMNS_DATASETS } from './columns.js';
+import { draftConditionLayers } from './conditions.js';
 import { CLICKABLE_LAYERS, UNOWNED_CLICKABLE } from '../../assets/popup.js';
 
 describe('layerById', () => {
@@ -79,7 +80,7 @@ describe('CLICKABLE_LAYERS click hit-test priority', () => {
     "wecc-paths-circles",
     "eia-gen-circles",
     "osm-gen-circles",
-    "hifld-natgas-points", "hifld-petroleum-facilities",
+    "hifld-natgas-points",
     "osm-pipelines-points",
     "nrel-hydrothermal-points",
     "dcm-points",
@@ -94,7 +95,6 @@ describe('CLICKABLE_LAYERS click hit-test priority', () => {
     "hifld-natgas-interstate", "hifld-natgas-intrastate",
     "hifld-natgas-hgl", "hifld-natgas-gathering",
     "osm-pipelines-lines",
-    "eia-crude-pipelines", "eia-product-pipelines",
     "railroads",
     "nws-alerts-fill",
     "nws-zone-fill", "bai-bubbles", "bai-arrows", "nws-county-fill",
@@ -113,8 +113,10 @@ describe('CLICKABLE_LAYERS click hit-test priority', () => {
     "us-zcta-fill", "us-counties-fill", "us-states-fill", "admin1-fill", "countries-fill",
   ];
 
+  // A draft layer's place in the order is pinned by its own test.
   it('derived CLICKABLE_LAYERS matches the original hand-ordered array, element for element', () => {
-    expect(CLICKABLE_LAYERS).toEqual(EXPECTED);
+    const draft = new Set(draftConditionLayers.flatMap(l => l.mapLayerIds));
+    expect(CLICKABLE_LAYERS.filter(id => !draft.has(id))).toEqual(EXPECTED);
   });
 
   it('every clickable id is unique', () => {
@@ -220,7 +222,8 @@ describe('Routing constraints layer', () => {
     vi.stubEnv('DEV', false);
     try {
       const { LAYERS: prod } = await import('./index.js');
-      expect(prod.length).toBe(LAYERS.length);
+      const draft = new Set(draftConditionLayers.map(l => l.id));
+      expect(prod.map(l => l.id)).toEqual(LAYERS.map(l => l.id).filter(id => !draft.has(id)));
       expect(prod.some(l => l.id === 'route-constraints')).toBe(true);
     } finally {
       vi.unstubAllEnvs();

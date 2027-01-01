@@ -17,7 +17,7 @@
 // Deps: state (live feed caches), layers/layer-data.ts (liveFeed — the same
 //       pull time + subfeed status the legend age chips read), constants (DATA, tile URLs, GLYPHS_URL,
 //       GEOCODER_URL, ESRI_TOKEN, OPENROUTER_ORIGIN, PUDL_BASE_URL — the same constants CSP_HOSTS is built from), diag-log.ts (getDiagLog),
-//       live-staleness.ts (fmtAge, feedIssue, liveAgeMs), wildfire-staleness.ts +
+//       live-staleness.ts (liveAgeMs), feed-age.ts (fmtAge, feedIssue), wildfire-staleness.ts +
 //       nws-staleness.ts (WILDFIRE_LIVE/NWS_LIVE: the configs the kill-switches run on, so
 //       this panel can never disagree with them), odin-outages.ts +
 //       weather-live.ts (odinFreshness/weatherFreshness — those two feeds keep
@@ -35,7 +35,8 @@ import {
 } from './constants.js';
 import { getDiagLog } from './diag-log.js';
 import { liveFeed } from './layers/layer-data.js';
-import { fmtAge, feedIssue, liveAgeMs } from './live/live-staleness.js';
+import { liveAgeMs } from './live/live-staleness.js';
+import { fmtAge, feedIssue } from './live/feed-age.js';
 import { WILDFIRE_LIVE } from './live/wildfire-staleness.js';
 import { NWS_LIVE } from './live/nws-staleness.js';
 import { odinFreshness } from './live/odin-outages.js';
@@ -198,19 +199,21 @@ function subfeedIssues(sourceKey: string): string {
     .join(', ');
 }
 
+// A held pull whose age pullAgeMs() (live/feed-age.ts) cannot give.
+const ageUnknown = () =>
+  mk('warn', 'loaded, but its time is missing, unreadable or more than 10 min ahead of this device\'s clock, so its age is unknown');
+
 function liveCheck(sourceKey: string, maxAgeMs: number): DiagOutcome {
   if (!state.sourcesLoaded[sourceKey]) {
     return mk('skip', 'not turned on this session — enable the layer to check its freshness');
   }
   const age = liveAgeMs(sourceKey);
-  if (age === null) {
-    return mk('warn', 'loaded, but the feed carries no generated_utc timestamp so its age is unknown');
-  }
+  if (age === null) return ageUnknown();
   const issues = subfeedIssues(sourceKey);
   const suffix = issues ? ` — subfeeds: ${issues}` : '';
   if (age > maxAgeMs) {
     return mk('fail',
-      `data is ${fmtAge(age)} old, past the ${fmtAge(maxAgeMs)} cutoff — the layers stay hidden until a fresher pull lands${suffix}`);
+      `data is ${fmtAge(age)} old, past the ${fmtAge(maxAgeMs)} cutoff${suffix}`);
   }
   return mk(issues ? 'warn' : 'ok',
     `data is ${fmtAge(age)} old, within the ${fmtAge(maxAgeMs)} cutoff${suffix}`);
@@ -219,12 +222,13 @@ function liveCheck(sourceKey: string, maxAgeMs: number): DiagOutcome {
 // Freshness for the feeds that hold their own snapshot instead of populating
 // state.sourcesData. The cutoff comes from the owning module, so this can
 // never disagree with the guard that unpaints the layer.
-function snapshotCheck(f: { ageMs: number | null; maxAgeMs: number }): DiagOutcome {
-  if (f.ageMs === null) {
+function snapshotCheck(f: { held: boolean; ageMs: number | null; maxAgeMs: number }): DiagOutcome {
+  if (!f.held) {
     return mk('skip', 'not loaded this session — turn the layer on to check its freshness');
   }
+  if (f.ageMs === null) return ageUnknown();
   return f.ageMs > f.maxAgeMs
-    ? mk('fail', `data is ${fmtAge(f.ageMs)} old, past the ${fmtAge(f.maxAgeMs)} cutoff — the layer stays hidden until a fresher pull lands`)
+    ? mk('fail', `data is ${fmtAge(f.ageMs)} old, past the ${fmtAge(f.maxAgeMs)} cutoff`)
     : mk('ok', `data is ${fmtAge(f.ageMs)} old, within the ${fmtAge(f.maxAgeMs)} cutoff`);
 }
 

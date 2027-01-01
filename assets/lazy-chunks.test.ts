@@ -1,7 +1,7 @@
 // Lazy-chunk guard: the boot bundle (the static, value-import graph from
-// src/main.ts) never reaches the Parquet readers. hyparquet, fzstd and the
-// modules that import them load only through dynamic import(), so they stay
-// out of the first paint. Type-only imports and dynamic import() are not edges.
+// src/main.ts) never reaches the Parquet readers or the map selection tool.
+// hyparquet, fzstd, the modules that import them and select-tool.ts load only
+// through dynamic import(), so they stay out of the first paint. Type-only imports and dynamic import() are not edges.
 import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
 import { readFileSync, existsSync } from 'node:fs';
@@ -16,6 +16,7 @@ const FORBIDDEN_FILES = [
   'assets/columns/columns-worker.ts',
   'assets/parquet/range-io.ts',
   'assets/lines/line-read.ts',
+  'assets/ui/select-tool.ts',
 ].map(f => resolve(ROOT, f));
 const FORBIDDEN_PKGS = ['hyparquet', 'fzstd'];
 
@@ -65,7 +66,7 @@ function bootViolations(): string[] {
 }
 
 describe('lazy chunks', () => {
-  it('the boot import graph never reaches the Parquet readers', () => {
+  it('the boot import graph never reaches the Parquet readers or the selection tool', () => {
     expect(bootViolations()).toEqual([]);
   });
 });

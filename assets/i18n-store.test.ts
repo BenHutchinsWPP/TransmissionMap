@@ -87,6 +87,24 @@ describe('loadLanguage', () => {
     await expect(loadLanguage()).resolves.toBe('ja');
     expect(getLocale()).toBe('ja');
   });
+
+  it('keeps the chosen language, in English text, when its file does not load', async () => {
+    vi.resetModules();
+    vi.doMock('../src/i18n/locales/ja.js', () => { throw new Error('chunk'); });
+    try {
+      const store = await import('./i18n-store.js');
+      const { t } = await import('../src/i18n/index.js');
+      const { getDiagLog } = await import('./diag-log.js');
+
+      await expect(store.loadLanguage('ja')).resolves.toBe('ja');
+      expect(t('common.close')).toBe('Close');
+      expect(getDiagLog()).toHaveLength(1);
+      expect(getDiagLog()[0].detail).toContain('language file ja');
+    } finally {
+      vi.doUnmock('../src/i18n/locales/ja.js');
+      vi.resetModules();
+    }
+  });
 });
 
 describe('saveLanguage', () => {
