@@ -1,5 +1,5 @@
 // ─── Feature search (inside layers panel) ───────────────────────────────────
-// An open query re-runs on the 'layer:data' bus event, as lazy sources land.
+// An open result list re-runs its query on the 'layer:data' bus event, as lazy sources land.
 // Search finds what the map draws: a feature counts only when the filter of at
 // least one of its layer's map layers on that source passes it — so a legend
 // filter, a view's `where` and the Area filter (filters.ts effectiveFilter())
@@ -7,11 +7,12 @@
 // evaluated with the style-spec featureFilter, a lazy chunk shared with
 // popup.ts; until it loads, or if it cannot, search runs unfiltered.
 // Deps: state.ts, map-input.ts (onMapTap), registry (layerById),
-//       highlights.ts, state-bus.ts, diag-log.ts, utils.ts (escapeHtml).
+//       feature-name.ts (featureName), highlights.ts, state-bus.ts, diag-log.ts, utils.ts (escapeHtml).
 
 import { state } from '../state.js';
 import type { FilterSpecification } from 'maplibre-gl';
 import { layerById } from '../../src/registry/index.js';
+import { featureName } from '../../src/registry/feature-name.js';
 import { recordDiagEvent } from '../diag-log.js';
 import { onMapTap } from '../map-input.js';
 import { escapeHtml } from '../utils/utils.js';
@@ -19,15 +20,18 @@ import { setHighlightFeatures, clearHighlights } from '../highlights.js';
 import { on } from '../state-bus.js';
 
 interface SearchResult {
+  key: string;   // one result per key and source
   name: string;
   label: string;
   center: number[];
   geometry: GeoJSON.Geometry;
 }
 
-// Sources to search, in priority order.
+// Sources to search, in priority order. The first filled field is a result's name:
+// the one featureName() gives (ui-search.test.ts), or the owner for HIFLD lines.
+// `named`: featureName() itself, where the name is made of several fields.
 // >>> ADD-LAYER: search-sources — see docs/adding-a-layer.md §8
-const SEARCH_SOURCES = [
+export const SEARCH_SOURCES = [
   { sourceId: "eia-generators",  sourceLayer: null,             label: "EIA Plant",          fields: ["plant_name", "technology", "state", "ba_code"] },
   { sourceId: "dc-moratoriums",   sourceLayer: null,             label: "Data Center Moratorium", fields: ["name", "state"] },
   { sourceId: "osm-datacenters",  sourceLayer: null,             label: "Data Center",        fields: ["name", "operator", "addr_city", "addr_state"] },
@@ -43,12 +47,10 @@ const SEARCH_SOURCES = [
   { sourceId: "osm-pipelines-points", sourceLayer: null,             label: "Pipeline Point", fields: ["pipeline", "operator"] },
   { sourceId: "hifld-natgas-lines",   sourceLayer: "hifld_natgas_lines", label: "HIFLD Pipeline", fields: ["name", "operator", "pipe_type"] },
   { sourceId: "hifld-natgas-points",  sourceLayer: null,             label: "Fuel Facility",   fields: ["name", "operator", "state"] },
-  { sourceId: "eia-crude-pipelines",   sourceLayer: null,            label: "Crude Pipeline",   fields: ["name", "operator"] },
-  { sourceId: "eia-product-pipelines", sourceLayer: null,            label: "Product Pipeline", fields: ["name", "operator"] },
   { sourceId: "nrel-hydrothermal-points", sourceLayer: null,         label: "Hydrothermal",   fields: ["name", "state", "county"] },
   { sourceId: "mines",           sourceLayer: null,             label: "Mine",               fields: ["name", "commodity", "operator", "state"] },
   { sourceId: "railroads",       sourceLayer: "railroads",      label: "Railroad",           fields: ["RROWNER1", "SUBDIV", "BRANCH"], layerId: "railroads" },
-  { sourceId: "nerc-regions",    sourceLayer: null,             label: "NERC Region",        fields: ["region", "sub_nm", "code", "state"] },
+  { sourceId: "nerc-regions",    sourceLayer: null,             label: "NERC Region",        fields: ["sub_nm", "code", "region", "state"] },
   { sourceId: "control-areas",   sourceLayer: null,             label: "Balancing Authority", fields: ["name", "state"] },
   { sourceId: "eia-ba",          sourceLayer: null,             label: "EIA Balancing Authority", fields: ["name", "abbrev"] },
   { sourceId: "retail-territories", sourceLayer: "retail_territories", label: "Retail Territory", fields: ["name", "state"] },
@@ -58,6 +60,7 @@ const SEARCH_SOURCES = [
   { sourceId: "crithab",        sourceLayer: "crithab",        label: "Critical Habitat",   fields: ["comname", "sciname", "unitname"] },
   { sourceId: "wildfire-live",  sourceLayer: null,             label: "Active Fire",         fields: ["name", "state"],            layerId: "wildfire-live",      featureType: "perimeter" },
   { sourceId: "wildfire-live",  sourceLayer: null,             label: "Fire Incident",       fields: ["name", "fire_id", "state"], layerId: "wildfire-incidents", featureType: "incident" },
+  { sourceId: "fire-history-lines", sourceLayer: null,         label: "Past Fire",           fields: ["fire"], layerId: "fire-history-lines", named: true },
   { sourceId: "nws-alerts",     sourceLayer: null,             label: "Weather Alert",       fields: ["event", "areaDesc", "headline"] },
   { sourceId: "wecc-paths",     sourceLayer: null,             label: "WECC Path",           fields: ["name", "number"] },
   { sourceId: "boem-wind-leases", sourceLayer: null,           label: "Offshore Wind Lease", fields: ["project", "company", "lease", "state"] },
@@ -128,6 +131,12 @@ function _drawnTest(src: (typeof SEARCH_SOURCES)[number]): (f: GeoJSON.Feature) 
   return drawnBy(mlIds.map(id => map.getFilter(id) as FilterSpecification | null), featureFilter, map.getZoom());
 }
 
+/** What the list calls a feature of `src`. */
+export function resultName(src: (typeof SEARCH_SOURCES)[number], p: Record<string, unknown>): string {
+  const name = src.named ? featureName(src.layerId, p) : src.fields.map(field => p[field]).find(v => v && String(v).trim());
+  return String(name || "(unnamed)");
+}
+
 function _matchResult(f: GeoJSON.Feature, src: (typeof SEARCH_SOURCES)[number], query: string) {
   const p = f.properties || {};
   if ("featureType" in src && p._type !== src.featureType) return null;
@@ -137,11 +146,14 @@ function _matchResult(f: GeoJSON.Feature, src: (typeof SEARCH_SOURCES)[number], 
   });
   if (!matched) return null;
 
-  const name = src.fields.map(field => p[field]).find(v => v && String(v).trim()) || "(unnamed)";
   const center = _featureCenter(f);
   if (!center || !f.geometry) return null;
 
-  return { name: String(name), label: src.label, center, geometry: f.geometry };
+  const name = resultName(src, p);
+  // Two past fires can share a name and a year: each is listed, with the state of the stretch it goes to.
+  const past = src.layerId === "fire-history-lines";
+  const place = past ? String(p.states ?? "").replaceAll("|", "") : "";
+  return { key: past ? String(p.fire_id) : name, name, label: place ? `${src.label}, ${place}` : src.label, center, geometry: f.geometry };
 }
 
 function _searchInSource(src: (typeof SEARCH_SOURCES)[number], query: string, seen: Set<string>, limit: number) {
@@ -152,7 +164,7 @@ function _searchInSource(src: (typeof SEARCH_SOURCES)[number], query: string, se
   for (const f of features) {
     const result = _matchResult(f, src, query);
     if (!result || !drawn(f)) continue;
-    const key = `${src.sourceId}:${result.name}`;
+    const key = `${src.sourceId}:${result.key}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(result);
@@ -172,7 +184,7 @@ function _searchFeatures(q: string) {
 
   for (const src of SEARCH_SOURCES) {
     const layerId = src.layerId ?? src.sourceId;
-    if (!state.layerVisibility[layerId]) continue;
+    if (!state.layerVisibility[layerId] || !layerById(layerId)) continue;
     const remaining = SEARCH_MAX_RESULTS - results.length;
     results.push(..._searchInSource(src, query, seen, remaining));
     if (results.length >= SEARCH_MAX_RESULTS) break;
@@ -220,17 +232,21 @@ export function wireFeatureSearch() {
     });
   }
 
+  let searchDebounce: ReturnType<typeof setTimeout> | undefined;
+  let closes = 0;   // a search that began before the last close shows nothing
   function hideResults() {
+    clearTimeout(searchDebounce);
+    closes++;
     searchResults!.hidden = true;
     clearHighlights('search');
   }
 
-  let searchDebounce: ReturnType<typeof setTimeout> | undefined;
   async function doSearch() {
     const q = searchInput!.value ?? "";
     if (!q.trim() || !state.map) { hideResults(); return; }
+    const begun = closes;
     await loadFeatureFilter();
-    if (searchInput!.value !== q) return;   // typed on while the filter chunk loaded
+    if (searchInput!.value !== q || closes !== begun) return;   // typed on, or closed, while the filter chunk loaded
     showResults(_searchFeatures(q));
   }
 
@@ -244,7 +260,7 @@ export function wireFeatureSearch() {
   });
 
   on('layer:data', () => {
-    if (searchInput.value.trim()) {
+    if (!searchResults.hidden && searchInput.value.trim()) {
       clearTimeout(searchDebounce);
       searchDebounce = setTimeout(() => void doSearch(), 0);
     }

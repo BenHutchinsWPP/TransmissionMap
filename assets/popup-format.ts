@@ -8,8 +8,12 @@
 // src/i18n/index.js (t), state.js (liveFcMeta — the moratorium file's as-of date),
 // src/registry/osm-fid.js (osmRef — the OSM link from a feature's stable id),
 // services/service-spec.js (SERVICE_LAYER_PREFIX — a linked service's feature
-// popup, looked up in state.services), src/colors/fuel.js + icons.js (the Grid
-// Operations fuel rows' colour and icon). LINE_LENGTH_SLOT: the hidden row the
+// popup, looked up in state.services), services/service-render.js
+// (serviceLibraryEntry — a library entry's own popup fields), src/colors/fuel.js + icons.js (the Grid
+// Operations fuel rows' colour and icon), popup-wildfire.js (a fire's name,
+// type and the nearest-line rows of its popup; a Wildfire board flame's record
+// and status rows), grid-ops/ba-graph.js (nodeLabel — what a Grid Operations
+// node id reads as). LINE_LENGTH_SLOT: the hidden row the
 // transmission line and pipeline popups leave for popup.ts's exact length.
 
 import { escapeHtml, isHttpUrl } from './utils/utils.js';
@@ -23,9 +27,14 @@ import { nriHazard, nriHazardLabel, nriVersion } from './fema-nri.js';
 import { DEFAULT_NRI_HAZARD } from '../src/registry/conditions.js';
 import { DCM_CLASSES } from '../src/colors/buckets.js';
 import { state } from './state.js';
+import { fmtPacific } from './utils/pacific-time.js';
+import { featureName } from '../src/registry/feature-name.js';
+import { nodeLabel } from './grid-ops/ba-graph.js';
 import { SERVICE_LAYER_PREFIX, type LinkedService } from './services/service-spec.js';
+import { serviceLibraryEntry, type PopupField } from './services/service-render.js';
 import { FUEL_LEGEND } from '../src/colors/fuel.js';
 import { ICON_SVG } from './icons.js';
+import { wildfireNear, fireName, fireType, boardFire, boardRows, historyLines, BOARD_LAYER, type BoardFire } from './popup-wildfire.js';
 
 const _natgasFacLabel = Object.fromEntries(NATGAS_FAC_TYPE_BUCKETS.map(b => [b.id, b.label]));
 
@@ -201,7 +210,7 @@ export function renderBa(p: Record<string, unknown>) {
 function substationRenderer(legacyType: "node" | "way") {
   return (p: Record<string, unknown>, id?: unknown) =>
     title((p.name as string) || t("popup.substation")) +
-    row("popup.voltage", p.nominal_kv ? p.nominal_kv + " kV" : null) +
+    row("popup.voltage", Number(p.nominal_kv) > 0 ? p.nominal_kv + " kV" : null) +
     row("popup.type", p.sub_type) +
     row("popup.operator", p.operator) +
     osmLink(p, id, legacyType);
@@ -342,11 +351,13 @@ export function renderGridNode(p: Record<string, unknown>) {
       ties.map(r => {
         const out = (r.mw as number) >= 0;
         const both = `${typeof r.mine === "number" ? Math.round(r.mine).toLocaleString(getLocale()) : "–"} / ${typeof r.theirs === "number" ? Math.round(r.theirs).toLocaleString(getLocale()) : "–"}`;
-        return `<tr><td>${out ? "→" : "←"} ${escapeHtml(r.with)}</td><td>${escapeHtml(both)}</td><td>${escapeHtml(mw(Math.abs(r.mw as number)))}</td></tr>`;
+        return `<tr><td>${out ? "→" : "←"} ${escapeHtml(nodeLabel(r.with as string))}</td><td>${escapeHtml(both)}</td><td>${escapeHtml(mw(Math.abs(r.mw as number)))}</td></tr>`;
       }).join("") + `</tbody></table>` + `</details>`
     : "";
   const members = parseJsonList<unknown>(p.members).filter((m): m is string => typeof m === "string");
-  return title(`${p.name ?? p.id}${p.name && p.name !== p.id ? ` (${p.id})` : ""}`) +
+  // A zone's id is internal; its title is the name alone.
+  const label = nodeLabel(String(p.id));
+  return title(`${p.name ?? label}${p.name && p.name !== p.id && label === p.id ? ` (${p.id})` : ""}`) +
     rawRow(t("gridOps.load"), p.load == null ? null : mw(p.load)) +
     rawRow(t("gridOps.gen"), p.gen == null ? null : mw(p.gen)) +
     rawRow(t("gridOps.net"), netText) +
@@ -357,10 +368,40 @@ export function renderGridNode(p: Record<string, unknown>) {
 
 export function renderGridEdge(p: Record<string, unknown>) {
   const side = (v: unknown, who: unknown) => rawRow(t("gridOps.reportedBy", { ba: String(who) }), typeof v === "number" ? mw(v) : null);
-  return title(`${p.from} → ${p.to}`) +
+  const from = nodeLabel(String(p.from)), to = nodeLabel(String(p.to));
+  return title(`${from} → ${to}`) +
     rawRow(t("gridOps.flow"), mw(p.mw)) +
-    side(p.a, p.from) + side(p.b, p.to) +
+    side(p.a, from) + side(p.b, to) +
     footer(t("gridOps.edgeFooter"));
+}
+
+// ── Fire popups ─────────────────────────────────────────────────────────────
+// The feed's two fire records; with `board`, the same record under the Wildfire board's name and status.
+function incidentHtml(p: Record<string, unknown>, board?: BoardFire) {
+  const name = board ? title(board.fire) + boardRows(board) : title(fireName(p, true));
+  const id = row("popup.id", p.fire_id);
+  const type = row("popup.type", fireType(p.type_cat));
+  const place = row("popup.state", p.state);
+  const size = row("popup.areaBurned", p.acres != null ? fmtAreaAcres(Number(p.acres)) : null) +
+    row("popup.contained", p.pct_contained != null ? p.pct_contained + "%" : null);
+  const discovered = row("popup.discovered", fmtDt(p.discovery_dt));
+  const near = wildfireNear(p);
+  return near ? name + type + size + near.top + id + place + discovered + near.end
+    : name + id + type + place + size + discovered + row("popup.currentAsOf", fmtDt(p.modified_dt));
+}
+
+function perimeterHtml(p: Record<string, unknown>, board?: BoardFire) {
+  const name = board ? title(board.fire) + boardRows(board) : title(fireName(p, false));
+  const facts = row("popup.state", p.state) +
+    row("popup.cause", p.cause) +
+    row("popup.discovered", p.discovery_date);
+  const contained = row("popup.contained", p.pct_contained != null ? p.pct_contained + "%" : null);
+  const size = row("popup.size", p.gis_acres ? fmtAreaAcres(Number(p.gis_acres)) : null);
+  const hotspots = row("popup.hotspots", p.hotspot_count);
+  const note = p.country === "CA" ? row("popup.note", t("popup.estimatedExtentFromHotspots")) : "";
+  const near = wildfireNear(p);
+  return near ? name + row("popup.type", fireType(p.type_cat)) + size + contained + near.top + facts + hotspots + note + near.end
+    : name + facts + contained + size + hotspots + row("popup.updated", p.updated_dt) + note;
 }
 
 // >>> ADD-LAYER: popup-renderers — see docs/adding-a-layer.md §10. Add a
@@ -374,6 +415,41 @@ const WESTTEC_SCENARIO_LABELS: Record<string, string> = Object.fromEntries(
 // lookup lands (lines/line-read.ts); hidden until then, and when it fails.
 export const LINE_LENGTH_SLOT = "popup-line-length";
 const lengthSlot = `<div class="popup-row ${LINE_LENGTH_SLOT}" hidden></div>`;
+
+const text = (s: string) => `<div class="popup-row">${escapeHtml(s)}</div>`;
+
+// A stretch of line inside one recorded past fire perimeter, with the miles inside that perimeter.
+function historyHtml(p: Record<string, unknown>) {
+  const miles = p.miles_inside == null || p.miles_inside === "" ? null : Number(p.miles_inside).toLocaleString(getLocale());
+  return (state.liveFcMeta["fire-history-lines"]?.sample ? text(t("wf.strip.sample")) : "") +
+    title(featureName("fire-history-lines", p) ?? String(p.year ?? "")) +
+    rawRow(t("wf.col.milesThisFire"), miles) +
+    rawRow(t("wf.col.line"), p.line) +
+    rawRow(t("wf.col.voltage"), p.nominal_kv) +
+    rawRow(t("wf.col.source"), p.source) +
+    (p.source === "NIFC" ? text(t("wf.history.preliminaryFire")) : "") +
+    text(t("wf.history.missing")) +
+    text(historyLines(p.lines_date)) +
+    `<div class="popup-row"><strong>${escapeHtml(t("wf.history.planning"))}</strong></div>`;
+}
+
+// A Red Flag Warning or Fire Weather Watch of the Near-term layer: its row in words.
+function aheadHtml(p: Record<string, unknown>) {
+  const when = (v: unknown) => v ? fmtPacific(String(v), new Date(), { zone: true }) : "";
+  const miles = (v: unknown) => Number(v).toLocaleString(getLocale());
+  return (state.liveFcMeta["wildfire-ahead"]?.sample ? text(t("wf.strip.sample")) : "") +
+    title(featureName("wildfire-ahead", p) ?? "") +
+    rawRow(t("wf.col.office"), p.office) +
+    rawRow(t("wf.col.starts"), when(p.starts_utc)) +
+    rawRow(t("wf.col.ends"), when(p.ends_utc)) +
+    text(p.mi_200 == null || p.mi_200 === "" ? t("wf.ahead.notCounted")
+      : t("wf.ahead.miles", { n200: miles(p.mi_200), n500: miles(p.mi_500) })) +
+    // With zones named but not all counted, the shape may hold only some of them.
+    ((p.mi_200 == null || p.mi_200 === "") && p.states ? text(t("wf.ahead.partArea")) : "") +
+    rawRow(t("wf.col.baMiles"), p.ba_miles) +
+    text(t("wf.ahead.usOnly")) +
+    `<div class="popup-row"><strong>${escapeHtml(t("wf.notAlarm"))}</strong></div>`;
+}
 
 const _defs = [
   [["bai-bubbles"], renderGridNode],
@@ -389,14 +465,14 @@ const _defs = [
     row("popup.length", p.length_mi ? fmtDistanceMi(Number(p.length_mi)) : null)],
   [OSM_TL_POPUP_IDS, (p: Record<string, unknown>, id?: unknown) =>
     title((p.name as string) || t("popup.transmissionLine")) +
-    row("popup.voltage", p.nominal_kv ? p.nominal_kv + " kV" : null) +
+    row("popup.voltage", Number(p.nominal_kv) > 0 ? p.nominal_kv + " kV" : null) +
     lengthSlot +
     row("popup.current", p.is_dc ? "DC" : null) +
     row("popup.placement", p.is_undergrnd ? t("popup.underground") : null) +
     row("popup.operator", p.operator) +
     osmLink(p, id, "way")],
   [["hifld-transmission-lines-hv", "hifld-transmission-lines-mv", "hifld-transmission-lines-lv", "hifld-transmission-lines-unknown", "hifld-transmission-lines-dc"], (p: Record<string, unknown>) =>
-    title(p.SUB_1 && p.SUB_2 ? p.SUB_1 + " → " + p.SUB_2 : t("popup.hifldTransmissionLine")) +
+    title(featureName("hifld-transmission-lines", p) ?? t("popup.hifldTransmissionLine")) +
     row("popup.voltage", p.VOLTAGE ? p.VOLTAGE + " kV" : null) +
     lengthSlot +
     row("popup.class", p.VOLT_CLASS) +
@@ -412,14 +488,6 @@ const _defs = [
     row("popup.minKv", p.min_kv) +
     row("popup.hifldId", p.hifld_id)],
   [["eia-gen-circles"], renderEiaGen],
-  [["eia-crude-pipelines"], (p: Record<string, unknown>) =>
-    title((p.name as string) || t("popup.crudeOilPipeline")) +
-    row("popup.type", t("popup.crudeOil")) +
-    row("popup.operator", p.operator)],
-  [["eia-product-pipelines"], (p: Record<string, unknown>) =>
-    title((p.name as string) || t("popup.petroleumProductPipeline")) +
-    row("popup.type", t("popup.refinedProducts")) +
-    row("popup.operator", p.operator)],
   [["wecc-paths-circles"], renderWeccPath],
   [["osm-plant-icons"], plantRenderer("popup.osmPowerPlant")],
   [["osm-plants-polygons-fill"], plantRenderer("popup.powerPlantSite")],
@@ -435,7 +503,7 @@ const _defs = [
     row("popup.type", p.pipe_type) +
     lengthSlot +
     row("popup.operator", p.operator)],
-  [["hifld-natgas-points", "hifld-petroleum-facilities"], renderHifldNatgasPts],
+  [["hifld-natgas-points"], renderHifldNatgasPts],
   [["osm-pipelines-lines"], (p: Record<string, unknown>) =>
     title((p.name as string) || t("popup.pipeline")) +
     row("popup.substance", p.substance) +
@@ -533,21 +601,12 @@ const _defs = [
   [["us-zcta-fill"], (p: Record<string, unknown>) =>
     title(`ZCTA ${p.zcta5 ?? ""}`) +
     footer(t("popup.zctaNote"))],
-  [["wildfire-incidents-circle"], (p: Record<string, unknown>) => {
-    const typeCat = p.type_cat as string | null;
-    const typeLabel = typeCat === "WF" ? t("popup.wildfireWF")
-      : typeCat === "RX" ? t("popup.prescribedFireRX")
-      : typeCat === "WFU" ? t("popup.wildlandFireUseWFU")
-      : typeCat || null;
-    const acresStr = p.acres != null ? fmtAreaAcres(Number(p.acres)) : null;
-    return title(((p.name as string) || t("popup.unnamedIncident")) + " " + t("popup.incidentSuffix")) +
-      row("popup.id", p.fire_id) +
-      row("popup.type", typeLabel) +
-      row("popup.state", p.state) +
-      row("popup.areaBurned", acresStr) +
-      row("popup.contained", p.pct_contained != null ? p.pct_contained + "%" : null) +
-      row("popup.discovered", fmtDt(p.discovery_dt)) +
-      row("popup.currentAsOf", fmtDt(p.modified_dt));
+  [["wildfire-incidents-circle"], (p: Record<string, unknown>) => incidentHtml(p)],
+  [["wildfire-ahead-fill"], aheadHtml],
+  [["fire-history-lines-stretch"], historyHtml],
+  [[BOARD_LAYER], (p: Record<string, unknown>) => {
+    const board = boardFire(p);
+    return board.record._type === "incident" ? incidentHtml(board.record, board) : perimeterHtml(board.record, board);
   }],
   [["nws-alerts-fill"], (p: Record<string, unknown>) => {
     const severity = [p.severity, p.urgency && `(${p.urgency})`].filter(Boolean).join(" ");
@@ -644,16 +703,7 @@ const _defs = [
     row("popup.satellite", p.satellite) +
     row("popup.start", p.start_dt) +
     row("popup.end", p.end_dt)],
-  [["wildfire-perimeters-fill"], (p: Record<string, unknown>) =>
-    title((p.name as string) || (p.country === "CA" ? t("popup.firePerimeterEstimateCwfis") : t("popup.firePerimeter"))) +
-    row("popup.state", p.state) +
-    row("popup.cause", p.cause) +
-    row("popup.discovered", p.discovery_date) +
-    row("popup.contained", p.pct_contained != null ? p.pct_contained + "%" : null) +
-    row("popup.size", p.gis_acres ? fmtAreaAcres(Number(p.gis_acres)) : null) +
-    row("popup.hotspots", p.hotspot_count) +
-    row("popup.updated", p.updated_dt) +
-    (p.country === "CA" ? row("popup.note", t("popup.estimatedExtentFromHotspots")) : "")],
+  [["wildfire-perimeters-fill"], (p: Record<string, unknown>) => perimeterHtml(p)],
   [["wildfire-hotspots-circle"], (p: Record<string, unknown>) =>
     title(t("popup.fireHotspot")) +
     row("popup.frp", p.frp ? p.frp + " MW" : null) +
@@ -691,13 +741,29 @@ export function buildUserFeatureHtml(p: Record<string, unknown>) {
   return html;
 }
 
-// A linked service's feature: its title, every property as text (each key and
+// A linked service's feature: its title, the rows its library entry names or else every property as text (each key and
 // value escaped — a service is outside data), capped, and the service's credit.
 export const SERVICE_POPUP_MAX_PROPS = 30;
 export const SERVICE_POPUP_MAX_CHARS = 200;
 const clip = (v: string) => v.length > SERVICE_POPUP_MAX_CHARS ? v.slice(0, SERVICE_POPUP_MAX_CHARS - 1) + "…" : v;
 
-export function buildServiceFeatureHtml(service: Pick<LinkedService, "title" | "credit">, p: Record<string, unknown>) {
+function serviceValue(f: PopupField, v: unknown): unknown {
+  if (v == null || v === "") return null;
+  if (f.values) return f.values[String(v)] ?? v;
+  if (f.format === "date") return fmtDt(v);
+  const n = Number(v);
+  if (!f.format || !Number.isFinite(n)) return v;
+  return f.format === "acres" ? (n > 0 && n < 1 ? "under 1 acre" : fmtAreaAcres(n)) : f.format === "percent" ? n + "%" : Math.round(n);
+}
+
+export function buildServiceFeatureHtml(service: Pick<LinkedService, "title" | "credit">, p: Record<string, unknown>, fields?: PopupField[]) {
+  if (fields) {
+    const rows = fields.map(f => {
+      const v = serviceValue(f, p[f.field]);
+      return rawRow(f.label, v == null ? v : clip(String(v)));
+    });
+    return title(service.title) + rows.join("") + (service.credit ? footer(service.credit) : "");
+  }
   const entries = Object.entries(p).filter(([, v]) => v != null && v !== "");
   let html = title(service.title);
   for (const [k, v] of entries.slice(0, SERVICE_POPUP_MAX_PROPS))
@@ -722,7 +788,7 @@ export const migrateSrc = (src: unknown) =>
 export function buildPopupHtml(layerId: string, properties: Record<string, unknown>, id?: unknown) {
   if (layerId.startsWith(SERVICE_LAYER_PREFIX)) {
     const service = serviceOf(layerId);
-    return service ? buildServiceFeatureHtml(service, properties) : null;
+    return service ? buildServiceFeatureHtml(service, properties, serviceLibraryEntry(service)?.popup) : null;
   }
   if (layerId.startsWith("user-")) {
     // Features copied from a main layer carry __src = origin layer id; reuse its

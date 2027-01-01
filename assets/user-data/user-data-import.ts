@@ -1,5 +1,6 @@
 // ─── File import (GeoJSON / KML / KMZ) ───────────────────────────────────────
 // A .json that is a view file (view-file.ts) is applied as a view first.
+// A file saved by My Data opens as drawings; what Draw refuses (mixed geometry) opens as a loaded file.
 // Deps: togeojson, jszip, state, utils, user-data (addImportedLayer, commitUserData), view-file
 
 import * as toGeoJSON from '@tmcw/togeojson';
@@ -31,12 +32,29 @@ export function handleFileOpen(file: File) {
   }
 }
 
-function loadGeoJSON(geojson: GeoJSON.GeoJSON & { _tmSource?: string }, filename: string) {
-  if (geojson._tmSource === 'TransmissionMap') {
-    if (state.draw) {
-      state.draw.add(geojson as GeoJSON.FeatureCollection);
-      commitUserData();
+// The first feature with an id keeps it, so opening the file again replaces its
+// drawing; a later one with the same id gets a new id. Draw compares ids as text.
+function openSavedFile(fc: GeoJSON.FeatureCollection, filename: string) {
+  const seen = new Set<string>();
+  const refused: GeoJSON.Feature[] = [];
+  for (const f of fc.features) {
+    const id = f.id ?? f.properties?.__uid;
+    if (id != null && !seen.has(String(id))) {
+      f.id = String(id);
+      seen.add(f.id);
+    } else {
+      delete f.id;
+      delete f.properties?.__uid;
     }
+    try { state.draw!.add(f); } catch { refused.push(f); }
+  }
+  if (refused.length) addImportedLayer(filename, { type: 'FeatureCollection', features: refused });
+  else commitUserData();
+}
+
+function loadGeoJSON(geojson: GeoJSON.GeoJSON & { _tmSource?: string }, filename: string) {
+  if (geojson._tmSource === 'TransmissionMap' && geojson.type === 'FeatureCollection') {
+    if (state.draw) openSavedFile(geojson, filename);
     return;
   }
   let fc: GeoJSON.FeatureCollection;

@@ -1,0 +1,133 @@
+{
+  "picker": [
+    { "layer": "ogf-planned-lines", "case": "named project", "properties": { "Project": "SunZia Southwest", "Owner": "Pattern Energy", "Status": "Under construction", "MaxVolt": 525, "RecordID": "R-0329" }, "today": "Ogf Planned", "after": "SunZia Southwest", "nameless": false },
+    { "layer": "ogf-planned-lines", "case": "empty project", "properties": { "Project": "", "Owner": "Pattern Energy", "RecordID": "R-0330" }, "today": "Ogf Planned", "after": "Ogf Planned", "nameless": true },
+
+    { "layer": "westtec-lines", "case": "named line", "properties": { "name": "Ten West Link", "scenario": "reference", "dataset": "planned", "voltage_kv": 500 }, "today": "Ten West Link", "after": "Ten West Link", "nameless": false },
+
+    { "layer": "osm-substations-points-hv", "case": "named substation", "properties": { "name": "Tesla Substation", "nominal_kv": 500, "operator": "Pacific Gas and Electric", "sub_type": "transmission" }, "today": "Tesla Substation", "after": "Tesla Substation", "nameless": false },
+    { "layer": "osm-substations-points-hv", "case": "unnamed with operator", "properties": { "nominal_kv": 230, "operator": "Oncor", "sub_type": "transmission" }, "today": "Oncor", "after": "Oncor", "nameless": true },
+    { "layer": "osm-substations-points-lv", "case": "null name and no operator", "properties": { "name": null, "nominal_kv": 69, "sub_type": "distribution" }, "today": "Osm Substations", "after": "Osm Substations", "nameless": true },
+    { "layer": "osm-substations-polygons-fill", "case": "named substation", "properties": { "name": "Vincent Substation", "nominal_kv": 500, "operator": "Southern California Edison" }, "today": "Vincent Substation", "after": "Vincent Substation", "nameless": false },
+    { "layer": "osm-substations-polygons-fill", "case": "empty name with operator", "properties": { "name": "", "nominal_kv": 138, "operator": "AEP Texas" }, "today": "AEP Texas", "after": "AEP Texas", "nameless": true },
+
+    { "layer": "hifld-substations-hv", "case": "named substation", "properties": { "name": "MIDPOINT", "max_kv": 500, "min_kv": 230, "hifld_id": "201234" }, "today": "MIDPOINT", "after": "MIDPOINT", "nameless": false },
+    { "layer": "hifld-substations-lv", "case": "empty name", "properties": { "name": "", "max_kv": 69, "min_kv": 12, "hifld_id": "209876" }, "today": "Hifld Substations", "after": "Hifld Substations", "nameless": true },
+
+    { "layer": "osm-transmission-lines-hv", "case": "named line", "properties": { "name": "Path 15", "nominal_kv": 500, "operator": "WAPA" }, "today": "Path 15", "after": "Path 15", "nameless": false },
+    { "layer": "osm-transmission-lines-mv", "case": "unnamed with operator", "properties": { "nominal_kv": 230, "operator": "Entergy" }, "today": "Entergy", "after": "Entergy", "nameless": true },
+    { "layer": "osm-transmission-lines-lv", "case": "empty name and no operator", "properties": { "name": "", "nominal_kv": 69 }, "today": "Osm Transmission", "after": "Osm Transmission", "nameless": true },
+    { "layer": "osm-transmission-lines-unknown", "case": "no name", "properties": { "is_undergrnd": true }, "today": "Osm Transmission", "after": "Osm Transmission", "nameless": true },
+
+    { "layer": "hifld-transmission-lines-hv", "case": "both ends and owner", "properties": { "SUB_1": "MIDPOINT", "SUB_2": "HEMINGWAY", "OWNER": "IDAHO POWER CO", "VOLTAGE": 500, "ID": "140001" }, "today": "IDAHO POWER CO", "after": "MIDPOINT → HEMINGWAY", "nameless": false },
+    { "layer": "hifld-transmission-lines-hv", "case": "an end whose name starts as a placeholder does", "properties": { "SUB_1": "TAPPAN", "SUB_2": "DEADENDORF", "OWNER": "OHIO POWER CO", "VOLTAGE": 345, "ID": "140005" }, "today": "OHIO POWER CO", "after": "TAPPAN → DEADENDORF", "nameless": false },
+    { "layer": "hifld-transmission-lines-mv", "case": "one placeholder end", "properties": { "SUB_1": "HEMINGWAY", "SUB_2": "TAP140567", "OWNER": "IDAHO POWER CO", "VOLTAGE": 230, "ID": "140006" }, "today": "IDAHO POWER CO", "after": "IDAHO POWER CO", "nameless": false },
+    { "layer": "hifld-transmission-lines-mv", "case": "placeholder ends", "properties": { "SUB_1": "UNKNOWN100234", "SUB_2": "TAP140567", "OWNER": "ENTERGY TEXAS INC", "VOLTAGE": 230, "ID": "140002" }, "today": "ENTERGY TEXAS INC", "after": "ENTERGY TEXAS INC", "nameless": false },
+    { "layer": "hifld-transmission-lines-lv", "case": "placeholder ends without a number", "properties": { "SUB_1": "DEADEND", "SUB_2": "RISER", "OWNER": "PACIFICORP", "VOLTAGE": 115, "ID": "140003" }, "today": "PACIFICORP", "after": "PACIFICORP", "nameless": false },
+    { "layer": "hifld-transmission-lines-lv", "case": "placeholder ends and no owner", "properties": { "SUB_1": "UNKNOWN100235", "SUB_2": "RISER100236", "VOLTAGE": 115, "ID": "140007" }, "today": "Hifld Transmission", "after": "Hifld Transmission", "nameless": true },
+    { "layer": "hifld-transmission-lines-lv", "case": "placeholder ends and owner", "properties": { "SUB_1": "UNKNOWN100237", "SUB_2": "TAP100238", "OWNER": "NOT AVAILABLE", "VOLTAGE": 115, "ID": "140008" }, "today": "NOT AVAILABLE", "after": "NOT AVAILABLE", "nameless": true },
+    { "layer": "hifld-transmission-lines-mv", "case": "an end that is only a number", "properties": { "SUB_1": "140567", "SUB_2": "HEMINGWAY", "OWNER": "IDAHO POWER CO", "VOLTAGE": 230, "ID": "140009" }, "today": "IDAHO POWER CO", "after": "IDAHO POWER CO", "nameless": false },
+    { "layer": "hifld-transmission-lines-lv", "case": "N/A for an end and the owner", "properties": { "SUB_1": "N/A", "SUB_2": "HEMINGWAY", "OWNER": "N/A", "VOLTAGE": 115, "ID": "140010" }, "today": "N/A", "after": "N/A", "nameless": true },
+    { "layer": "hifld-transmission-lines-unknown", "case": "empty owner", "properties": { "OWNER": "", "ID": "140004" }, "today": "Hifld Transmission", "after": "Hifld Transmission", "nameless": true },
+
+    { "layer": "osm-plant-icons", "case": "name with MW", "properties": { "name": "Desert Sunlight", "source": "solar", "output_mw": 120, "operator": "NextEra" }, "today": "Desert Sunlight (120 MW)", "after": "Desert Sunlight (120 MW)", "nameless": false },
+    { "layer": "osm-plant-icons", "case": "unnamed with operator and MW", "properties": { "source": "wind", "output_mw": 50, "operator": "Avangrid" }, "today": "Avangrid (50 MW)", "after": "Avangrid (50 MW)", "nameless": true },
+    { "layer": "osm-plants-polygons-fill", "case": "named site", "properties": { "name": "Palo Verde", "source": "nuclear", "operator": "APS" }, "today": "Palo Verde", "after": "Palo Verde", "nameless": false },
+    { "layer": "osm-plants-polygons-fill", "case": "empty name and no operator", "properties": { "name": "", "source": "gas" }, "today": "Osm Plants Polygons", "after": "Osm Plants Polygons", "nameless": true },
+    { "layer": "osm-gen-circles", "case": "named generator", "properties": { "name": "Unit 1", "source": "hydro", "gen_method": "water-storage", "output_mw": 120, "operator": "USBR" }, "today": "Unit 1 (120 MW)", "after": "Unit 1 (120 MW)", "nameless": false },
+    { "layer": "osm-gen-circles", "case": "no name or operator", "properties": { "source": "solar", "gen_method": "photovoltaic" }, "today": "Osm Gen", "after": "Osm Gen", "nameless": true },
+
+    { "layer": "eia-gen-circles", "case": "plant with MW", "properties": { "plant_name": "Comanche Peak", "nameplate_mw": 120, "technology": "Nuclear", "energy_source": "NUC", "utility_name": "Luminant", "ba_code": "ERCO", "state": "TX", "plant_code": 6145 }, "today": "Comanche Peak (120 MW)", "after": "Comanche Peak (120 MW)", "nameless": false },
+    { "layer": "eia-gen-circles", "case": "empty plant name", "properties": { "plant_name": "", "nameplate_mw": 5, "utility_name": "City of Austin", "state": "TX" }, "today": "Eia Gen", "after": "Eia Gen", "nameless": true },
+
+    { "layer": "wecc-paths-circles", "case": "named path", "properties": { "name": "66: California-Oregon Intertie (COI)", "number": 66, "status": "Revised" }, "today": "66: California-Oregon Intertie (COI)", "after": "66: California-Oregon Intertie (COI)", "nameless": false },
+    { "layer": "wecc-paths-circles", "case": "number only", "properties": { "number": 26, "status": "Active", "rating_category": "Accepted Rating" }, "today": "Wecc Paths", "after": "26", "nameless": false },
+
+    { "layer": "hifld-natgas-interstate", "case": "operator without name", "properties": { "operator": "Kinder Morgan", "pipe_type": "Interstate", "fid": "ng:101" }, "today": "Kinder Morgan", "after": "Kinder Morgan", "nameless": false },
+    { "layer": "hifld-natgas-intrastate", "case": "empty name and operator", "properties": { "name": "", "operator": "", "pipe_type": "Intrastate", "fid": "ng:102" }, "today": "Hifld Natgas Intrastate", "after": "Hifld Natgas Intrastate", "nameless": true },
+    { "layer": "hifld-natgas-hgl", "case": "named line", "properties": { "name": "Mariner East", "operator": "Energy Transfer", "pipe_type": "HGL", "fid": "hgl:7" }, "today": "Mariner East", "after": "Mariner East", "nameless": false },
+    { "layer": "hifld-natgas-gathering", "case": "operator without name", "properties": { "operator": "Targa", "pipe_type": "Gathering", "fid": "ng:103" }, "today": "Targa", "after": "Targa", "nameless": false },
+    { "layer": "hifld-natgas-points", "case": "named facility", "properties": { "name": "Henry Hub", "fac_type": "hub", "operator": "Sabine Pipe Line", "state": "LA" }, "today": "Henry Hub", "after": "Henry Hub", "nameless": false },
+    { "layer": "hifld-natgas-points", "case": "empty name with operator", "properties": { "name": "", "fac_type": "hub", "operator": "Sabine Pipe Line", "state": "LA" }, "today": "Sabine Pipe Line", "after": "Sabine Pipe Line", "nameless": true },
+
+    { "layer": "osm-pipelines-lines", "case": "named route", "properties": { "name": "Trans-Alaska Pipeline", "substance": "oil", "operator": "Alyeska" }, "today": "Trans-Alaska Pipeline", "after": "Trans-Alaska Pipeline", "nameless": false },
+    { "layer": "osm-pipelines-lines", "case": "unnamed with operator", "properties": { "substance": "gas", "operator": "Enbridge" }, "today": "Enbridge", "after": "Enbridge", "nameless": true },
+    { "layer": "osm-pipelines-points", "case": "type and operator", "properties": { "pipeline": "valve", "operator": "Enbridge" }, "today": "Enbridge", "after": "valve", "nameless": false },
+    { "layer": "osm-pipelines-points", "case": "empty type with operator", "properties": { "pipeline": "", "operator": "Williams" }, "today": "Williams", "after": "Williams", "nameless": true },
+
+    { "layer": "railroads", "case": "owner", "properties": { "RROWNER1": "BNSF", "SUBDIV": "Fort Worth", "BRANCH": "Main", "STATEAB": "TX", "NET": "M" }, "today": "Railroads", "after": "BNSF", "nameless": false },
+    { "layer": "railroads", "case": "empty owner", "properties": { "RROWNER1": "", "SUBDIV": "Glidden", "STATEAB": "TX" }, "today": "Railroads", "after": "Railroads", "nameless": true },
+
+    { "layer": "wildfire-incidents-circle", "case": "named incident", "properties": { "name": "Park", "type_cat": "WF", "state": "US-CA", "fire_id": "2026-CABTU-000001" }, "today": "Park", "after": "Park", "nameless": false },
+    { "layer": "wildfire-incidents-circle", "case": "null name", "properties": { "name": null, "type_cat": "RX", "state": "US-OR" }, "today": "Wildfire Incidents Circle", "after": "Wildfire Incidents Circle", "nameless": true },
+    { "layer": "wildfire-perimeters-fill", "case": "named perimeter", "properties": { "name": "Bear Gulch", "state": "US-WA", "cause": "Human", "gis_acres": 1500 }, "today": "Bear Gulch", "after": "Bear Gulch", "nameless": false },
+    { "layer": "wildfire-perimeters-fill", "case": "empty name", "properties": { "name": "", "country": "CA", "hotspot_count": 14 }, "today": "Wildfire Perimeters", "after": "Wildfire Perimeters", "nameless": true },
+    { "layer": "wildfire-hotspots-circle", "case": "hotspot", "properties": { "frp": 12.5, "confidence": "n", "satellite": "N20", "acq_date": "2026-09-01" }, "today": "Wildfire Hotspots Circle", "after": "Wildfire Hotspots Circle", "nameless": true },
+    { "layer": "wildfire-smoke-fill", "case": "smoke plume", "properties": { "density": "Heavy", "satellite": "GOES-EAST" }, "today": "Wildfire Smoke", "after": "Wildfire Smoke", "nameless": true },
+    { "layer": "wildfire-board-symbols", "case": "fire of the board", "properties": { "fire_id": "sample-03", "fire": "Smith Fire, OR", "status": "Nearer", "nearest_mi": 1.9 }, "today": "Wildfire Board Symbols", "after": "Smith Fire, OR", "nameless": false },
+    { "layer": "wildfire-ahead-fill", "case": "near-term warning", "properties": { "alert_id": "sample-alert-01", "product": "Red Flag Warning", "office": "NWS Medford", "mi_200": 1240 }, "today": "Wildfire Ahead", "after": "Red Flag Warning, NWS Medford", "nameless": false },
+    { "layer": "fire-history-lines-stretch", "case": "line inside a past fire", "properties": { "id": "1:SAMPLE-2010-CEDAR:OR", "fire": "CEDAR", "year": "2010", "miles": 0, "miles_inside": 3.2 }, "today": "Fire History Lines Stretch", "after": "CEDAR, 2010", "nameless": false },
+
+    { "layer": "nws-alerts-fill", "case": "alert event", "properties": { "event": "Tornado Warning", "severity": "Extreme", "areaDesc": "Travis, TX", "senderName": "NWS Austin/San Antonio TX", "headline": "Tornado Warning issued" }, "today": "Nws Alerts", "after": "Tornado Warning", "nameless": false },
+    { "layer": "nws-alerts-fill", "case": "empty event", "properties": { "event": "", "severity": "Moderate", "areaDesc": "Travis, TX" }, "today": "Nws Alerts", "after": "Nws Alerts", "nameless": true },
+
+    { "layer": "nws-zone-fill", "case": "lit zone", "properties": { "name": "Travis", "type": "forecast", "ugc": "TXZ192" }, "state": { "nws_group": "heat" }, "today": "Travis", "after": "Travis", "nameless": false },
+    { "layer": "nws-county-fill", "case": "lit county", "properties": { "GEOID": "48453", "NAME": "Travis", "STUSPS": "TX", "STATE_NAME": "Texas" }, "state": { "nws_group": "flood" }, "today": "Travis, Texas", "after": "Travis, Texas", "nameless": false },
+    { "layer": "odin-outages-fill", "case": "lit county", "properties": { "GEOID": "48453", "NAME": "Travis", "STUSPS": "TX", "STATE_NAME": "Texas" }, "state": { "odin_out": 1200, "odin_n": 3 }, "today": "Travis, Texas", "after": "Travis, Texas", "nameless": false },
+    { "layer": "fema-nri-fill", "case": "lit county", "properties": { "GEOID": "22071", "NAME": "Orleans", "STUSPS": "LA", "STATE_NAME": "Louisiana" }, "state": { "nri_r": 1, "nri_s": 98.2 }, "today": "Orleans, Louisiana", "after": "Orleans, Louisiana", "nameless": false },
+
+    { "layer": "bai-bubbles", "case": "balancing authority", "properties": { "id": "ERCO", "name": "Electric Reliability Council of Texas", "kind": "ba", "load": 52000, "gen": 51000, "net": -1000 }, "today": "Electric Reliability Council of Texas", "after": "Electric Reliability Council of Texas", "nameless": false },
+    { "layer": "bai-arrows", "case": "interchange arrow", "properties": { "from": "SWPP", "to": "ERCO", "mw": 1234, "label": "1,234" }, "today": "1,234", "after": "SWPP → ERCO", "nameless": false },
+    { "layer": "bai-arrows", "case": "arrow between WECC regions", "properties": { "from": "Z-AZ", "to": "Z-CAL", "mw": 1000, "label": "1,000" }, "today": "1,000", "after": "Arizona → CAL", "nameless": false },
+
+    { "layer": "padus-fill", "case": "named land", "properties": { "name": "Big Bend National Park", "desig": "National Park", "mng_agency": "National Park Service", "state": "TX" }, "today": "Big Bend National Park", "after": "Big Bend National Park", "nameless": false },
+    { "layer": "padus-fill", "case": "empty name", "properties": { "name": "", "desig": "State Park", "state": "TX" }, "today": "Padus", "after": "Padus", "nameless": true },
+    { "layer": "tribal-fill", "case": "named area", "properties": { "name": "Navajo Nation", "area_type": "Reservation", "recognized": "Federal", "geoid": "2430R" }, "today": "Navajo Nation", "after": "Navajo Nation", "nameless": false },
+    { "layer": "bia-tribal-fill", "case": "named area", "properties": { "LARNAME": "Navajo Reservation", "AGENCY": "Navajo", "LARID": "LAR0001" }, "today": "Bia Tribal", "after": "Navajo Reservation", "nameless": false },
+    { "layer": "bia-tribal-fill", "case": "null name", "properties": { "LARNAME": null, "AGENCY": "Navajo", "LARID": "LAR0002" }, "today": "Bia Tribal", "after": "Bia Tribal", "nameless": true },
+    { "layer": "mines-icons", "case": "named mine", "properties": { "name": "Bagdad", "commodity": "Copper Ore", "operator": "Freeport-McMoRan", "status": "active", "state": "AZ" }, "today": "Bagdad", "after": "Bagdad", "nameless": false },
+    { "layer": "crithab-fill", "case": "common name", "properties": { "comname": "California condor", "sciname": "Gymnogyps californianus", "unitname": "Northern Unit", "status": "Final" }, "today": "California condor", "after": "California condor", "nameless": false },
+    { "layer": "crithab-fill", "case": "scientific name and unit only", "properties": { "comname": "", "sciname": "Gymnogyps californianus", "unitname": "Northern Unit", "status": "Final" }, "today": "Northern Unit", "after": "Gymnogyps californianus", "nameless": false },
+    { "layer": "crithab-fill", "case": "unit only", "properties": { "comname": "", "sciname": "", "unitname": "Northern Unit", "status": "Final" }, "today": "Northern Unit", "after": "Northern Unit", "nameless": true },
+
+    { "layer": "osm-dc-circles", "case": "named data center", "properties": { "name": "Ashburn DC1", "operator": "Equinix", "addr_city": "Ashburn", "addr_state": "VA" }, "today": "Ashburn DC1", "after": "Ashburn DC1", "nameless": false },
+    { "layer": "osm-dc-points", "case": "unnamed with operator", "properties": { "operator": "Digital Realty", "addr_state": "VA" }, "today": "Digital Realty", "after": "Digital Realty", "nameless": true },
+    { "layer": "osm-dc-heat-points", "case": "empty name and no operator", "properties": { "name": "", "addr_state": "OR" }, "today": "Osm Dc Heat", "after": "Osm Dc Heat", "nameless": true },
+
+    { "layer": "dcm-points", "case": "city measure", "properties": { "name": "Peculiar, MO", "kind": "point", "level": "city", "cls": "ban", "state": "MO" }, "today": "Peculiar, MO", "after": "Peculiar, MO", "nameless": false },
+    { "layer": "dcm-county-fill", "case": "county measure", "properties": { "name": "Coweta County, GA", "kind": "county", "level": "county", "cls": "pending", "state": "GA" }, "today": "Coweta County, GA", "after": "Coweta County, GA", "nameless": false },
+    { "layer": "dcm-state-fill", "case": "state measure", "properties": { "name": "Georgia", "kind": "state", "level": "state", "cls": "pending", "state": "GA" }, "today": "Georgia", "after": "Georgia", "nameless": false },
+    { "layer": "dcm-utility-fill", "case": "utility measure", "properties": { "name": "Clay County PUD", "kind": "utility", "level": "utility", "cls": "active", "state": "WA" }, "today": "Clay County PUD", "after": "Clay County PUD", "nameless": false },
+
+    { "layer": "nerc-fill", "case": "sub-region", "properties": { "sub_nm": "CA-MX US", "code": "WECC", "region": "WESTERN ELECTRICITY COORDINATING COUNCIL", "website": "https://www.wecc.org" }, "today": "Nerc", "after": "CA-MX US", "nameless": false },
+    { "layer": "nerc-fill", "case": "code only", "properties": { "sub_nm": "", "code": "SERC", "region": "SERC RELIABILITY CORPORATION" }, "today": "Nerc", "after": "SERC", "nameless": false },
+
+    { "layer": "ba-fill", "case": "named control area", "properties": { "name": "BONNEVILLE POWER ADMINISTRATION", "state": "OR", "tot_cap": 22000, "id": "1738" }, "today": "BONNEVILLE POWER ADMINISTRATION", "after": "BONNEVILLE POWER ADMINISTRATION", "nameless": false },
+    { "layer": "eiaba-fill", "case": "named balancing authority", "properties": { "name": "Alberta Electric System Operator", "abbrev": "AESO", "area_sqmi": 255000 }, "today": "Alberta Electric System Operator", "after": "Alberta Electric System Operator", "nameless": false },
+    { "layer": "retail-fill", "case": "named territory", "properties": { "name": "AUSTIN ENERGY", "type": "MUNICIPAL", "state": "TX", "ctrl_area": "ERCO", "id": "1015" }, "today": "AUSTIN ENERGY", "after": "AUSTIN ENERGY", "nameless": false },
+    { "layer": "countries-fill", "case": "named country", "properties": { "name": "Canada", "iso_a3": "CAN" }, "today": "Canada", "after": "Canada", "nameless": false },
+    { "layer": "admin1-fill", "case": "named subdivision", "properties": { "name": "Alberta", "country": "Canada", "iso_a3": "CAN" }, "today": "Alberta", "after": "Alberta", "nameless": false },
+    { "layer": "us-states-fill", "case": "named state", "properties": { "name": "Texas", "stusps": "TX", "geoid": "48" }, "today": "Texas", "after": "Texas", "nameless": false },
+    { "layer": "us-counties-fill", "case": "county with state", "properties": { "GEOID": "48453", "NAME": "Travis", "STUSPS": "TX", "STATE_NAME": "Texas" }, "today": "Travis, Texas", "after": "Travis, Texas", "nameless": false },
+    { "layer": "us-counties-fill", "case": "county without state name", "properties": { "GEOID": "48453", "NAME": "Travis" }, "today": "Travis", "after": "Travis", "nameless": false },
+    { "layer": "us-zcta-fill", "case": "zip area", "properties": { "zcta5": "78701" }, "today": "78701", "after": "78701", "nameless": false },
+
+    { "layer": "nrel-hydrothermal-points", "case": "named system", "properties": { "name": "Roosevelt Hot Springs", "state": "UT", "county": "Beaver", "temp_c": 268 }, "today": "Roosevelt Hot Springs", "after": "Roosevelt Hot Springs", "nameless": false },
+    { "layer": "boem-wind-leases-fill", "case": "project", "properties": { "project": "Vineyard Wind 1", "company": "Vineyard Wind LLC", "lease": "OCS-A 0501", "state": "Massachusetts", "type": "Commercial" }, "today": "Boem Wind Leases", "after": "Vineyard Wind 1", "nameless": false },
+    { "layer": "boem-wind-leases-fill", "case": "company only", "properties": { "project": "", "company": "Equinor Wind US LLC", "lease": "OCS-A 0512", "state": "New York", "type": "Commercial" }, "today": "Boem Wind Leases", "after": "Equinor Wind US LLC", "nameless": false },
+
+    { "layer": "user-u1-circle", "case": "named My Data feature", "properties": { "name": "Candidate site A", "__uid": "u1-1" }, "today": "Candidate site A", "after": "Candidate site A", "nameless": false },
+    { "layer": "svc-s1-fill", "case": "linked service name field", "properties": { "NAME": "Zone 7", "OBJECTID": 7 }, "today": "Zone 7", "after": "Zone 7", "nameless": false }
+  ],
+  "joins": [
+    { "layer": "us-counties", "case": "county with state", "properties": { "STUSPS": "TX", "STATE_NAME": "Texas", "NAME": "Travis", "GEOID": "48453" }, "today": "Texas", "after": "Travis, Texas" },
+    { "layer": "nerc-regions", "case": "sub-region", "properties": { "code": "WECC", "region": "WESTERN ELECTRICITY COORDINATING COUNCIL", "sub_nm": "CA-MX US", "website": "https://www.wecc.org" }, "today": null, "after": "CA-MX US" },
+    { "layer": "nerc-regions", "case": "code only", "properties": { "code": "SERC", "region": "SERC RELIABILITY CORPORATION", "sub_nm": "" }, "today": null, "after": "SERC" },
+    { "layer": "boem-wind-leases", "case": "project", "properties": { "type": "Commercial", "state": "Massachusetts", "company": "Vineyard Wind LLC", "lease": "OCS-A 0501", "project": "Vineyard Wind 1" }, "today": null, "after": "Vineyard Wind 1" },
+    { "layer": "boem-wind-leases", "case": "company only", "properties": { "type": "Commercial", "state": "New York", "company": "Equinor Wind US LLC", "lease": "OCS-A 0512", "project": "" }, "today": null, "after": "Equinor Wind US LLC" },
+    { "layer": "us-zcta", "case": "zip area", "properties": { "zcta5": "78701" }, "today": null, "after": "78701" },
+    { "layer": "control-areas", "case": "named control area", "properties": { "tot_cap": 22000, "name": "BONNEVILLE POWER ADMINISTRATION", "state": "OR", "id": "1738" }, "today": "BONNEVILLE POWER ADMINISTRATION", "after": "BONNEVILLE POWER ADMINISTRATION" },
+    { "layer": "bia-tribal-lands", "case": "named area", "properties": { "AGENCY": "Navajo", "LARNAME": "Navajo Reservation", "LARID": "LAR0001" }, "today": "Navajo Reservation", "after": "Navajo Reservation" },
+    { "layer": "us-states", "case": "named state", "properties": { "name": "Texas", "geoid": "48", "stusps": "TX" }, "today": "Texas", "after": "Texas" }
+  ]
+}

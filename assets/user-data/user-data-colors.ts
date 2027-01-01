@@ -12,11 +12,14 @@ const DRAW_PALETTE = [
   '#6366f1', '#a855f7', '#ec4899', '#78716c', '#0f172a', '#ffffff',
 ];
 
-export function drawnFeatureColor(feature: GeoJSON.Feature) {
-  return feature.properties?.color
-      || feature.properties?.stroke
-      || feature.properties?.['marker-color']
-      || DRAW_DEFAULT_COLOR;
+// A hex code, a colour name or an rgb/hsl/hwb function: the value goes into a style attribute.
+const PLAIN_COLOR = /^(#[0-9a-f]{3,8}|[a-z]+|(rgb|hsl|hwb)a?\((?:[\d\s.,%/+-]|deg|turn|rad)+\))$/i;
+
+/** The first plain colour among a drawing's colour properties, else the default. */
+export function drawnFeatureColor(feature: GeoJSON.Feature): string {
+  const p = feature.properties;
+  return [p?.color, p?.stroke, p?.['marker-color']]
+    .find(c => typeof c === 'string' && PLAIN_COLOR.test(c)) ?? DRAW_DEFAULT_COLOR;
 }
 
 export function colorPickerInner(current: string) {

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Tests for hover.ts's route-pick guard: while state.routePick is set a tap on
-// a hover-enabled polygon sets no highlight.
-// Deps: hover.js, map-input.js (mocked), state.js, registry.
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+// Tests for hover.ts: while state.routePick is set a tap on a hover-enabled
+// polygon sets no highlight; a polygon or line highlight goes with its layer.
+// Deps: hover.js, map-input.js (mocked), state.js, state-bus.js, registry.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const input = vi.hoisted(() => ({ fills: new Map<string, (e: unknown, f: unknown[]) => void>() }));
 vi.mock('./map-input.js', () => ({
@@ -13,8 +13,9 @@ vi.mock('./map-input.js', () => ({
   tapBox: () => [[0, 0], [1, 1]],
 }));
 
-import { initPolygonHover } from './hover.js';
+import { initPolygonHover, initLineHighlight, highlightLine } from './hover.js';
 import { state } from './state.js';
+import { emit } from './state-bus.js';
 import { LAYERS } from '../src/registry/index.js';
 
 const layer = LAYERS.find(l => l.hoverField)!;
@@ -42,6 +43,8 @@ describe('polygon fill tap handler', () => {
     } as unknown as typeof state.map;
     initPolygonHover();
   });
+  // every initPolygonHover() so far still listens: leave none of them with an outline
+  afterEach(() => emit('layer:visibility', { id: layer.id, visible: false }));
 
   const tap = () => input.fills.get(fill)!({}, [{ properties: { [layer.hoverField!]: 'X' } }]);
 
@@ -55,5 +58,39 @@ describe('polygon fill tap handler', () => {
     tap();
     expect(setFilter).not.toHaveBeenCalled();
     expect(setLayoutProperty).not.toHaveBeenCalled();
+  });
+
+  it('hides the outline when its layer goes off, and only then', () => {
+    tap();
+    setLayoutProperty.mockClear();
+    emit('layer:visibility', { id: 'railroads', visible: false });
+    emit('layer:visibility', { id: layer.id, visible: true });
+    expect(setLayoutProperty).not.toHaveBeenCalled();
+    emit('layer:visibility', { id: layer.id, visible: false });
+    expect(setLayoutProperty.mock.calls).toEqual([[layer.id + '-hl', 'visibility', 'none']]);
+    setLayoutProperty.mockClear();
+    tap();   // the same polygon again: outlined, not taken for a second tap on it
+    expect(setLayoutProperty.mock.calls).toEqual([[layer.id + '-hl', 'visibility', 'visible']]);
+  });
+});
+
+describe('line highlight', () => {
+  it('hides when its layer goes off, and only then', () => {
+    const setLayoutProperty = vi.fn();
+    state.map = {
+      getLayer: (id: string) => ({ source: id === 'railroads' ? 'rail-src' : 'other-src' }),
+      getSource: () => ({}),
+      getStyle: () => ({ layers: [{ id: 'railroads', type: 'line', source: 'rail-src' }] }),
+      addLayer: () => {}, setFilter: () => {}, setPaintProperty: () => {},
+      setLayoutProperty,
+    } as unknown as typeof state.map;
+    initLineHighlight();
+    expect(highlightLine('railroads', { RROWNER1: 'BNSF', SUBDIV: 'Hi Line' })).toBe(true);
+    setLayoutProperty.mockClear();
+    emit('layer:visibility', { id: layer.id, visible: false });
+    emit('layer:visibility', { id: 'railroads', visible: true });
+    expect(setLayoutProperty).not.toHaveBeenCalled();
+    emit('layer:visibility', { id: 'railroads', visible: false });
+    expect(setLayoutProperty.mock.calls).toEqual([['rail-src-line-hl', 'visibility', 'none']]);
   });
 });

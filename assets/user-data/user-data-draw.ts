@@ -4,7 +4,7 @@
 // place so an open picker survives a drag; restoreDrawnFeatures() once
 // MapboxDraw and its draw.* listeners are attached, to replay shapes loaded
 // from storage before this lazy chunk was ready), user-data-colors.js,
-// tool-mode.js (deactivate measure tool without importing measure.js → avoids
+// tool-mode.js (deactivate the other pointer tools without importing them → avoids
 // a circular dep), layers/layer-plan.js (setMapLayerVisibility). MapboxDraw
 // API calls fire no draw.* events, so an edit made through the API saves
 // explicitly.
@@ -143,6 +143,8 @@ export function initDraw() {
     controls: {},
     styles: drawStyles(),
     userProperties: true,
+    // Draw reads this inside addControl; the map's `load` has fired by now.
+    defaultMode: state.editMode === 'view' ? 'static' : 'simple_select',
     modes: { ...MapboxDraw.modes, static: StaticMode as unknown as MapboxDraw.DrawCustomMode },
   });
   state.map.addControl(state.draw as unknown as IControl);
@@ -152,13 +154,6 @@ export function initDraw() {
   state.map.on('sourcedata', e => {
     if (e.sourceId?.startsWith('mapbox-gl-draw-')) syncDrawLayers();
   });
-  if (state.map.loaded()) {
-    if (state.editMode === 'view') state.draw.changeMode('static');
-  } else {
-    state.map.once('load', () => {
-      if (state.editMode === 'view') state.draw!.changeMode('static');
-    });
-  }
 
   state.map.on('draw.create', e => {
     for (const f of e.features) {
@@ -202,6 +197,7 @@ function onDrawChange() {
 export function setMode(mode: string) {
   if (mode === 'edit' && state.measure.active) toolHooks.deactivateMeasure();
   if (mode === 'edit' && state.routePick) toolHooks.deactivateRoutePick();
+  if (mode === 'edit') toolHooks.deactivateSelect();
   state.editMode = mode;
   document.getElementById('modeViewBtn')?.classList.toggle('mode-btn--active', mode === 'view');
   document.getElementById('modeEditBtn')?.classList.toggle('mode-btn--active', mode === 'edit');
@@ -212,6 +208,8 @@ export function setMode(mode: string) {
   if (addBtn) addBtn.hidden = !isEdit;
   if (colorPicker) colorPicker.hidden = !isEdit;
   if (measureBtn) measureBtn.hidden = isEdit; // no measure tool in edit mode
+  const selectBtn = document.getElementById('selectBtn');
+  if (selectBtn) selectBtn.hidden = isEdit;
   if (state.draw) {
     state.draw.changeMode((mode === 'view' ? 'static' : 'simple_select') as string);
   }
@@ -251,7 +249,7 @@ export function applyColorPick(picker: HTMLElement, color: string) {
 }
 
 function setDrawnFeatureColor(id: string, hex: string) {
-  if (!state.draw) return;
+  if (!state.draw?.get(id)) return;   // deleted in another tab meanwhile
   state.draw.setFeatureProperty(id, 'color', hex);
   const f = state.draw.get(id);
   if (f) state.draw.add(f);

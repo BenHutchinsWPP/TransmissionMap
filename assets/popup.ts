@@ -4,11 +4,20 @@
 //       feature popup, the disambiguation picker and edit mode's copy popups.
 //       Which of those a click gets is decided by click-resolve.ts's pure
 //       resolveHits(); the HTML body comes from popup-format.ts.
-// Deps: state, src/registry (LAYERS — clickPriority), click-resolve.ts,
+//       While the wildfire Past view is open (ui/line-open.ts pastOpen), a view-mode
+//       click on a fire stretch or an OSM transmission line opens the drawer's Line
+//       tab on it instead, unless a point is under the tap.
+// Deps: state, src/registry (LAYERS — clickPriority), src/registry/feature-name.ts
+//       (featureName — a picker row's and the copy popup's name), click-resolve.ts,
 //       user-data/copy-mode.ts (copyMode), lines/line-read.ts, lines/line-copy.ts,
 //       user-data/copy-rows.ts and user-data/copy-fit.ts (all four dynamic),
-//       popup-format.ts, map-input.ts (onMapTap/onMapHover), hover.ts,
+//       popup-format.ts, popup-wildfire.ts + ui/grid-copy.ts (a fire popup's and a Wildfire board flame's
+//       "Copy summary"; the flame's record is also what lights its stretch), map-input.ts (onMapTap/onMapHover), hover.ts,
 //       user-data, layers/map-layers-wecc.ts (clearWeccHighlight), icons.ts,
+//       layers/near-stretch.ts (a fire popup lights its stretch of line until it closes),
+//       popup-earlier-fires.ts (a fire popup's "Earlier fires here"; its link opens ui/wildfire-open.ts, dynamic),
+//       state-bus.ts ('layer:visibility': a tapped feature's outline goes with its
+//       layer), measure.ts (updateMeasureReadout, after that clears the info line),
 //       feature-id.ts + ui/table-open.ts (the popup's "Show in table" for a
 //       queryable layer's feature; the table itself is a lazy chunk),
 //       a tap on a Proximity point (px-points) is the Proximity tab's, not a popup's;
@@ -35,16 +44,22 @@
 
 import * as maplibregl from 'maplibre-gl';
 import { LAYERS } from '../src/registry/index.js';
+import { featureName } from '../src/registry/feature-name.js';
 import { copyMode } from './user-data/copy-mode.js';
 import { type MapGeoJSONFeature } from 'maplibre-gl';
 import { state } from './state.js';
+import { on } from './state-bus.js';
+import { updateMeasureReadout } from './measure.js';
 import { highlightLine, clearLineHighlight, hoverFillIds } from './hover.js';
-import { highlightUserFeature, clearUserHighlight, copyFeatureToMyData } from './user-data/user-data.js';
-import { clearFeatureInfo } from './user-data/user-data-geom.js';
+import { highlightUserFeature, highlightedFeature, clearUserHighlight, copyFeatureToMyData } from './user-data/user-data.js';
 import { buildPopupHtml, LINE_LENGTH_SLOT } from './popup-format.js';
+import { wildfireSummary, boardFire, BOARD_LAYER } from './popup-wildfire.js';
+import { earlierFires } from './popup-earlier-fires.js';
+import { copyText } from './ui/grid-copy.js';
 import { fmtDistance } from '../src/units.js';
 import { clearWeccHighlight } from './layers/map-layers-wecc.js';
 import { resolveHits, hitLit } from './click-resolve.js';
+import { selectNearStretch, clearNearStretch } from './layers/near-stretch.js';
 import { ICON_SVG } from './icons.js';
 import { escapeHtml } from './utils/utils.js';
 import { t } from '../src/i18n/index.js';
@@ -52,7 +67,7 @@ import { onMapTap, onMapHover, onMapPointLeave, tapBox, type MapPointerEvent } f
 import { featureId } from './feature-id.js';
 import { layerSourceId } from './layers/layer-source.js';
 import { openTable } from './ui/table-open.js';
-import { openLineTools } from './ui/line-open.js';
+import { openLineTools, pastOpen } from './ui/line-open.js';
 import { SERVICE_LAYER_PREFIX } from './services/service-spec.js';
 
 function showCopyPopup(lngLat: maplibregl.LngLat, f: MapGeoJSONFeature) {
@@ -265,16 +280,10 @@ async function showEditPicker(lngLat: maplibregl.LngLat, features: MapGeoJSONFea
     }));
 }
 
-// Click hit-test priority for style layers that are still built (by
-// map-layers-hifld.ts / map-layers-petroleum.ts / nws-zone-join.ts) but whose
-// LayerDef carries no mapLayerIds entry for them, so the registry has nowhere
-// to hang a clickPriority.
+// Click hit-test priority for style layers that are built (by nws-zone-join.ts)
+// but whose LayerDef carries no mapLayerIds entry for them, so the registry has
+// nowhere to hang a clickPriority.
 export const UNOWNED_CLICKABLE: Record<string, number> = {
-  // LayerDef commented out in src/registry/pipelines.ts (crude/refined-oil
-  // delivery has no grid-planning value); map layer still built.
-  "hifld-petroleum-facilities": 870,
-  "eia-crude-pipelines": 640,
-  "eia-product-pipelines": 630,
   // Feature-state-joined choropleths built outside any mapLayerIds array.
   "nws-zone-fill": 600,
   "nws-county-fill": 590,
@@ -353,11 +362,14 @@ function onMapClick(e: MapPointerEvent) {
   const at = performance.now();
   if (at - lastTapAt < DOUBLE_TAP_MS) return;
   lastTapAt = at;
+  popupToken++;
   const activeLayers = activeClickableLayers();
-  if (!activeLayers.length) return;
+  if (!activeLayers.length) {
+    if (!drawing()) resolveClick(e, []);
+    return;
+  }
 
   const box = tapBox(e);
-  popupToken++;
 
   // Edit mode: click any feature (including user loaded layers) to get a Copy button.
   if (state.editMode === 'edit') {
@@ -383,8 +395,29 @@ function onMapClick(e: MapPointerEvent) {
   resolveClick(e, state.map.queryRenderedFeatures(box, { layers: activeLayers }));
 }
 
+const OSM_LINES = 'osm-transmission-lines';
+
+/** The Past view's click on a line: the Line tab with its fire history. A fire stretch wins over a plain
+ *  line, both over polygons; false, and nothing done, for a point under the tap or no such line. */
+function openPastLine(features: MapGeoJSONFeature[]): boolean {
+  const lit = features.filter(hitLit);
+  if (lit.some(f => f.geometry?.type === 'Point' || f.geometry?.type === 'MultiPoint')) return false;
+  const stretch = lit.find(f => f.layer.id === 'fire-history-lines-stretch');
+  const line = stretch ?? lit.find(f => ownerOf(f)?.id === OSM_LINES);
+  const p = line?.properties ?? {};
+  const fid: string | number | undefined = stretch ? p.line_id : line && featureId(OSM_LINES, line);
+  if (fid === undefined || fid === null) return false;
+  const properties = stretch ? { name: p.line, nominal_kv: p.nominal_kv, operator: p.operator }
+    : JSON.parse(JSON.stringify(p)) as Record<string, unknown>;
+  state.popup!.remove();
+  clearUserHighlight(); clearLineHighlight(); clearWeccHighlight();
+  void openLineTools({ layerId: OSM_LINES, fid, properties, fromPast: true }, state.map?.getCanvas());
+  return true;
+}
+
 function resolveClick(e: MapPointerEvent, features: MapGeoJSONFeature[]) {
   if (!state.map || !state.popup) return;
+  if (state.editMode !== 'edit' && !drawing() && pastOpen() && openPastLine(features)) return;
   const hit = resolveHits(features, state.editMode === 'edit' ? 'edit' : 'view', copyableTiled);
   switch (hit.kind) {
     case 'copy-picker':  void showEditPicker(e.lngLat, hit.features); return;
@@ -399,22 +432,34 @@ function resolveClick(e: MapPointerEvent, features: MapGeoJSONFeature[]) {
   }
 }
 
-// Common title-ish fields across our layers; first non-empty wins. "NAME" is
-// the Census TIGER county-name field (county_boundaries source, e.g. ODIN
-// outages) — without it, picker rows for that source all fall through to the
-// generic layer-id label and look like duplicate entries.
+// The user-highlight outline a map tap drew: its registry layer and the feature.
+// It is the tap's only while highlightedFeature is that feature.
+let outline: { layer?: string; feature: GeoJSON.Feature } | null = null;
+
+// A tapped feature's marks go with its layer (hover.ts does its own two).
+function onLayerVisibility({ id, visible }: { id: string; visible: boolean }) {
+  if (visible) return;
+  if (id === 'wecc-paths') clearWeccHighlight();
+  if (outline?.layer !== id || outline.feature !== highlightedFeature) return;
+  clearUserHighlight();
+  // clearUserHighlight() empties #featureInfo, which a running measurement owns.
+  if (state.measure.active) updateMeasureReadout();
+}
+
+// The guess where featureName() has no answer: a feature without a name (an
+// unnamed substation shows its operator) and user- and svc- layers, whose
+// fields are unknown. First non-empty wins. "NAME" is the Census county name,
+// shown with its STATE_NAME: a copied county or a linked county service has both.
 const LABEL_FIELDS = ["name", "Name", "NAME", "label", "title", "plant_name",
   "operator", "pipeline", "comname", "unitname", "OWNER", "RROWNER", "zcta5"];
 
 function featureLabel(f: MapGeoJSONFeature) {
   const p = f.properties || {};
-  for (const k of LABEL_FIELDS) {
-    if (p[k]) {
-      const label = k === "NAME" && p.STATE_NAME ? `${p[k]}, ${p.STATE_NAME}` : String(p[k]);
-      const mw = p.nameplate_mw ?? p.output_mw;
-      return mw ? `${label} (${mw} MW)` : label;
-    }
-  }
+  const guess = LABEL_FIELDS.find(k => p[k]);
+  const name = featureName(f.layer.id, p)
+    ?? (guess === "NAME" && p.STATE_NAME ? `${p.NAME}, ${p.STATE_NAME}` : guess && String(p[guess]));
+  const mw = p.nameplate_mw ?? p.output_mw;
+  if (name) return mw ? `${name} (${mw} MW)` : name;
   // Fallback: prettify the layer id (e.g. "eia-gen-circles" → "Eia Gen").
   return f.layer.id.replace(/-(circles|points|lines|fill|hv|lv|mv|unknown).*$/, "")
     .replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
@@ -423,10 +468,10 @@ function featureLabel(f: MapGeoJSONFeature) {
 function renderFeature(lngLat: maplibregl.LngLat, f: MapGeoJSONFeature) {
   const gt = f.geometry?.type;
   const clipped = !!f.sourceLayer && gt !== "Point" && gt !== "MultiPoint";
-  if (tryHighlightLine(f)) {
-    clearUserHighlight();
-    clearFeatureInfo();
-  } else {
+  const layer = ownerOf(f)?.id;
+  if (layer !== 'wecc-paths') clearWeccHighlight();
+  clearUserHighlight();   // a picked My Data row gives its highlight up to the tap
+  if (!tryHighlightLine(f)) {
     clearLineHighlight();
     // queryRenderedFeatures includes MapLibre-only class instances; keep only
     // JSON-safe GeoJSON fields before setData sends it to the worker.
@@ -437,6 +482,7 @@ function renderFeature(lngLat: maplibregl.LngLat, f: MapGeoJSONFeature) {
       geometry: f.geometry,
     })) as GeoJSON.Feature;
     highlightUserFeature(plainFeature, { info: !clipped });
+    outline = { layer, feature: plainFeature };
   }
 
   // Feature-state-joined layers (ODIN outages) carry their data in f.state, not
@@ -449,9 +495,26 @@ function renderFeature(lngLat: maplibregl.LngLat, f: MapGeoJSONFeature) {
   const token = ++popupToken;
   if (html) {
     state.popup!.setLngLat(lngLat).setHTML(html).addTo(state.map!);
+    const record = layer === 'wildfire-board' ? boardFire(props).record : props as Record<string, unknown>;
+    selectNearStretch(layer, record);
+    if (layer === 'wildfire-board' || FIRE_LAYERS.includes(f.layer.id)) addEarlierFires(record);
     addShowInTable(f);
+    addCopySummary(f, props as Record<string, unknown>);
     addLineExtras(f, token);
   }
+}
+
+// A current fire's "Earlier fires here" (popup-earlier-fires.ts). Its link closes the popup and its click
+// highlights and opens the Past view.
+function addEarlierFires(record: Record<string, unknown>) {
+  const content = state.popup!.getElement()?.querySelector('.maplibregl-popup-content');
+  if (!content) return;
+  const section = earlierFires(record, () => {
+    state.popup?.remove();
+    clearUserHighlight(); clearLineHighlight(); clearWeccHighlight();
+    void import('./ui/wildfire-open.js').then(m => m.openWildfireView('past'));
+  });
+  if (section) content.append(section);
 }
 
 // A feature of a queryable layer (a field schema and a stable id) gets a
@@ -471,6 +534,27 @@ function addShowInTable(f: MapGeoJSONFeature) {
     state.popup?.remove();
     clearUserHighlight(); clearLineHighlight(); clearWeccHighlight();
     void openTable({ layerId: owner.id, focusId: id });
+  });
+  content.append(btn);
+}
+
+// A fire popup with line distances, a Wildfire board flame's, or that of either's copy in My Data, gets a
+// "Copy summary" button. The text is built at the click, in the current units and language; a board fire's
+// record is the one taken when the popup opened.
+const FIRE_LAYERS: unknown[] = ['wildfire-perimeters-fill', 'wildfire-incidents-circle'];
+function addCopySummary(f: MapGeoJSONFeature, props: Record<string, unknown>) {
+  const src = f.layer.id.startsWith('user-') ? props.__src : f.layer.id;
+  const content = state.popup!.getElement()?.querySelector('.maplibregl-popup-content');
+  const board = src === BOARD_LAYER ? boardFire(props) : undefined;
+  const summary = () => board ? wildfireSummary(board.record, board) : wildfireSummary(props);
+  if (!(board || FIRE_LAYERS.includes(src)) || !content || summary() === null) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'popup-table-btn';
+  btn.textContent = t('wf.copy');
+  btn.addEventListener('click', () => {
+    const text = summary();
+    if (text !== null) copyText(text, () => { btn.textContent = t('wf.copied'); });
   });
   content.append(btn);
 }
@@ -566,8 +650,10 @@ export function initPopups() {
   // closeOnClick:false — we manage lifecycle in onMapClick (empty-tap removes the
   // popup), so one tap can never both open a popup and close it again.
   state.popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, maxWidth: "280px" });
+  state.popup.on('close', clearNearStretch);
 
   onMapTap(onMapClick);
+  on('layer:visibility', onLayerVisibility);
 
   // Cursor feedback: one hit-test per animation frame across every clickable
   // layer at once, rather than a per-layer mouseenter/mouseleave pair.

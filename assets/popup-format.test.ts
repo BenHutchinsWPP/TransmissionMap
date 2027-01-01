@@ -4,11 +4,12 @@ import {
   row, websiteRow, title,
   renderEiaGen, renderOgfPlanned, renderHifldNatgasPts, renderGeoHydroPts,
   renderBa, renderRetail, buildUserFeatureHtml, buildPopupHtml, withRelativeDate,
-  buildServiceFeatureHtml, renderGridNode,
+  buildServiceFeatureHtml, renderGridNode, renderGridEdge,
 } from './popup-format.js';
 import { setUnits, DEFAULT_UNITS } from '../src/units.js';
 import { state } from './state.js';
-import { setLocale, loadDictionary } from '../src/i18n/index.js';
+import { setLocale, loadDictionary, t } from '../src/i18n/index.js';
+import cases from './feature-names.cases.json';
 
 beforeEach(() => {
   setUnits(DEFAULT_UNITS);
@@ -498,6 +499,13 @@ describe('buildPopupHtml', () => {
     }
   });
 
+  it('shows a voltage only where it is known', () => {
+    for (const id of [...OSM_TL_POPUP_IDS, 'osm-substations-points-hv']) {
+      expect(buildPopupHtml(id, { name: 'X', nominal_kv: -1 }), id).not.toContain('kV');
+      expect(buildPopupHtml(id, { name: 'X', nominal_kv: '345' }), id).toContain('345 kV');
+    }
+  });
+
   it('routes a My Data copy stored under a voltage-band style layer id', () => {
     const out = buildPopupHtml('user-x', { name: 'Old Copy', nominal_kv: 345, __src: 'osm-transmission-lines-kv300-hv' });
     expect(out).toContain('Old Copy');
@@ -508,6 +516,15 @@ describe('buildPopupHtml', () => {
     const out = buildPopupHtml('hifld-transmission-lines-hv', { SUB_1: 'Alpha', SUB_2: 'Beta', VOLTAGE: 500 });
     expect(out).toContain('Alpha → Beta');
     expect(out).toContain('500 kV');
+  });
+
+  it('titles a HIFLD line by its picker name, or as a HIFLD line where it has none', () => {
+    const rows = cases.picker.filter(r => r.layer.startsWith('hifld-transmission-lines-'));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      const name = r.nameless ? t('popup.hifldTransmissionLine') : r.after;
+      expect(buildPopupHtml(r.layer, r.properties), r.case).toContain(`<div class="popup-title truncate">${name}</div>`);
+    }
   });
 
   it('routes ogf-planned-lines', () => {
@@ -787,6 +804,19 @@ describe('buildServiceFeatureHtml', () => {
     expect(html).toContain('5 more fields not shown');
   });
 
+  it('shows only the rows a library entry names, formatted and escaped', () => {
+    const html = buildServiceFeatureHtml(svc, { OBJECTID: 7, type: 'WF', pct: 0, erc: 96.4, name: '<img src=x>', out: null }, [
+      { field: 'name', label: 'Name' }, { field: 'type', label: 'Type', values: { WF: 'Wildfire' } },
+      { field: 'pct', label: 'Contained', format: 'percent' }, { field: 'erc', label: 'Dryness', format: 'round' },
+      { field: 'out', label: 'Out', format: 'date' },
+    ]);
+    expect(html).toContain('&lt;img src=x&gt;');
+    expect(html).toContain('Wildfire');
+    expect(html).toContain('>0%<');
+    expect(html).toContain('>96<');
+    expect(html).not.toMatch(/OBJECTID|>Out<|<img/);
+  });
+
   it('is what a click on a service layer renders', () => {
     state.services = [{ id: 'my-svc', kind: 'geojson', url: 'https://a.gov/x.geojson', host: 'a.gov', title: 'Mine',
       credit: 'A', visible: true, style: { kind: 'fill', color: '#ff0000', opacity: 1 } }];
@@ -809,6 +839,18 @@ describe('renderGridNode', () => {
     expect(blocks[0].split('</details>')[0].match(/<tr>/g)).toHaveLength(3);
     expect(blocks[1]).toMatch(/^<summary>[^<]*\(3\)<\/summary><table/);
     expect(blocks[1].split('</details>')[0].match(/<tr>/g)).toHaveLength(4);
+  });
+  it('names zones, never their ids, in the title, the ties and the arrow', () => {
+    const node = renderGridNode({
+      id: 'Z-AZ', name: 'Arizona · Southwest', members: '["SRP"]', fuels: '[]',
+      ties: '[{"with":"Z-CAL","mw":30,"mine":30,"theirs":28}]',
+    });
+    const edge = renderGridEdge({ from: 'Z-AZ', to: 'Z-CAL', mw: 30, a: 30, b: 28 });
+    expect(node).toContain('Arizona · Southwest');
+    expect(node).toContain('→ CAL');
+    expect(edge).toContain('Arizona → CAL');
+    expect(edge).toContain('As reported by CAL');
+    expect(node + edge).not.toContain('Z-');
   });
   it('adds the off-area reason, escaped, only for a gridOps.offArea key', () => {
     const base = { id: 'GRID', name: 'Gridforce', load: 1, gen: 2, net: 1, members: '[]', fuels: '[]', ties: '[]' };

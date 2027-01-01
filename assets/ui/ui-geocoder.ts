@@ -7,15 +7,18 @@
 //       costs a metered geocode, and the 20k/month free tier is plenty for
 //       explicit searches but not for per-keystroke autocomplete.
 //       findPlaces(query) is the one request, shared with map-api.ts's fitTo
-//       (placeSearchOn() says whether this build has the key).
+//       (placeSearchOn() says whether this build has the key). A failed search,
+//       and a build with no key, say so in the results box.
 // Deps: state (map, draw), map-input (close results on a map tap),
-//       constants (ESRI_TOKEN, GEOCODER_URL), utils (escapeHtml),
+//       constants (ESRI_TOKEN, GEOCODER_URL), utils (escapeHtml), diag-log.ts, i18n (t),
 //       user-data (commitUserData: save + My Data refresh after the pin). DOM: #geocoderInput/#geocoderResults.
 
 import { state } from '../state.js';
 import { onMapTap } from '../map-input.js';
 import { ESRI_TOKEN, GEOCODER_URL } from '../constants.js';
+import { recordDiagEvent } from '../diag-log.js';
 import { escapeHtml } from '../utils/utils.js';
+import { t } from '../../src/i18n/index.js';
 import { commitUserData } from '../user-data/user-data.js';
 
 export interface EsriCandidate {
@@ -71,22 +74,32 @@ export function wireGeocoder() {
   async function geocodeSearch(q: string) {
     const query = q.trim();
     if (!query || query.length < 2) { hideGeocoderResults(); return; }
-    if (!ESRI_TOKEN) { console.warn("Geocoder disabled: VITE_ESRI_API_KEY not set"); return; }
+    if (!ESRI_TOKEN) {
+      console.warn("Geocoder disabled: VITE_ESRI_API_KEY not set");
+      showMessage(t('geocoder.unavailable'));
+      return;
+    }
     try {
-      if (geocoderAbort) geocoderAbort.abort();
+      geocoderAbort?.abort();
       geocoderAbort = new AbortController();
       showGeocoderResults(await findPlaces(query, 5, geocoderAbort.signal));
     } catch (err: unknown) {
-      if ((err as Error).name !== "AbortError") console.warn("Geocoder error:", err);
+      if ((err as Error).name === "AbortError") return;
+      recordDiagEvent('map', `place search: ${err}`);
+      showMessage(t('geocoder.unavailable'));
     }
   }
 
+  function showMessage(text: string) {
+    const row = document.createElement('div');
+    row.className = 'search-no-results';
+    row.textContent = text;
+    geocoderResults!.replaceChildren(row);
+    geocoderResults!.hidden = false;
+  }
+
   function showGeocoderResults(items: EsriCandidate[]) {
-    if (!items.length) {
-      geocoderResults!.innerHTML = `<div class="search-no-results">No places found</div>`;
-      geocoderResults!.hidden = false;
-      return;
-    }
+    if (!items.length) { showMessage('No places found'); return; }
     geocoderResults!.innerHTML = items.map((item: EsriCandidate, i: number) => {
       const [name, sub] = splitLabel(item.address);
       return `<button class="search-result-item" data-index="${i}">
@@ -120,6 +133,7 @@ export function wireGeocoder() {
   }
 
   function hideGeocoderResults() {
+    geocoderAbort?.abort();
     geocoderResults!.hidden = true;
   }
 

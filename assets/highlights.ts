@@ -1,6 +1,8 @@
 // ─── Highlight layers ─────────────────────────────────────────────────────────
-// Yellow highlight sources + layers for feature-search results (ui/ui-search.ts)
-// and the table drawer's active row (ui/ui-table.ts). The highlight has one
+// Yellow highlight sources + layers for feature-search results (ui/ui-search.ts),
+// the table drawer's active row (ui/ui-table.ts) and the Select card's
+// selection (ui/select-tool.ts). Points are a disc, and a ring for the
+// selection, which may cover hundreds of symbols. The highlight has one
 // owner at a time: setHighlightFeatures(fs, owner) takes it, and
 // clearHighlights(owner) clears only what that owner set, so a map tap that
 // closes search's results leaves a table row's highlight alone. The
@@ -14,8 +16,13 @@ import { EMPTY_FC } from './constants.js';
 
 const LINE_LAYERS = ["highlight-lines", "highlight-poly-fill"];
 
-export type HighlightOwner = 'search' | 'table';
+export type HighlightOwner = 'search' | 'table' | 'select';
 let owner: HighlightOwner | null = null;
+export const highlightOwner = () => owner;
+
+const DISC = { "circle-radius": 13, "circle-opacity": 0.85, "circle-stroke-color": "#fff" };
+const RING: typeof DISC = { "circle-radius": 9, "circle-opacity": 0, "circle-stroke-color": "#facc15" };
+let ring = false;   // which of the two highlight-pts has
 
 function setLines(map: MlMap, fc: GeoJSON.FeatureCollection) {
   (map.getSource("highlight-lines") as GeoJSONSource)?.setData(fc);
@@ -54,19 +61,23 @@ export function addHighlightLayers() {
     type: "circle",
     source: "highlight-pts",
     paint: {
+      ...DISC,
       "circle-color": "#facc15",
-      "circle-radius": 13,
-      "circle-stroke-color": "#fff",
       "circle-stroke-width": 2.5,
-      "circle-opacity": 0.85,
       "circle-stroke-opacity": 1,
     },
   });
+  ring = false;
 }
 
 export function setHighlightFeatures(features: GeoJSON.Feature[], by: HighlightOwner) {
   if (!state.mapReady || !state.map) return;
   owner = by;
+  if ((by === 'select') !== ring) {
+    ring = !ring;
+    const look = ring ? RING : DISC;
+    for (const name of Object.keys(look) as (keyof typeof look)[]) state.map.setPaintProperty("highlight-pts", name, look[name]);
+  }
   const pts: GeoJSON.FeatureCollection = {
     type: "FeatureCollection",
     features: features.filter(f => f.geometry?.type === "Point" || f.geometry?.type === "MultiPoint"),

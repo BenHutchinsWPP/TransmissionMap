@@ -34,13 +34,13 @@ beforeEach(() => { added.length = 0; copyLines.mockClear(); resetCopyManifest();
 
 describe('copyMode', () => {
   const queryable = LAYERS.filter(l => l.dataset && l.data?.id);
-  it('splits the queryable layers by mode', () => {
+  it('splits the queryable layers by mode', async () => {
+    const { draftConditionLayers } = await import('../../src/registry/conditions.js');
+    const draft = draftConditionLayers.map(l => l.id);
     const tally = { exact: 0, full: 0, point: 0, none: 0 };
-    for (const l of queryable) tally[copyMode(l.id)]++;
-    expect(tally.full).toBe(21);
-    expect(tally.point).toBe(2);
-    expect(tally.exact).toBe(12);
-    expect(tally.none).toBe(0);
+    for (const l of queryable) if (!draft.includes(l.id)) tally[copyMode(l.id)]++;
+    expect(tally).toEqual({ full: 21, point: 2, exact: 12, none: 0 });
+    expect(Object.fromEntries(draft.map(id => [id, copyMode(id)]))).toEqual({ 'wildfire-board': 'exact', 'wildfire-ahead': 'exact', 'fire-history-lines': 'exact', 'fire-history-fires': 'none' });
   });
   it('full for the line and polygon datasets, point for the tiled point layers with a columns file', () => {
     expect(['osm-transmission-lines', 'hifld-transmission-lines', 'osm-substations-polygons', 'osm-plants-polygons', 'osm-pipelines-lines', 'hifld-natgas-lines', 'retail-territories', 'eia-ba', 'nerc-regions', 'control-areas', 'crithab', 'padus', 'us-states', 'countries', 'admin1', 'tribal-lands', 'us-counties', 'us-zcta', 'bia-tribal-lands', 'boem-wind-leases', 'railroads'].map(copyMode)).toEqual(Array(21).fill('full'));

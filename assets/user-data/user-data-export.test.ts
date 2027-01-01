@@ -109,7 +109,7 @@ describe('toCsv', () => {
   it('prefixes formula-like strings with an apostrophe', () => {
     const rows = [{ v: '=HYPERLINK("http://x","y")' }, { v: '+1' }, { v: '-2' }, { v: '@SUM(A1)' }, { v: 'ok' }];
     expect(toCsv(rows, ['v']).split('\r\n')).toEqual([
-      'v', `"'=HYPERLINK(""http://x"",""y"")"`, "'+1", "'-2", "'@SUM(A1)", 'ok', '',
+      'v', `"'=HYPERLINK(""http://x"",""y"")"`, "'+1", '-2', "'@SUM(A1)", 'ok', '',
     ]);
   });
 

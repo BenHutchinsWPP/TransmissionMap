@@ -12,7 +12,7 @@ import { state } from '../state.js';
 import { on } from '../state-bus.js';
 import {
   renderMyDataTab, clearUserHighlight, removeUserLayer,
-  removeUserFeature, toggleUserLayerVisibility, selectUserFeature,
+  removeUserFeature, toggleUserLayerVisibility, selectUserFeature, rowHighlightKey,
   startInlineEdit, commitUserData,
 } from '../user-data/user-data.js';
 
@@ -51,10 +51,7 @@ function onMyDataClick(e: MouseEvent) {
   const t = e.target as Element;
   const nameEl = t?.closest<HTMLElement>('.my-feature-name[data-edit]');
   if (nameEl) {
-    const key = nameEl.dataset.edit === 'drawn'
-      ? nameEl.dataset.featureId
-      : nameEl.dataset.featureUid;
-    if (state.userHighlightKey === key) {
+    if (state.userHighlightKey === rowHighlightKey(nameEl)) {
       clearUserHighlight();
       if (nameEl.dataset.edit === 'drawn' && state.draw && state.editMode === 'edit') {
         state.draw.changeMode('simple_select', { featureIds: [] });

@@ -5,7 +5,8 @@ Map of this folder; each file's header comment is the source of truth.
 - **`assets/user-data/`** — user-imported/drawn layers
   - `user-data.ts` — core (add/remove/render; `commitUserData` = save + render); `user-data-draw.ts` draw mode
   - `user-data-store.ts` — `createUserDataStore` over a `getItem`/`setItem` adapter: the `tm-user-data`
-    payload (validated by `parsePayload`), saves held back until `load()`, then flushed once; drawn-feature cache
+    payload (validated by `parsePayload`), saves held back until `load()`, then flushed once; `sync()` hands over what another
+    tab saved; drawn-feature cache
   - `user-data-import.ts` GeoJSON/KML/KMZ import; `user-data-export.ts` export
   - `user-data-csv.ts` CSV point import + column picker; `csv-parse.ts` pure CSV parser (unit-tested)
   - `view-file.ts` — `*.tmview.json` view files: Save view… / Open… of a view's hash through the link codec

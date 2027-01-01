@@ -1,5 +1,5 @@
 // ─── User data: layer management + My Data tab + selection highlight ──────────
-// Deps: state, utils, feature-id, src/registry (LAYERS), user-data-geom, user-data-colors, user-data-store (the
+// Deps: state, utils, feature-id, src/registry (LAYERS, featureName), user-data-geom, user-data-colors, user-data-store (the
 // persistence store: key, hold-back, flush, drawn cache) (no back-imports from url-state)
 // Exports the UserLayer type (state.userLayers); state.ts imports it type-only.
 // Builds the one store over window.localStorage, with the "storage full" alert
@@ -9,6 +9,10 @@
 // `loadUserData()` restores without writing: layers mount without a commit, the
 // drawings restore, and the tab renders once; a save held back until the read
 // is flushed by the store afterwards.
+// It also listens for other tabs: `onOtherTab()` runs the store's `sync()` when
+// another tab saves and on return to the page, and `applyStored()` takes the
+// payload over with no save, zoom or alert. The list render waits while a name
+// field or colour menu is open in it (`renderWhenIdle()`).
 // `restoreDrawnFeatures()` is called by `initDraw()` (user-data-draw.ts) once
 // `state.draw` and its listeners exist, to replay the store's drawn features
 // loaded before draw was ready; a stored feature MapboxDraw rejects is skipped,
@@ -21,9 +25,10 @@ import { escapeHtml } from '../utils/utils.js';
 import { collectCoords, coordsBounds, showFeatureInfo, clearFeatureInfo } from './user-data-geom.js';
 import { drawnFeatureColor, colorPickerInner } from './user-data-colors.js';
 import { t } from '../../src/i18n/index.js';
-import { createUserDataStore, STORAGE_KEY } from './user-data-store.js';
+import { createUserDataStore, STORAGE_KEY, type StoredLayer, type UserDataPayload } from './user-data-store.js';
 import { featureId } from '../feature-id.js';
 import { LAYERS } from '../../src/registry/index.js';
+import { featureName } from '../../src/registry/feature-name.js';
 
 // ─── User-layer palette + threshold ──────────────────────────────────────────
 const USER_LAYER_COLORS = [
@@ -112,13 +117,17 @@ function addUserLayerToMap(layer: UserLayer) {
   // in every user layer's -fill/-line/-circle via activeClickableLayers().
 }
 
-export function removeUserLayer(id: string) {
-  const idx = state.userLayers.findIndex(l => l.id === id);
-  if (idx === -1) return;
+function unmountLayer(id: string) {
   for (const suffix of USER_SUBLAYER_SUFFIXES) {
     if (state.map?.getLayer(id + suffix)) state.map.removeLayer(id + suffix);
   }
   if (state.map?.getSource(id)) state.map.removeSource(id);
+}
+
+export function removeUserLayer(id: string) {
+  const idx = state.userLayers.findIndex(l => l.id === id);
+  if (idx === -1) return;
+  unmountLayer(id);
   state.userLayers.splice(idx, 1);
   commit();
 }
@@ -160,6 +169,7 @@ function zoomToUserLayer(layer: UserLayer) {
 
 // ─── My Data tab rendering ────────────────────────────────────────────────────
 export function renderMyDataTab() {
+  _renderWait?.disconnect();
   const body = document.getElementById('myDataBody');
   if (!body) return;
 
@@ -198,6 +208,18 @@ export function renderMyDataTab() {
 
   body.innerHTML = '';
   body.appendChild(frag);
+}
+
+// Renders now, or, while a name field or colour menu is open in the list, as
+// soon as it is gone. Any other render of the list ends the wait.
+let _renderWait: MutationObserver | null = null;
+
+function renderWhenIdle() {
+  const body = document.getElementById('myDataBody');
+  if (!body?.querySelector('.my-feature-name-edit, .color-menu:not([hidden])')) { renderMyDataTab(); return; }
+  _renderWait?.disconnect();
+  _renderWait = new MutationObserver(renderWhenIdle);
+  _renderWait.observe(body, { childList: true, subtree: true, attributeFilter: ['hidden'] });
 }
 
 function buildFileRow(layer: UserLayer) {
@@ -247,9 +269,10 @@ function buildFileFeatureList(layer: UserLayer) {
 
 function fileFeatureRowHtml(layer: UserLayer, f: GeoJSON.Feature, uid: string) {
   const idx = layer.geojson.features.indexOf(f);
-  const name = f.properties?.name || f.properties?.Name || f.properties?.label
+  const p = f.properties;
+  const name = p?.name || p?.Name || (p && featureName(p.__src, p)) || p?.label
                || `${f.geometry?.type ?? 'Feature'} ${idx + 1}`;
-  const active = state.userHighlightKey === String(uid) ? ' my-feature-row--active' : '';
+  const active = state.userHighlightKey === fileKey(layer, uid) ? ' my-feature-row--active' : '';
   return `
         <div class="my-feature-row${active}">
           <span class="my-feature-name truncate" data-edit="file-feature"
@@ -314,7 +337,7 @@ function startInlineEdit(span: HTMLElement) {
 
 function saveFeatureName(span: HTMLElement, newName: string) {
   if (span.dataset.edit === 'drawn') {
-    if (state.draw) {
+    if (state.draw?.get(span.dataset.featureId!)) {   // else deleted in another tab meanwhile
       state.draw.setFeatureProperty(span.dataset.featureId!, 'name', newName);
       state.draw.set(state.draw.getAll());
     }
@@ -336,6 +359,16 @@ function saveFeatureName(span: HTMLElement, newName: string) {
 }
 
 // ─── Feature highlight ────────────────────────────────────────────────────────
+// state.userHighlightKey is a drawing's Draw id, or fileKey() for a feature of a
+// loaded file: another file's feature or a drawing can have the same uid. It holds
+// the filename, since a file another tab changed is mounted again under a new layer id.
+const fileKey = (layer: UserLayer | undefined, uid: unknown) => `${layer?.filename}/${uid}`;
+
+/** The highlight key of a My Data row's name element. */
+export const rowHighlightKey = (span: HTMLElement) =>
+  span.dataset.edit === 'drawn' ? span.dataset.featureId ?? null
+    : fileKey(state.userLayers.find(l => l.id === span.dataset.layerId), span.dataset.featureUid);
+
 const EMPTY_HIGHLIGHT = { type: 'FeatureCollection' as const, features: [] as GeoJSON.Feature[] };
 
 function ensureHighlightLayers() {
@@ -365,9 +398,13 @@ function ensureHighlightLayers() {
   } as LayerSpecification);
 }
 
+/** The feature highlightUserFeature() was last given, null once cleared. */
+export let highlightedFeature: GeoJSON.Feature | null = null;
+
 export function highlightUserFeature(feature: GeoJSON.Feature, opts: { info?: boolean; zoom?: boolean } = {}) {
   if (!feature?.geometry) return;
   ensureHighlightLayers();
+  highlightedFeature = feature;
   (state.map?.getSource('user-highlight') as GeoJSONSource)?.setData({ type: 'FeatureCollection', features: [feature] });
   if (opts.info === false) clearFeatureInfo();
   else showFeatureInfo(feature.geometry);
@@ -383,6 +420,7 @@ export function highlightUserFeature(feature: GeoJSON.Feature, opts: { info?: bo
 }
 
 export function clearUserHighlight() {
+  highlightedFeature = null;
   state.userHighlightKey = null;
   (state.map?.getSource('user-highlight') as GeoJSONSource)?.setData(EMPTY_HIGHLIGHT);
   clearFeatureInfo();
@@ -392,18 +430,17 @@ export function clearUserHighlight() {
 
 export function selectUserFeature(span: HTMLElement) {
   let feature: GeoJSON.Feature | null = null;
-  let key: string | null = null;
   if (span.dataset.edit === 'drawn') {
-    key = span.dataset.featureId ?? null;
+    const key = span.dataset.featureId ?? null;
     feature = key ? state.draw?.get(key) as GeoJSON.Feature : null;
   } else if (span.dataset.edit === 'file-feature') {
     const layer = state.userLayers.find(l => l.id === span.dataset.layerId);
-    key = span.dataset.featureUid ?? null;
+    const key = span.dataset.featureUid;
     feature = (layer?.geojson.features.find(
       f => String(f.id) === key || String(f.properties?.__uid) === key) as GeoJSON.Feature) || null;
   }
   if (!feature) return;
-  state.userHighlightKey = key;
+  state.userHighlightKey = rowHighlightKey(span);
   highlightUserFeature(feature, { zoom: true });
   document.querySelectorAll('.my-feature-row--active')
     .forEach(r => r.classList.remove('my-feature-row--active'));
@@ -448,14 +485,21 @@ const COPY_LAYER_NAME = 'Copied from map';
 // copy their full geometry instead (lines/line-copy.ts → addCopiedFeatures).
 // A native stable id rides on the tile feature id, not in the properties, so it
 // is written back under its declared field (OSM `fid`) for the copy's popup link.
+// A copy of a My Data feature gets its own `__uid` and keeps the `__src` it has, if any.
 export function copyFeatureToMyData(f: MapGeoJSONFeature): { saved: boolean; feature: GeoJSON.Feature } {
   const owner = LAYERS.find(l => l.mapLayerIds.includes(f.layer.id));
   const decl = owner?.data?.id;
   const nativeId = decl?.native ? featureId(owner!.id, f) : undefined;
+  const props = { ...f.properties };
+  delete props.__uid;
   const feature: GeoJSON.Feature = {
     type: 'Feature',
     geometry: f.geometry,
-    properties: { ...f.properties, ...(nativeId != null && { [decl!.field]: nativeId }), __src: f.layer.id },
+    properties: {
+      ...props,
+      ...(nativeId != null && { [decl!.field]: nativeId }),
+      ...(!f.layer.id.startsWith('user-') && { __src: f.layer.id }),
+    },
   };
   const fallback = structuredClone(feature);   // before the commit adds its ids
   return { saved: addCopiedFeatures([feature]).saved, feature: fallback };
@@ -495,14 +539,26 @@ export function storedUserDataChars(): number {
 // ─── Persistence (user-data-store.ts) ─────────────────────────────────────────
 let _storageQuotaAlertShown = false;
 
+// The layers that have been in storage. One that never was (storage full) is
+// kept when another tab's payload lacks it.
+const _stored = new WeakSet<UserLayer>();
+
+// A shape whose tool is on but has no position yet is not stored: the map
+// cannot draw it, so it would blank the drawings of a tab that took it over.
+const positioned = (fc: GeoJSON.FeatureCollection): GeoJSON.FeatureCollection =>
+  ({ ...fc, features: fc.features.filter(f => collectCoords(f.geometry)[0]?.length) });
+
 // Reaches window.localStorage inside each call, so an access that throws
 // (storage blocked) lands in the store's error handling.
 const _store = createUserDataStore(
   {
     getItem: k => localStorage.getItem(k),
-    setItem: (k, v) => localStorage.setItem(k, v),
+    setItem: (k, v) => {
+      localStorage.setItem(k, v);
+      for (const l of state.userLayers) _stored.add(l);
+    },
   },
-  () => ({ layers: state.userLayers, drawn: state.draw ? state.draw.getAll() : null }),
+  () => ({ layers: state.userLayers, drawn: state.draw ? positioned(state.draw.getAll()) : null }),
   () => {
     if (_storageQuotaAlertShown) return;
     _storageQuotaAlertShown = true;
@@ -523,30 +579,116 @@ function commit(): boolean {
 }
 export { commit as commitUserData };
 
+function restoreLayer(l: StoredLayer) {
+  const n = state.userLayers.length;
+  try {
+    mountLayer(l.filename, l.geojson, { color: l.color, visible: l.visible, skipZoom: true });
+  } catch (e) {
+    console.warn('[TransmissionMap] failed to restore layer', l.filename, e);
+  }
+  if (state.userLayers.length > n) _stored.add(state.userLayers[n]);
+}
+
+function loadDrawChunk() {
+  if (!state.map) return;
+  import('./draw-chunk.js').then(chunk => {
+    if (!state.draw) chunk.initDraw();
+  }).catch(err => console.warn('[TransmissionMap] lazy draw load failed:', err));
+}
+
 // Restores the stored payload alongside any edits made before it ran. Writes
 // nothing to localStorage unless such an edit was held back; the store then
 // saves once, after the restore.
 export function loadUserData() {
+  window.addEventListener('storage', onOtherTab);
+  window.addEventListener('pageshow', onOtherTab);
+  document.addEventListener('visibilitychange', onOtherTab);
   _store.load(({ layers, drawn }) => {
     if (!layers.length && !drawn.features.length) return;
-    for (const l of layers) {
-      try {
-        mountLayer(l.filename, l.geojson, { color: l.color, visible: l.visible, skipZoom: true });
-      } catch (e) {
-        console.warn('[TransmissionMap] loadUserData: failed to restore layer', l.filename, e);
-      }
-    }
+    for (const l of layers) restoreLayer(l);
     if (drawn.features.length) {
       if (state.draw) {
         restoreDrawnFeatures();
-      } else if (state.map) {
-        import('./draw-chunk.js').then(chunk => {
-          if (!state.draw) chunk.initDraw();
-        }).catch(err => console.warn('[TransmissionMap] lazy draw load failed:', err));
+      } else {
+        loadDrawChunk();
       }
     }
     renderMyDataTab();
   });
+}
+
+// ─── Taking over another tab's save ───────────────────────────────────────────
+// Storage is read again on return to the page: a sleeping tab may miss the event.
+// One named function, so a repeated loadUserData() adds no second listener.
+function onOtherTab(e: Event) {
+  if (e.type === 'storage' ? (e as StorageEvent).key === STORAGE_KEY : document.visibilityState === 'visible') {
+    _store.sync(applyStored);
+  }
+}
+
+function applyStored(now: UserDataPayload, before: GeoJSON.FeatureCollection, allLayers: boolean, saved: StoredLayer[] | null) {
+  applyStoredLayers(now.layers, allLayers, saved);
+  if (state.draw) applyStoredDrawings(now.drawn, before);
+  else if (now.drawn.features.length) loadDrawChunk();
+  const key = state.userHighlightKey;
+  if (key) {
+    const moved = state.draw?.get(key);   // the ring follows its drawing
+    if (moved) (state.map?.getSource('user-highlight') as GeoJSONSource)?.setData({ type: 'FeatureCollection', features: [moved] });
+    else if (!state.userLayers.some(l => l.geojson.features.some(
+      f => fileKey(l, f.id) === key || fileKey(l, f.properties?.__uid) === key))) clearUserHighlight();
+  }
+  renderWhenIdle();
+}
+
+// Without `__uid`: each tab makes up its own for a stored feature that has none.
+const geojsonText = (g: GeoJSON.FeatureCollection) => JSON.stringify(g, (k, v) => (k === '__uid' ? undefined : v));
+
+const sameLayer = (l: UserLayer, s: StoredLayer) =>
+  l.filename === s.filename && (s.color ?? l.color) === l.color
+  && l.geojson.features.length === s.geojson.features.length
+  && geojsonText(l.geojson) === geojsonText(s.geojson);
+
+// `saved` (only after a failed save): a layer edited since then is in no stored
+// text, so it stays, listed after the stored version of its file.
+function applyStoredLayers(stored: StoredLayer[], allLayers: boolean, saved: StoredLayer[] | null) {
+  const left = state.userLayers;
+  state.userLayers = [];
+  for (const s of stored) {
+    const i = left.findIndex(l => sameLayer(l, s));
+    if (i === -1) { restoreLayer(s); continue; }
+    const [layer] = left.splice(i, 1);
+    state.userLayers.push(layer);
+    _stored.add(layer);
+    if (layer.visible !== s.visible) applyLayerVisibility(layer, s.visible);
+  }
+  for (const layer of left) {
+    const edited = saved && !saved.some(s => sameLayer(layer, s));
+    if (allLayers && _stored.has(layer) && !edited) { unmountLayer(layer.id); continue; }
+    state.userLayers.push(layer);
+    if (edited) _storageQuotaAlertShown = false;   // the list may have grown: the next failed save says so again
+  }
+}
+
+const drawingText = (f?: GeoJSON.Feature) =>
+  f && JSON.stringify([f.geometry?.type, f.geometry && (f.geometry as GeoJSON.Point).coordinates, f.properties ?? {}]);
+
+const byId = (fc: GeoJSON.FeatureCollection) =>
+  new Map(fc.features.filter(f => f?.id != null).map(f => [String(f.id), f]));
+
+// Three-way, by id: a drawing this tab has changed since `before` stays as it is.
+function applyStoredDrawings(now: GeoJSON.FeatureCollection, before: GeoJSON.FeatureCollection) {
+  const draw = state.draw!;
+  const was = byId(before), is = byId(now);
+  const editing = draw.getMode() === 'direct_select' ? draw.getSelectedIds().map(String) : [];
+  for (const id of new Set([...was.keys(), ...is.keys()])) {
+    const old = drawingText(was.get(id)), next = is.get(id);
+    if (drawingText(next) === old || drawingText(draw.get(id)) !== old || editing.includes(id)) continue;
+    try {
+      if (next) draw.add(next); else draw.delete(id);
+    } catch (e) {
+      console.warn('[TransmissionMap] skipped a stored drawing', e);
+    }
+  }
 }
 
 // Called by initDraw() (user-data-draw.ts) once MapboxDraw and its listeners
@@ -563,6 +705,6 @@ export function restoreDrawnFeatures() {
         console.warn('[TransmissionMap] restoreDrawnFeatures: skipped a stored drawing', e);
       }
     }
-    renderMyDataTab();
+    renderWhenIdle();
   }
 }

@@ -65,6 +65,7 @@ describe('serializePayload', () => {
     const layer = { id: 'user-0', filename: 'a.geojson', geojson: fc(1), color: '#123456', visible: true, expanded: true };
     const s = serializePayload([layer], fc(1));
     expect(s).toBe(JSON.stringify({
+      v: 2,
       userLayers: [{ filename: 'a.geojson', geojson: fc(1), color: '#123456', visible: true }],
       drawnFeatures: fc(1),
     }));
@@ -136,6 +137,92 @@ describe('createUserDataStore', () => {
     store.save();
     expect(ids(storage.m.get(STORAGE_KEY)!)).toEqual(['f0', 'f1', 'f2']);
     expect(store.drawn()).toEqual(fc(3));
+  });
+
+  it('sync takes over another store\'s save, so the next save keeps both', () => {
+    const storage = memory();
+    const a = [layer('a')], b: ReturnType<typeof layer>[] = [];
+    const A = createUserDataStore(storage, () => ({ layers: a, drawn: null }));
+    const B = createUserDataStore(storage, () => ({ layers: b, drawn: null }));
+    A.load(() => {});
+    B.load(() => {});
+    A.save();
+    B.sync((now, before, allLayers) => { b.push(...now.layers); expect([before, allLayers]).toEqual([fc(0), true]); });
+    b.push(layer('b'));
+    B.save();
+    expect(names(storage.m.get(STORAGE_KEY)!)).toEqual(['a', 'b']);
+    const again = vi.fn();
+    B.sync(again);   // its own text
+    A.sync(again);
+    A.sync(again);   // the text it has just read
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it('sync does nothing before load, and hands a bad half over as unchanged', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = memory(serializePayload([layer('a')], fc(2)));
+    const store = createUserDataStore(storage, () => ({ layers: [], drawn: null }));
+    const apply = vi.fn();
+    store.sync(apply);
+    expect(apply).not.toHaveBeenCalled();
+    store.load(() => {});
+
+    storage.m.set(STORAGE_KEY, JSON.stringify({ v: 2, userLayers: [layer('b')], drawnFeatures: 7 }));
+    store.sync(apply);
+    expect(apply).toHaveBeenLastCalledWith({ layers: [layer('b')], drawn: fc(2) }, fc(2), true, null);
+    storage.m.set(STORAGE_KEY, JSON.stringify({ v: 2, userLayers: 'x', drawnFeatures: fc(3) }));
+    store.sync(apply);
+    expect(apply).toHaveBeenLastCalledWith({ layers: [], drawn: fc(3) }, fc(2), false, null);
+    for (const bad of ['{bad', '42', '{}', null]) {
+      if (bad === null) storage.m.delete(STORAGE_KEY); else storage.m.set(STORAGE_KEY, bad);
+      store.sync(apply);
+      expect(apply).toHaveBeenLastCalledWith({ layers: [], drawn: fc(3) }, fc(3), false, null);
+    }
+    expect(apply).toHaveBeenCalledTimes(6);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    store.save();
+    expect(ids(storage.m.get(STORAGE_KEY)!)).toEqual(['f0', 'f1', 'f2']);
+  });
+
+  it('a payload without the marker loads like any other, and in a sync removes nothing', () => {
+    const older = (l: string, drawn: GeoJSON.FeatureCollection) => JSON.stringify({ userLayers: [layer(l)], drawnFeatures: drawn });
+    const storage = memory(older('a', fc(2)));
+    const store = createUserDataStore(storage, () => ({ layers: [], drawn: null }));
+    const restore = vi.fn(), apply = vi.fn();
+    store.load(restore);
+    expect(restore).toHaveBeenCalledWith({ layers: [layer('a')], drawn: fc(2) });
+
+    const [f0, f1] = fc(2).features;
+    const f1moved = { ...f1, properties: { name: 'moved' } };
+    storage.m.set(STORAGE_KEY, older('b', { type: 'FeatureCollection', features: [f1moved] }));
+    store.sync(apply);
+    const both = { type: 'FeatureCollection', features: [f1moved, f0] };   // its version of f1, and f0 kept
+    expect(apply).toHaveBeenLastCalledWith({ layers: [layer('b')], drawn: both }, fc(2), false, null);
+    store.save();   // the drawing tool is not loaded: the kept drawing is stored too
+    expect(ids(storage.m.get(STORAGE_KEY)!)).toEqual(['f1', 'f0']);
+  });
+
+  it('a failed save leaves the last-saved drawings and text as they were', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = memory(serializePayload([layer('a')], fc(1)));
+    const store = createUserDataStore(storage, () => ({ layers: [layer('mine')], drawn: fc(2) }));
+    store.load(() => {});
+    storage.setItem.mockImplementationOnce(() => { throw new Error('Quota'); });
+    expect(store.save()).toBe(false);
+    expect(store.drawn()).toEqual(fc(1));
+    const apply = vi.fn();
+    store.sync(apply);
+    expect(apply).not.toHaveBeenCalled();
+    storage.m.set(STORAGE_KEY, serializePayload([], fc(3)));
+    store.sync(apply);
+    expect(apply).toHaveBeenLastCalledWith({ layers: [], drawn: fc(3) }, fc(1), true, [layer('a')]);
+    storage.m.set(STORAGE_KEY, serializePayload([layer('b')], fc(3)));
+    store.sync(apply);   // still not saved: the layers of the text read before this one
+    expect(apply).toHaveBeenLastCalledWith({ layers: [layer('b')], drawn: fc(3) }, fc(3), true, []);
+    store.save();
+    storage.m.set(STORAGE_KEY, serializePayload([], fc(3)));
+    store.sync(apply);
+    expect(apply).toHaveBeenLastCalledWith({ layers: [], drawn: fc(3) }, fc(2), true, null);
   });
 
   it('a failed read skips the restore and still flushes the held-back save', () => {

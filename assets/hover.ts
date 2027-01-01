@@ -2,11 +2,13 @@
 // Imported by: map.ts (init calls), popup.ts (highlightLine/clearLineHighlight,
 // hoverFillIds for its shared cursor hit-test)
 // Deps: feature-id.ts (featureId/featureIdExpr — the polygon key a feature
-// without its hoverField falls back to).
+// without its hoverField falls back to), state-bus.ts ('layer:visibility': a
+// highlight goes off with its layer).
 // Highlight widths follow the base layer's size override each time one is
 // shown (style-overrides.ts's scaleBy over state.styleOverrides).
 
 import { state } from './state.js';
+import { on } from './state-bus.js';
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification, StyleLayer } from 'maplibre-gl';
 import { LAYERS } from '../src/registry/index.js';
 import { onMapTap, tapBox } from './map-input.js';
@@ -51,6 +53,12 @@ export function initPolygonHover() {
       state.map!.setLayoutProperty(activeHl, "visibility", "none");
       activeHl = activeVal = null;
     }
+  });
+
+  on('layer:visibility', ({ id, visible }) => {
+    if (visible || activeHl !== id + "-hl") return;
+    state.map!.setLayoutProperty(activeHl, "visibility", "none");
+    activeHl = activeVal = null;
   });
 
   for (const layer of LAYERS) {
@@ -116,9 +124,11 @@ const LINE_HL_WIDTH = 2.5;
 const NEVER_MATCH = ["==", ["get", "\x00"], "\x00\x01"];
 const LINE_HL_BY_LAYER: Record<string, LineHlCfg> = {};
 let activeLineHl: string[] = [];
+let activeLineLayer: string | null = null;   // the registry id activeLineHl belongs to
 
 export function initLineHighlight() {
   if (!state.map) return;
+  on('layer:visibility', ({ id, visible }) => { if (!visible && id === activeLineLayer) clearLineHighlight(); });
   const styleLayers = state.map.getStyle().layers;
   for (const layer of LAYERS) {
     if (!layer.lineHighlightKeys) continue;
@@ -174,6 +184,7 @@ export function highlightLine(layerId: string, props: Record<string, unknown>): 
     state.map.setLayoutProperty(hl, "visibility", "visible");
   }
   activeLineHl = cfg.hl;
+  activeLineLayer = cfg.registryId;
   return true;
 }
 
@@ -181,4 +192,5 @@ export function clearLineHighlight() {
   for (const hl of activeLineHl)
     if (state.map?.getLayer(hl)) state.map.setLayoutProperty(hl, "visibility", "none");
   activeLineHl = [];
+  activeLineLayer = null;
 }

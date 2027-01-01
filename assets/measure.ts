@@ -137,6 +137,7 @@ function setMeasureActive(on: boolean) {
   if (on) {
     if (state.editMode === 'edit') toolHooks.exitEdit();
     if (state.routePick) toolHooks.deactivateRoutePick();
+    toolHooks.deactivateSelect();
     ensureMeasureLayers();
     // Also disables tap-to-zoom, so a double tap finishes the line rather than
     // zooming the map.
